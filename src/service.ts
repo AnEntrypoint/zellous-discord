@@ -6,11 +6,13 @@ import { MappingStore } from "./mapping.js";
 import { SyncEngine } from "./sync/engine.js";
 import { MockAdapter } from "./adapters/mock.js";
 import { degradedFeatures, DiscordAdapter, gatewayIntents } from "./adapters/discord.js";
-import { NostrAdapter } from "./adapters/nostr.js";
 import { HealthServer } from "./health.js";
 import { Metrics } from "./observability.js";
 import { ownerHex, resolveServerId } from "./identity.js";
 import { BridgeEchoStore } from "./sync/echo.js";
+import { ForumBridge } from "./forum/bridge.js";
+import { ForumStore } from "./forum/store.js";
+import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
@@ -27,6 +29,7 @@ export class BridgeService {
   private config: Config | null = null;
   private echo: BridgeEchoStore | null = null;
   private voice: VoiceReflection | null = null;
+  private forum: ForumBridge | null = null;
   private stopping = false;
 
   async start(): Promise<void> {
@@ -51,6 +54,10 @@ export class BridgeService {
     }
     this.engine = new SyncEngine(this.discord, this.zellous, this.ledger, mapping, this.logger, this.voice!);
     await this.engine.start();
+    if (this.zellous instanceof NostrAdapter) {
+      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger, this.zellous.pool, () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir));
+      this.forum.start();
+    }
     this.metrics.set("service.started", 1);
     this.health = new HealthServer(config.healthPort, this.metrics, () => this.snapshot());
     await this.health.start();
@@ -67,6 +74,7 @@ export class BridgeService {
     if (this.engine) await this.engine.stop();
     if (this.discord) await this.discord.close();
     if (this.zellous) await this.zellous.close();
+    this.forum?.stop();
     if (this.voice) await this.voice.stop();
     this.metrics.set("service.started", 0);
     this.logger?.info("bridge service stopped");

@@ -24,6 +24,10 @@ export class NostrAdapter implements BridgeAdapter {
     void this.ww.servers.switchTo(this.serverId);
   }
 
+  get pool(): any {
+    return this.ww.pool;
+  }
+
   get publicKey(): string {
     return String(this.ww.auth.pubkey);
   }
