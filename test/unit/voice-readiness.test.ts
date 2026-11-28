@@ -52,3 +52,14 @@ test("voice is incomplete when frames cross both ways but no decoded audio energ
   assert.equal(voiceReadiness(config, silent).complete, false);
   assert.equal(voiceReadiness(config, { ...silent, discordToZellousAudible: 1 }).complete, true);
 });
+
+test("voice reason names the silent direction and reads proven when complete", () => {
+  const config = loadConfig({ ...base, DISCORD_VOICE_TOKENS: "token-a", DISCORD_PRIVILEGED_INTENTS: "true" });
+  const crossing = { identityCount: 1, frameCount: 4, discordToZellousFrames: 2, zellousToDiscordFrames: 2, discordToZellousAudible: 0, zellousToDiscordAudible: 0, mixedAudio: true };
+  assert.equal(voiceReadiness(config, crossing).reason, "VOICE_AUDIO_SILENT");
+  assert.equal(voiceReadiness(config, { ...crossing, zellousToDiscordAudible: 1 }).reason, "VOICE_AUDIO_SILENT_DISCORD_TO_ZELLOUS");
+  assert.equal(voiceReadiness(config, { ...crossing, discordToZellousAudible: 1 }).reason, "VOICE_AUDIO_SILENT_ZELLOUS_TO_DISCORD");
+  const proven = voiceReadiness(config, { ...crossing, discordToZellousAudible: 1, zellousToDiscordAudible: 1 });
+  assert.equal(proven.reason, "VOICE_AUDIO_PROVEN");
+  assert.equal(proven.complete, true);
+});
