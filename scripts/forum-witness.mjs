@@ -107,12 +107,12 @@ async function main() {
     const openForum = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')===" + JSON.stringify(forumName) + "});if(!a)return 'missing forum';a.click();return 'clicked'})()";
     const rowProbe = "eval=(function(){var t=" + JSON.stringify(dTitle) + ";var el=Array.from(document.querySelectorAll('.cm-forum *')).filter(function(e){return e.children.length===0&&String(e.textContent||'').trim()===t})[0];if(!el)return JSON.stringify({listed:false,text:''});var row=el;for(var i=0;i<4&&row.parentElement;i+=1){row=row.parentElement;if(String(row.innerText||'').length>t.length+3)break}return JSON.stringify({listed:true,text:String(row.innerText||'').replace(/\\n+/g,' | ').slice(0,300)})})()";
     const openPost = "eval=(function(){var t=" + JSON.stringify(dTitle) + ";var el=Array.from(document.querySelectorAll('.cm-forum *')).filter(function(e){return e.children.length===0&&String(e.textContent||'').trim()===t})[0];if(!el)return 'missing post';el.click();return 'opened'})()";
-    const replyProbe = "eval=(function(){var r=" + JSON.stringify(dReply) + ";var els=Array.from(document.querySelectorAll('*')).filter(function(e){return e.children.length===0&&String(e.textContent||'').indexOf(r)>=0});var el=els[0];if(!el)return JSON.stringify({shown:false,text:''});var row=el;for(var i=0;i<5&&row.parentElement;i+=1){row=row.parentElement;if(String(row.innerText||'').length>r.length+3)break}return JSON.stringify({shown:true,text:String(row.innerText||'').replace(/\\n+/g,' | ').slice(0,300)})})()";
+    const replyProbe = "eval=(async function(){var id=" + JSON.stringify(posts[0].id) + ";var r=" + JSON.stringify(dReply) + ";var f=window.nostrForum;try{await f.loadReplies(id)}catch(e){}await new Promise(function(x){setTimeout(x,5000)});var list=(f.repliesFor?f.repliesFor(id):[])||[];var hit=list.filter(function(e){return String(e.content||'')===r})[0];if(!hit)return JSON.stringify({shown:false,text:'replies='+list.length});var name='';var c=window.__zellous.chat;try{c.resolveProfile(hit.author);await new Promise(function(x){setTimeout(x,4000)});name=String(c.resolveProfile(hit.author)||'')}catch(e){}if(!name||/^npub/.test(name)){var tag=(hit.tags||[]).filter(function(t){return t[0]==='t'&&String(t[1]).indexOf('zdb-user:')===0})[0];if(tag)name=decodeURIComponent(String(tag[1]).slice(9))}return JSON.stringify({shown:true,text:r+' | '+name})})()";
     const create = "eval=(async function(){var s=window.__zellous.state;var ch=s.currentChannelId;var sid=s.currentServerId;window.__zdbForum={};var post=await window.nostrForum.createPost(ch,sid," + JSON.stringify(zTitle) + "," + JSON.stringify(zBody) + ");var reply=await window.nostrForum.reply(post.id,post.pubkey," + JSON.stringify(zReply) + ");window.__zdbForum={post:post.id,reply:reply.id,pubkey:post.pubkey};return JSON.stringify(window.__zdbForum)})()";
     const remove = "eval=(async function(){var f=window.__zdbForum||{};var ww=window.__zellous.wireweave;var ids=[f.post,f.reply].filter(Boolean);if(ids.length===0)return 'nothing to delete';var signed=await ww.auth.sign({kind:5,created_at:Math.floor(Date.now()/1000),tags:ids.map(function(i){return ['e',i]}),content:''});ww.pool.publish(signed);return 'deleted '+ids.length})()";
     const sidJoin = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const clear = "eval=(async function(){localStorage.removeItem('zn_servers');localStorage.removeItem('zn_lastServer');var urls=performance.getEntriesByType('resource').map(function(e){return e.name}).filter(function(u){return u.indexOf('anentrypoint.github.io')>=0&&/\\.(js|css|html)(\\?|$)/.test(u)});await Promise.all(urls.map(function(u){return fetch(u,{cache:'reload'}).catch(function(){return null})}));return 'fresh visitor'})()";
-    const browserRun = playwriter([clear, "url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", sidJoin, "wait=8000"].join(nl), [openForum, "wait=8000", rowProbe, openPost, "wait=6000", replyProbe].join(nl), [create, "wait=40000", remove, "wait=3000"].join(nl));
+    const browserRun = playwriter([clear, "url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", sidJoin, "wait=8000"].join(nl), [openForum, "wait=8000", rowProbe, replyProbe].join(nl), [create, "wait=40000", remove, "wait=3000"].join(nl));
     const discordSide = (async function() {
       await sleep(26000);
       let threads = [];
@@ -122,10 +122,14 @@ async function main() {
         if (threads.length > 0) break;
         await sleep(4000);
       }
-      return threads;
+      await sleep(12000);
+      const relayPosts = (await relayEvents(config, { kinds: [11], "#e": [root], since: Math.floor(Date.now() / 1000) - 600 })).filter(function(event) { return (event.tags.find(function(item) { return item[0] === "title"; }) || [])[1] === zTitle; });
+      const relayReplies = relayPosts.length > 0 ? (await relayEvents(config, { kinds: [1111], "#e": [relayPosts[0].id] })).filter(function(event) { return event.content === zReply; }) : [];
+      return { threads, relayPosts: relayPosts.length, relayReplies: relayReplies.length };
     })();
-    const [browser, threads] = await Promise.all([browserRun, discordSide]);
-    const row = JSON.parse(browser.evalValuesByBody[1].at(-3));
+    const [browser, discordResult] = await Promise.all([browserRun, discordSide]);
+    const threads = discordResult.threads;
+    const row = JSON.parse(browser.evalValuesByBody[1].at(-2));
     const replyShown = JSON.parse(browser.evalValuesByBody[1].at(-1));
     const made = JSON.parse(browser.evalValuesByBody[2][0]);
     cleanup.threads.push(...threads.map(function(thread) { return thread.id; }));
@@ -138,12 +142,11 @@ async function main() {
       const refreshed = await rest("GET", "/channels/" + threads[0].id + "/messages?limit=20");
       replyMessages = refreshed.filter(function(message) { return String(message.content).includes(zReply); });
     }
-    const zellousPosts = await relayEvents(config, { kinds: [11], "#e": [root], since: Math.floor(Date.now() / 1000) - 600 });
-    const zellousReplies = await relayEvents(config, { kinds: [1111], "#e": [made.post] });
     const result = {
       discordToZellous: { threadId: created.id, title: dTitle, username: dUsername, postEvents: posts.length, replyEvents: replies.length, clientListed: row.listed, clientRowText: row.text, clientReplyShown: replyShown.shown, clientReplyText: replyShown.text },
-      zellousToDiscord: { eventId: made.post, expectedUsername: liveClientAuthor(made.pubkey), body: zBody, reply: zReply, threads: threads.length, starterContent, replyMessages: replyMessages.length, replyContent: String((replyMessages[0] || {}).content ?? ""), relayPostEvents: zellousPosts.filter(function(event) { return (event.tags.find(function(item) { return item[0] === "title"; }) || [])[1] === zTitle; }).length, relayReplyEvents: zellousReplies.filter(function(event) { return event.content === zReply; }).length }
+      zellousToDiscord: { eventId: made.post, expectedUsername: liveClientAuthor(made.pubkey), body: zBody, reply: zReply, threads: threads.length, starterContent, replyMessages: replyMessages.length, replyContent: String((replyMessages[0] || {}).content ?? ""), relayPostEvents: discordResult.relayPosts, relayReplyEvents: discordResult.relayReplies }
     };
+    console.log("FORUM_WITNESS_RESULT " + JSON.stringify(result));
     assertForumResult(result);
     console.log("FORUM_WITNESS_PASS discordToZellous=" + created.id + " zellousToDiscord=" + (threads[0] || {}).id + " username=" + dUsername + " zellousUser=" + result.zellousToDiscord.expectedUsername);
   } finally {

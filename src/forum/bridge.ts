@@ -38,6 +38,7 @@ export class ForumBridge {
   private timer: NodeJS.Timeout | null = null;
   private polling = false;
   private readonly inflight = new Set<string>();
+  private readonly waiting = new Map<string, any[]>();
   private readonly subscriptions: string[] = [];
 
   constructor(
@@ -166,6 +167,9 @@ export class ForumBridge {
       this.store.rememberMirroredMessage(created.id);
       this.store.rememberThread({ threadId: created.id, forumId, postId: id, postPubkey: String(event.pubkey), origin: "zellous", lastMessageId: created.id });
       this.logger.info("forum post mirrored to discord", { forumId, threadId: created.id });
+      const queued = this.waiting.get(id) ?? [];
+      this.waiting.delete(id);
+      for (const reply of queued) await this.onZellousReply(reply);
     } catch (error) {
       this.inflight.delete(id);
       this.logger.warn("forum post to discord degraded", { message: error instanceof Error ? error.message : String(error) });
@@ -175,8 +179,12 @@ export class ForumBridge {
   async onZellousReply(event: any): Promise<void> {
     const id = String(event.id);
     if (isBridgeEvent(event) || this.inflight.has(id) || this.store.replyMirrored(id)) return;
-    const record = this.store.threadForPost(replyTargetOf(event));
-    if (!record) return;
+    const target = replyTargetOf(event);
+    const record = this.store.threadForPost(target);
+    if (!record) {
+      if (Number(event.created_at) >= Math.floor(this.store.startedAt() / 1000) - 60 && (this.waiting.size < 200 || this.waiting.has(target))) this.waiting.set(target, [...(this.waiting.get(target) ?? []), event]);
+      return;
+    }
     this.inflight.add(id);
     try {
       const username = this.authorOf(event);

@@ -164,3 +164,19 @@ test("the newest threads of every forum are mirrored first so a backlog cannot s
   assert.equal(h.published.filter((event) => event.kind === 11).length, 15, "the backlog drains over the next polls without duplicates");
 });
 
+
+test("a zellous reply that arrives before the discord thread exists is mirrored once after the thread is created", async function() {
+  const h = harness();
+  const key = generateSecretKey();
+  const post = buildForumPost(key, serverId, forumId, "Fast reply", "body", "x", Math.floor(Date.now() / 1000));
+  const plain = { ...post, tags: post.tags.filter((tag: string[]) => !(tag[0] === "t" && (tag[1] === "zdb-bridge" || String(tag[1]).startsWith("zdb-user:")))) };
+  const reply = buildForumReply(key, plain.id, plain.pubkey, "early reply", "x", Math.floor(Date.now() / 1000));
+  const plainReply = { ...reply, tags: reply.tags.filter((tag: string[]) => !(tag[0] === "t")) };
+  await h.bridge.onZellousReply(plainReply);
+  assert.equal(h.calls.filter((call) => call.method === "POST" && /messages$/.test(call.path)).length, 0);
+  await h.bridge.onZellousPost(plain);
+  await h.bridge.onZellousReply(plainReply);
+  const replied = h.calls.filter((call) => call.method === "POST" && /messages$/.test(call.path));
+  assert.equal(replied.length, 1, "queued reply was dropped or duplicated");
+  assert.ok(String(replied[0].body.content).endsWith("early reply"));
+});
