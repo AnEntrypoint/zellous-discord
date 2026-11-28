@@ -78,7 +78,7 @@ export class VoiceReflection {
   private followHuman(event: CanonicalEvent): void {
     const voice = event.payload.voice as { userId?: string; channelId?: string | null; bot?: boolean; guildId?: string } | undefined;
     const userId = String(voice?.userId ?? event.sourceId);
-    if (!userId || voice?.bot === true) return;
+    if (!this.config.voiceJoins || !userId || voice?.bot === true) return;
     if (voice?.guildId && voice.guildId !== this.config.discordGuildId) return;
     const previous = this.chains.get(userId) ?? Promise.resolve();
     const next = previous.then(async () => {
