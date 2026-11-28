@@ -6,7 +6,8 @@ import type { CanonicalEvent, VoiceFrame } from "../types.js";
 import { DiscordVoicePool } from "./discord.js";
 import { VoiceIdentityLedger } from "./identity.js";
 import { VoiceWorkerPool } from "./pool.js";
-import { emptyVoiceProof, voiceReadiness, type VoiceProof } from "./readiness.js";
+import { emptyVoiceProof, mergeVoiceProof, voiceReadiness, type VoiceProof } from "./readiness.js";
+import { loadEvidence, saveEvidence, type VoiceEvidence } from "./evidence.js";
 import { WeriftVoicePeer } from "./webrtc.js";
 import { OpusMixer } from "./mixer.js";
 import { ZellousVoiceBridge } from "./zellous.js";
@@ -30,6 +31,9 @@ export class VoiceReflection {
   private readonly discordHumans = new Map<string, Set<string>>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly proofPath: string;
+  private carried: VoiceEvidence | null = null;
+  private lastSavedKey = "";
+  private lastSaveAt = 0;
   private readonly toZellousMixer: OpusMixer;
   private readonly toDiscordMixer: OpusMixer;
   private bridgeChannelId: string | null = null;
@@ -43,6 +47,7 @@ export class VoiceReflection {
     setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref();
     this.tone = config.voiceTestToneHz > 0 ? new ToneInjector(this.toZellousMixer, config.voiceTestToneHz, config.voiceTestToneBurstMs, config.voiceTestToneIntervalMs, () => this.zellousBridge.state().connected, join(config.bridgeStateDir, "tone-bursts.jsonl"), () => ({ rtpSent: this.zellousBridge.mediaCounters().sent, syntheticFrames: this.toZellousMixer.counters().syntheticFramesOut })) : null;
     this.tone?.start();
+    setInterval(() => { this.syncAudible(); this.persistEvidence(); }, 15000).unref();
     this.toZellousMixer.start();
     this.toDiscordMixer.start();
     this.identities = new VoiceIdentityLedger(config.bridgeStateDir);
@@ -174,10 +179,37 @@ export class VoiceReflection {
 
   loadProof(): void {
     this.proof = emptyVoiceProof();
+    this.carried = loadEvidence(this.config.bridgeStateDir);
+  }
+
+  private effectiveProof(): VoiceProof {
+    return mergeVoiceProof(this.proof, this.carried?.proof ?? null);
+  }
+
+  evidence(): { source: "live" | "persisted" | "none"; evidenceAt: string | null; ageMs: number | null } {
+    const liveComplete = voiceReadiness(this.config, this.proof, this.discordPool.usableCount()).complete;
+    if (liveComplete) return { source: "live", evidenceAt: new Date().toISOString(), ageMs: 0 };
+    if (this.carried && voiceReadiness(this.config, this.effectiveProof(), this.discordPool.usableCount()).complete) return { source: "persisted", evidenceAt: new Date(this.carried.evidenceAt).toISOString(), ageMs: Date.now() - this.carried.evidenceAt };
+    return { source: "none", evidenceAt: null, ageMs: null };
+  }
+
+  private persistEvidence(): void {
+    const now = Date.now();
+    if (now - this.lastSaveAt < 10000) return;
+    const live = this.proof;
+    if (live.discordToZellousAudible === 0 && live.zellousToDiscordAudible === 0) return;
+    const merged = this.effectiveProof();
+    const key = JSON.stringify(merged);
+    if (key === this.lastSavedKey) return;
+    this.lastSaveAt = now;
+    this.lastSavedKey = key;
+    try { saveEvidence(this.config.bridgeStateDir, { proof: merged, evidenceAt: now }); } catch (error) { this.logger.warn("voice evidence save failed", { message: error instanceof Error ? error.message : String(error) }); }
   }
 
   readiness() {
-    return voiceReadiness(this.config, this.proof, this.discordPool.usableCount());
+    this.syncAudible();
+    this.persistEvidence();
+    return voiceReadiness(this.config, this.effectiveProof(), this.discordPool.usableCount());
   }
 
   invalidIdentityCount(): number {
@@ -190,10 +222,13 @@ export class VoiceReflection {
 
   proofState(): VoiceProof {
     this.syncAudible();
-    return { ...this.proof };
+    return this.effectiveProof();
   }
 
   async stop(): Promise<void> {
+    this.lastSaveAt = 0;
+    this.syncAudible();
+    this.persistEvidence();
     this.tone?.stop();
     this.toZellousMixer.stop();
     this.toDiscordMixer.stop();
