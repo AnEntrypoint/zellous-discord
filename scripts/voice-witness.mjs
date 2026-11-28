@@ -3,6 +3,18 @@ import assert from "node:assert/strict";
 const base = process.env.ZDBRIDGE_HEALTH_URL ?? "http://127.0.0.1:8789";
 const windowMs = Number(process.env.VOICE_WITNESS_MS ?? 20000);
 
+export function assertInjectedTone(before, after, hz) {
+  const tone = after.voiceAudio?.testTone;
+  assert.ok(tone?.enabled === true, "the test tone injector is not enabled on the service");
+  assert.ok(Math.abs(tone.hz - hz) <= 1, "the service injects " + String(tone?.hz) + " Hz, not " + String(hz));
+  assert.ok(tone.frames > (before.voiceAudio?.testTone?.frames ?? 0), "the injector sent no tone frames during the window");
+  const output = after.voiceAudio?.discordToZellous?.output;
+  assert.ok(typeof output?.probeRatio === "number" && output.probeRatio >= 0.2, "the Discord to Zellous output carries too little of the injected " + String(hz) + " Hz (probe ratio " + String(output?.probeRatio) + ")");
+  const source = Object.values(after.voiceAudio.discordToZellous.perSource ?? {}).find(function(item) { return item.synthetic === true; });
+  assert.ok(source && source.dominantHz !== null && Math.abs(source.dominantHz - hz) <= hz * 0.05, "the injected source decodes to " + String(source?.dominantHz) + " Hz, not " + String(hz));
+  assert.ok((after.voiceAudio.discordToZellous.syntheticFramesOut ?? 0) > (before.voiceAudio?.discordToZellous?.syntheticFramesOut ?? 0), "no synthetic frame left the Discord to Zellous mixer");
+}
+
 export function assertVoiceWitness(before, after, humans) {
   assert.ok(Array.isArray(after.voiceSessions), "health does not report voice sessions");
   assert.ok(humans.discord || humans.zellous, "NO_HUMAN_IN_VOICE");
@@ -29,6 +41,16 @@ export function assertVoiceWitness(before, after, humans) {
 }
 
 function selfTest() {
+  const toneBefore = { voiceAudio: { testTone: { frames: 0 }, discordToZellous: { syntheticFramesOut: 0 } } };
+  const toneAfter = { voiceAudio: { testTone: { enabled: true, hz: 600, frames: 100 }, discordToZellous: { syntheticFramesOut: 100, output: { dominantHz: 630, probeRatio: 0.6 }, perSource: { "test-ton": { synthetic: true, dominantHz: 598 } } } } };
+  assertInjectedTone(toneBefore, toneAfter, 600);
+  const toneCases = [
+    [{ ...toneAfter, voiceAudio: { ...toneAfter.voiceAudio, testTone: { enabled: false, hz: 600, frames: 100 } } }, "a disabled injector did not fail"],
+    [{ ...toneAfter, voiceAudio: { ...toneAfter.voiceAudio, discordToZellous: { syntheticFramesOut: 100, output: { dominantHz: 900, probeRatio: 0.01 }, perSource: { "test-ton": { synthetic: true, dominantHz: 598 } } } } }, "a missing tone in the output did not fail"],
+    [{ ...toneAfter, voiceAudio: { ...toneAfter.voiceAudio, discordToZellous: { syntheticFramesOut: 100, output: { dominantHz: 630, probeRatio: 0.6 }, perSource: { "test-ton": { synthetic: true, dominantHz: 900 } } } } }, "a wrong injected source frequency did not fail"],
+    [{ ...toneAfter, voiceAudio: { ...toneAfter.voiceAudio, testTone: { enabled: true, hz: 600, frames: 0 } } }, "no injected frames did not fail"]
+  ];
+  for (const [after, label] of toneCases) { let threw = false; try { assertInjectedTone(toneBefore, after, 600); } catch { threw = true; } assert.ok(threw, label); }
   const session = { discordHumanCount: 1, zellousHumanCount: 1 };
   const good = { voiceSessions: [session], zellousVoiceBridge: { connected: true }, voiceDiscordToZellousFrames: 50, voiceZellousToDiscordFrames: 90, voiceDiscordToZellousAudible: 40, voiceZellousToDiscordAudible: 80, voiceReflectionComplete: true, voiceReadinessReason: "VOICE_AUDIO_PROVEN", voiceAudio: { playerStatus: { "voice-bot-1": "playing" }, discordPlayed: { "voice-bot-1": { audible: 80, dominantHz: 440 } } } };
   const start = { voiceDiscordToZellousFrames: 0, voiceZellousToDiscordFrames: 0, voiceDiscordToZellousAudible: 0, voiceZellousToDiscordAudible: 0, voiceAudio: { discordPlayed: { "voice-bot-1": { audible: 0, dominantHz: null } } } };
@@ -69,7 +91,9 @@ async function live() {
   await new Promise(function(resolve) { setTimeout(resolve, windowMs); });
   const after = await health();
   assertVoiceWitness(before, after, humans);
-  console.log("VOICE_WITNESS_PASS discordToZellous=" + String(after.voiceDiscordToZellousFrames - before.voiceDiscordToZellousFrames) + " zellousToDiscord=" + String(after.voiceZellousToDiscordFrames - before.voiceZellousToDiscordFrames) + " windowMs=" + String(windowMs) + " bridgeConnected=" + String(after.zellousVoiceBridge?.connected));
+  const injectedHz = Number(process.env.VOICE_WITNESS_INJECTED_HZ ?? 0);
+  if (injectedHz > 0) assertInjectedTone(before, after, injectedHz);
+  console.log("VOICE_WITNESS_PASS discordToZellous=" + String(after.voiceDiscordToZellousFrames - before.voiceDiscordToZellousFrames) + " zellousToDiscord=" + String(after.voiceZellousToDiscordFrames - before.voiceZellousToDiscordFrames) + " windowMs=" + String(windowMs) + " bridgeConnected=" + String(after.zellousVoiceBridge?.connected) + " hub=" + String(after.zellousVoiceBridge?.hub) + " hubIsBridge=" + String(after.zellousVoiceBridge?.hubIsBridge) + " discordPlayedHz=" + JSON.stringify(Object.values(after.voiceAudio?.discordPlayed ?? {}).map(function(item) { return item.dominantHz; })) + " injectedOutputHz=" + String(after.voiceAudio?.discordToZellous?.output?.dominantHz) + (injectedHz > 0 ? " injected=" + String(injectedHz) : ""));
 }
 
 if (process.argv.includes("--self-test")) selfTest();

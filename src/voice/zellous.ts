@@ -17,6 +17,12 @@ export interface ZellousVoiceState {
   connected: boolean;
   pubkey: string;
   relays: number;
+  hub: string | null;
+  hubIsBridge: boolean;
+  peers: Array<{ pubkey: string; connection: string; hub: boolean }>;
+  relayedSources: string[];
+  uplinkClass: number | null;
+  media: { sent: number; received: number; sequenceGaps: number };
 }
 
 export class ZellousVoiceBridge {
@@ -29,6 +35,8 @@ export class ZellousVoiceBridge {
   private readonly ssrc = Math.floor(Math.random() * 0xfffffff) + 1;
   private sent = 0;
   private received = 0;
+  private sequenceGaps = 0;
+  private readonly lastSequence = new Map<string, number>();
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly onOpus: (peerPubkey: string, opus: Buffer) => void = () => {}) {}
 
@@ -60,8 +68,8 @@ export class ZellousVoiceBridge {
     this.logger.info("zellous voice media", { sent: this.sent, received: this.received, peers: this.ww?.voice?.peers?.size ?? null, states });
   }
 
-  mediaCounters(): { sent: number; received: number } {
-    return { sent: this.sent, received: this.received };
+  mediaCounters(): { sent: number; received: number; sequenceGaps: number } {
+    return { sent: this.sent, received: this.received, sequenceGaps: this.sequenceGaps };
   }
 
   private session(): any {
@@ -74,6 +82,12 @@ export class ZellousVoiceBridge {
         const payload: Buffer | undefined = packet?.payload;
         if (!payload || payload.length === 0) return;
         this.received += 1;
+        const sequence: number | undefined = packet?.header?.sequenceNumber;
+        if (typeof sequence === "number") {
+          const previous = this.lastSequence.get(info.peerPubkey);
+          if (previous !== undefined) { const gap = (sequence - previous - 1) & 0xffff; if (gap > 0 && gap < 1000) this.sequenceGaps += gap; }
+          this.lastSequence.set(info.peerPubkey, sequence);
+        }
         this.onOpus(info.peerPubkey, Buffer.from(payload));
       });
     };
@@ -116,7 +130,12 @@ export class ZellousVoiceBridge {
   }
 
   state(): ZellousVoiceState {
-    return { channel: this.channel, connected: this.channel !== null, pubkey: voiceBridgePubkey(this.config), relays: this.config.nostrRelays.length };
+    const voice = this.ww?.voice;
+    const hub: string | null = voice?.sfu?.hub ?? null;
+    const own = voiceBridgePubkey(this.config);
+    const peers: ZellousVoiceState["peers"] = [];
+    for (const [pubkey, entry] of voice?.peers?.entries?.() ?? []) peers.push({ pubkey: String(pubkey).slice(0, 8), connection: String((entry.pc ?? entry.connection)?.connectionState), hub: pubkey === hub });
+    return { channel: this.channel, connected: this.channel !== null, pubkey: own, relays: this.config.nostrRelays.length, hub: hub ? hub.slice(0, 8) : null, hubIsBridge: hub === own, peers, relayedSources: [...(voice?.relayed?.keys?.() ?? [])].map((key: string) => String(key).slice(0, 8)), uplinkClass: typeof voice?.sfu?.myClass === "number" ? voice.sfu.myClass : null, media: this.mediaCounters() };
   }
 
   async close(): Promise<void> {

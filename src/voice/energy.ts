@@ -16,6 +16,24 @@ export interface EnergySnapshot {
   peakRms: number;
   dominantHz: number | null;
   lastAudibleAgoMs: number | null;
+  probeRatio: number | null;
+}
+
+export function goertzelPower(pcm: Buffer, hz: number): { tone: number; total: number } {
+  const samples = Math.floor(pcm.length / 4);
+  const coefficient = 2 * Math.cos((2 * Math.PI * hz) / 48000);
+  let previous = 0;
+  let before = 0;
+  let total = 0;
+  for (let index = 0; index < samples; index += 1) {
+    const value = pcm.readInt16LE(index * 4);
+    const next = value + coefficient * previous - before;
+    before = previous;
+    previous = next;
+    total += value * value;
+  }
+  const tone = previous * previous + before * before - coefficient * previous * before;
+  return { tone: (2 * tone) / Math.max(samples, 1), total };
 }
 
 export function estimateHz(frames: Array<{ crossings: number; samples: number }>): number | null {
@@ -43,6 +61,10 @@ export class EnergyMeter {
   private peakRms = 0;
   private lastAudibleAt = 0;
   private recent: Array<{ crossings: number; samples: number }> = [];
+  private probeTone = 0;
+  private probeTotal = 0;
+
+  constructor(private readonly probeHz: number = 0) {}
 
   observe(pcm: Buffer): void {
     this.packets += 1;
@@ -51,11 +73,16 @@ export class EnergyMeter {
     this.audible += 1;
     this.lastAudibleAt = Date.now();
     if (rms > this.peakRms) this.peakRms = rms;
+    if (this.probeHz > 0) {
+      const power = goertzelPower(pcm, this.probeHz);
+      this.probeTone += power.tone;
+      this.probeTotal += power.total;
+    }
     this.recent.push(leftCrossings(pcm));
     if (this.recent.length > WINDOW_FRAMES) this.recent.shift();
   }
 
   snapshot(): EnergySnapshot {
-    return { packets: this.packets, audible: this.audible, peakRms: Math.round(this.peakRms), dominantHz: estimateHz(this.recent), lastAudibleAgoMs: this.lastAudibleAt === 0 ? null : Date.now() - this.lastAudibleAt };
+    return { packets: this.packets, audible: this.audible, peakRms: Math.round(this.peakRms), dominantHz: estimateHz(this.recent), lastAudibleAgoMs: this.lastAudibleAt === 0 ? null : Date.now() - this.lastAudibleAt, probeRatio: this.probeHz > 0 && this.probeTotal > 0 ? Math.round((this.probeTone / this.probeTotal) * 1000) / 1000 : null };
   }
 }
