@@ -7,25 +7,29 @@ const browserCwd = process.env.GM_BROWSER_CWD || "/config/workspace/hyperagent";
 const nl = String.fromCharCode(10);
 const warmBody = ["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000"].join(nl);
 
-function browserCode(firstBody, secondBody) {
+function browserCode(bodies) {
+  const calls = bodies.map(function(body, index) {
+    return [
+      "const part" + String(index) + " = await gm.browser({raw_body:" + JSON.stringify(body) + "});",
+      "if (!part" + String(index) + ".ok || part" + String(index) + ".exit_code !== 0) throw new Error('browser steps " + String(index) + " failed: ' + String(part" + String(index) + ".error));",
+      "parts.push(part" + String(index) + ");"
+    ].join(nl);
+  });
   return [
     "const startReset = await gm.browser_reset({});",
     "if (!startReset || startReset.ok !== true) throw new Error('browser start reset failed: ' + String(startReset && startReset.error));",
     "let result;",
+    "const parts = [];",
     "try {",
     "const warm = await gm.browser({raw_body:" + JSON.stringify(warmBody) + "});",
     "if (!warm.ok) throw new Error('browser warmup failed: ' + String(warm.error));",
-    "const first = await gm.browser({raw_body:" + JSON.stringify(firstBody) + "});",
-    "if (!first.ok || first.exit_code !== 0) throw new Error('first browser steps failed: ' + String(first.error));",
-    "const second = await gm.browser({raw_body:" + JSON.stringify(secondBody) + "});",
-    "if (!second.ok || second.exit_code !== 0) throw new Error('second browser steps failed: ' + String(second.error));",
-    "const firstPages = Array.isArray(first.pages) ? first.pages : [];",
-    "const secondPages = Array.isArray(second.pages) ? second.pages : [];",
-    "const firstSteps = Array.isArray(first.steps) ? first.steps.map(function(step) { return step.action; }) : [];",
-    "const secondSteps = Array.isArray(second.steps) ? second.steps.map(function(step) { return step.action; }) : [];",
-    "const firstEvalValues = firstPages.filter(function(page) { return page.op === 'eval'; }).map(function(page) { return page.value; });",
-    "const secondEvalValues = secondPages.filter(function(page) { return page.op === 'eval'; }).map(function(page) { return page.value; });",
-    "result = {ok:second.ok,exitCode:second.exit_code,evalValues:firstEvalValues.concat(secondEvalValues),firstEvalValues,secondEvalValues,firstSteps,secondSteps,steps:firstSteps.concat(secondSteps)};",
+    calls.join(nl),
+    "const evals = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval'; }).map(function(page) { return page.value; }); };",
+    "const stepsOf = function(part) { return Array.isArray(part.steps) ? part.steps.map(function(step) { return step.action; }) : []; };",
+    "const evalValuesByBody = parts.map(evals);",
+    "const stepsByBody = parts.map(stepsOf);",
+    "const last = parts[parts.length - 1];",
+    "result = {ok:last.ok,exitCode:last.exit_code,evalValues:[].concat(...evalValuesByBody),evalValuesByBody,stepsByBody,firstEvalValues:evalValuesByBody[0],secondEvalValues:evalValuesByBody[1],firstSteps:stepsByBody[0],secondSteps:stepsByBody[1],steps:[].concat(...stepsByBody)};",
     "} finally {",
     "const endReset = await gm.browser_reset({});",
     "if (!endReset || endReset.ok !== true) throw new Error('browser close failed: ' + String(endReset && endReset.error));",
@@ -68,8 +72,8 @@ async function dispatch(code) {
   }
 }
 
-export async function playwriter(firstBody, secondBody) {
-  const parsed = await dispatch(browserCode(firstBody, secondBody));
+export async function playwriter(...bodies) {
+  const parsed = await dispatch(browserCode(bodies));
   assert.equal(parsed.ok, true, "playwriter browser step failed");
   assert.equal(parsed.exitCode, 0, "playwriter browser exit code");
   assert.ok(parsed.evalValues.length > 0, "playwriter returned no evidence");

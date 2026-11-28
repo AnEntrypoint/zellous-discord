@@ -53,6 +53,12 @@ function assertSource(result, log) {
   assert.ok((result.discoverCard.buttons ?? []).includes("Open"), "Discover card has no Open button");
   assert.ok(!String(result.discoverCard.text ?? "").includes("Discord Bridge"), "Discover card shows the stale name");
   assert.equal(result.discoverCard.ok, true, "Discover card witness not ok");
+  assert.ok(Array.isArray(result.forumOpen) && result.forumOpen.length === 4, "forum open result missing");
+  for (const forum of result.forumOpen) {
+    assert.equal(forum.type, "forum", "forum channel " + forum.name + " is not a forum type in the client");
+    assert.equal(forum.opened, true, "forum channel " + forum.name + " did not open in the live client");
+    assert.deepEqual(forum.errors, [], "forum channel " + forum.name + " opened with errors");
+  }
   assert.ok(result.rail && Array.isArray(result.rail.missing), "rail result missing");
   assert.equal(result.rail.listed, result.rail.mapped, "short rail: the live client rail lists " + String(result.rail?.listed) + " of " + String(result.rail?.mapped) + " channels");
   assert.deepEqual(result.rail.missing, [], "short rail: the live client rail does not list " + String((result.rail?.missing ?? []).join(",")));
@@ -68,7 +74,7 @@ function selfTest() {
   const relayMetadata = { "wss://a": { name: "247420", icon }, "wss://b": { name: "Discord Bridge", icon: "" }, "wss://c": null };
   const warnings = [{ surface: "relay", relay: "wss://b", message: "serves name Discord Bridge" }, { surface: "relay", relay: "wss://c", message: "serves no server metadata" }, { surface: "client", message: "the live client rail draws no guild logo" }];
   const browser = { url: "https://anentrypoint.github.io/zellous/nostr-chat/", sendPath: "live-zellous-ui", cachedOnly: false, steps: ["eval", "url", "wait", "eval", "screenshot"], firstSteps: ["eval", "url"], secondSteps: ["eval"], firstBody: "eval=clear\nurl=https://anentrypoint.github.io/zellous/nostr-chat/\nscreenshot=source-discover.png", secondBody: "eval=evidence", screenshot: "source-discover.png" };
-  const base = { ok: true, owner: OWNER_HEX, serverId: "server", surfaces: { discordRest: "247420", relayMetadata: "247420", relayListing: "247420", cachedServers: "247420" }, iconSurfaces: { discordRest: icon, relayMetadata: icon, relayListing: icon, cachedServers: icon }, relayMetadata, accepting: ["wss://a", "wss://b"], staleRelays: ["wss://b"], silentRelays: ["wss://c"], warnings, liveClient: { nameShown: true, railLogoRendered: false, staleNamePresent: false }, rail: { mapped: 22, listed: 22, missing: [] }, discoverCard: { found: true, ok: true, name: "247420", logoSrc: icon, buttons: ["Open"], text: "247420 | Live Discord guild bridge" }, channelSurfaces: { discordRest: channelNames, relaySnapshot: channelNames, cachedChannelMap: channelNames, browserDomVisible: channelNames }, voiceSurfaces: { discordRest: voiceNames, browserDom: voiceNames, headingVisible: true }, channelCount: 22, liveServiceCount: 1, liveServicePid: "1", browser };
+  const base = { ok: true, owner: OWNER_HEX, serverId: "server", surfaces: { discordRest: "247420", relayMetadata: "247420", relayListing: "247420", cachedServers: "247420" }, iconSurfaces: { discordRest: icon, relayMetadata: icon, relayListing: icon, cachedServers: icon }, relayMetadata, accepting: ["wss://a", "wss://b"], staleRelays: ["wss://b"], silentRelays: ["wss://c"], warnings, liveClient: { nameShown: true, railLogoRendered: false, staleNamePresent: false }, rail: { mapped: 22, listed: 22, missing: [] }, forumOpen: ["longpost-longhouse", "ideas-that-will-ruin-my-life", "forum-discussion", "ideas-that-might-heal-your-soul"].map(function(name) { return { name, type: "forum", opened: true, headerShowsName: true, errors: [] }; }), discoverCard: { found: true, ok: true, name: "247420", logoSrc: icon, buttons: ["Open"], text: "247420 | Live Discord guild bridge" }, channelSurfaces: { discordRest: channelNames, relaySnapshot: channelNames, cachedChannelMap: channelNames, browserDomVisible: channelNames }, voiceSurfaces: { discordRest: voiceNames, browserDom: voiceNames, headingVisible: true }, channelCount: 22, liveServiceCount: 1, liveServicePid: "1", browser };
   assertSource(base, "");
   const cases = [
     [{ ...base, owner: "wrong" }, "", "wrong author did not fail"],
@@ -98,6 +104,11 @@ function selfTest() {
     [{ ...base, channelCount: 21 }, "", "changed channel count did not fail"],
     [{ ...base, rail: { mapped: 22, listed: 18, missing: ["forum-discussion", "ideas-that-might-heal-your-soul", "ideas-that-will-ruin-my-life", "longpost-longhouse"] } }, "", "short rail did not fail"],
     [{ ...base, rail: undefined }, "", "missing rail result did not fail"],
+    [{ ...base, forumOpen: undefined }, "", "missing forum open result did not fail"],
+    [{ ...base, forumOpen: base.forumOpen.slice(1) }, "", "a forum channel missing from the open check did not fail"],
+    [{ ...base, forumOpen: base.forumOpen.map(function(forum, index) { return index === 0 ? { ...forum, opened: false } : forum; }) }, "", "a forum channel that did not open did not fail"],
+    [{ ...base, forumOpen: base.forumOpen.map(function(forum, index) { return index === 1 ? { ...forum, errors: ["TypeError: x is undefined"] } : forum; }) }, "", "a forum channel that opened with errors did not fail"],
+    [{ ...base, forumOpen: base.forumOpen.map(function(forum, index) { return index === 2 ? { ...forum, type: "text" } : forum; }) }, "", "a forum channel with the wrong client type did not fail"],
     [{ ...base, discoverCard: undefined }, "", "missing Discover card result did not fail"],
     [{ ...base, discoverCard: { ...base.discoverCard, found: false } }, "", "absent Discover card did not fail"],
     [{ ...base, discoverCard: { ...base.discoverCard, name: "Discord Bridge" } }, "", "stale Discover card name did not fail"],
