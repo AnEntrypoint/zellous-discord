@@ -13,12 +13,15 @@ export function assertVoiceWitness(before, after, humans) {
   if (humans.zellous) assert.ok(after.voiceSessions.some(function(session) { return session.zellousHumanCount > 0; }), "a Zellous join started no bot in the Discord channel");
   if (humans.discord) assert.ok(after.voiceDiscordToZellousFrames - before.voiceDiscordToZellousFrames > 0, "no Discord to Zellous frame crossed during the window");
   if (humans.zellous) assert.ok(after.voiceZellousToDiscordFrames - before.voiceZellousToDiscordFrames > 0, "no Zellous to Discord frame crossed during the window");
+  if (humans.discord) assert.ok(after.voiceDiscordToZellousAudible - before.voiceDiscordToZellousAudible > 0, "no decoded Discord to Zellous audio energy during the window");
+  if (humans.zellous) assert.ok(after.voiceZellousToDiscordAudible - before.voiceZellousToDiscordAudible > 0, "no decoded Zellous to Discord audio energy during the window");
+  if (humans.zellous) assert.ok(Object.values(after.voiceAudio?.playerStatus ?? {}).some(function(status) { return status === "playing" || status === "buffering"; }), "the Discord audio player is not playing");
 }
 
 function selfTest() {
   const session = { discordHumanCount: 1, zellousHumanCount: 1 };
-  const good = { voiceSessions: [session], zellousVoiceBridge: { connected: true }, voiceDiscordToZellousFrames: 50, voiceZellousToDiscordFrames: 90 };
-  const start = { voiceDiscordToZellousFrames: 0, voiceZellousToDiscordFrames: 0 };
+  const good = { voiceSessions: [session], zellousVoiceBridge: { connected: true }, voiceDiscordToZellousFrames: 50, voiceZellousToDiscordFrames: 90, voiceDiscordToZellousAudible: 40, voiceZellousToDiscordAudible: 80, voiceAudio: { playerStatus: { "voice-bot-1": "playing" } } };
+  const start = { voiceDiscordToZellousFrames: 0, voiceZellousToDiscordFrames: 0, voiceDiscordToZellousAudible: 0, voiceZellousToDiscordAudible: 0 };
   const both = { discord: true, zellous: true };
   assertVoiceWitness(start, good, both);
   const cases = [
@@ -27,6 +30,9 @@ function selfTest() {
     [start, { ...good, voiceSessions: [{ discordHumanCount: 1, zellousHumanCount: 0 }] }, both, "Zellous join with no bot did not fail"],
     [{ ...start, voiceDiscordToZellousFrames: 50 }, good, both, "no Discord to Zellous frames did not fail"],
     [{ ...start, voiceZellousToDiscordFrames: 90 }, good, both, "no Zellous to Discord frames did not fail"],
+    [{ ...start, voiceDiscordToZellousAudible: 40 }, good, both, "silent Discord to Zellous frames did not fail"],
+    [{ ...start, voiceZellousToDiscordAudible: 80 }, good, both, "silent Zellous to Discord frames did not fail"],
+    [start, { ...good, voiceAudio: { playerStatus: { "voice-bot-1": "idle" } } }, both, "an idle Discord player did not fail"],
     [start, good, { discord: false, zellous: false }, "no human did not fail"]
   ];
   for (const [a, b, humans, label] of cases) {

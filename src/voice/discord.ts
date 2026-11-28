@@ -1,5 +1,5 @@
 import { PassThrough } from "node:stream";
-import { EndBehaviorType, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel } from "@discordjs/voice";
+import { AudioPlayerStatus, EndBehaviorType, NoSubscriberBehavior, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel } from "@discordjs/voice";
 import { Client, GatewayIntentBits } from "discord.js";
 import type { Config } from "../config.js";
 import type { VoiceFrame } from "../types.js";
@@ -13,6 +13,15 @@ interface DiscordVoiceSession {
   identity: string;
   channelId: string;
   humanUserIds: Set<string>;
+}
+
+function openPlayback(session: { player: any; stream: PassThrough }): void {
+  session.stream = new PassThrough({ objectMode: true, highWaterMark: 16 });
+  session.player.play(createAudioResource(session.stream, { inputType: StreamType.Opus }));
+}
+
+function newPlayer(): any {
+  return createAudioPlayer({ behaviors: { maxMissedFrames: Number.MAX_SAFE_INTEGER, noSubscriber: NoSubscriberBehavior.Play } });
 }
 
 export interface VoiceJoinResult {
@@ -132,11 +141,10 @@ export class DiscordVoicePool {
     await guild.channels.fetch(channelId);
     const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
     await entersState(connection, VoiceConnectionStatus.Ready, 15000);
-    const stream = new PassThrough();
-    const player = createAudioPlayer();
-    player.play(createAudioResource(stream, { inputType: StreamType.Opus }));
+    const player = newPlayer();
+    const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set([humanUserId]) };
+    openPlayback(session);
     connection.subscribe(player);
-    const session: DiscordVoiceSession = { client, connection, player, stream, userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set([humanUserId]) };
     this.sessions.set(identity, session);
     if (isSnowflake(humanUserId)) this.subscribe(identity, humanUserId, function(frame: VoiceFrame) { onFrame(identity, frame); });
     return { identity, botUserId: session.userId, channelId, moved: Boolean(current), shared: false };
@@ -148,14 +156,13 @@ export class DiscordVoicePool {
       const client = await this.clientFor(index);
       const guild = await client.guilds.fetch(guildId);
       await guild.channels.fetch(channelId);
-    await guild.channels.fetch(channelId);
       const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
       await entersState(connection, VoiceConnectionStatus.Ready, 10000);
-      const stream = new PassThrough();
-      const player = createAudioPlayer();
-      player.play(createAudioResource(stream, { inputType: StreamType.Opus }));
+      const player = newPlayer();
+      const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set<string>() };
+      openPlayback(session);
       connection.subscribe(player);
-      this.sessions.set(identity, { client, connection, player, stream, userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set<string>() });
+      this.sessions.set(identity, session);
     }
   }
 
@@ -190,10 +197,13 @@ export class DiscordVoicePool {
     });
   }
 
-  send(identity: string, frame: VoiceFrame): void {
+  send(identity: string, frame: VoiceFrame): boolean {
     const session = this.sessions.get(identity);
-    if (!session) return;
+    if (!session) return false;
+    if (session.player.state.status === AudioPlayerStatus.Idle || session.stream.destroyed || session.stream.writableEnded) openPlayback(session);
+    if (session.stream.writableLength >= 12) return false;
     session.stream.write(Buffer.from(frame.opusPayload, "base64"));
+    return true;
   }
 
   userIds(): string[] {
@@ -202,6 +212,12 @@ export class DiscordVoicePool {
 
   identityIn(channelId: string): string | null {
     return this.sessionIn(channelId)?.identity ?? null;
+  }
+
+  playerStatuses(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const session of this.sessions.values()) out[session.identity] = String(session.player.state.status);
+    return out;
   }
 
   identities(): string[] {
