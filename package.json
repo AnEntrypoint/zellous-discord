@@ -66,7 +66,8 @@
     "restart:recovery": "node scripts/restart-recovery.mjs",
     "health": "node dist/cli.js health",
     "serve": "node dist/cli.js serve",
-    "voice:witness": "node scripts/voice-witness.mjs"
+    "voice:witness": "node scripts/voice-witness.mjs",
+    "hub:relay-check": "node scripts/hub-relay-check.mjs"
   },
   "dependencies": {
     "@discordjs/voice": "0.19.2",
