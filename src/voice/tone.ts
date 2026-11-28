@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import OpusScript from "opusscript";
 import type { OpusMixer } from "./mixer.js";
 
@@ -25,7 +26,7 @@ export class ToneInjector {
   private frames = 0;
   private phase = 0;
 
-  constructor(private readonly mixer: OpusMixer, private readonly hz: number, burstMs: number, intervalMs: number, private readonly gate: () => boolean = () => true) {
+  constructor(private readonly mixer: OpusMixer, private readonly hz: number, burstMs: number, intervalMs: number, private readonly gate: () => boolean = () => true, private readonly logPath: string | null = null, private readonly snapshot: () => Record<string, unknown> = () => ({})) {
     this.burstMs = Math.min(Math.max(burstMs, FRAME_MS), MAX_BURST_MS);
     this.intervalMs = Math.max(intervalMs, MIN_INTERVAL_MS);
   }
@@ -44,10 +45,17 @@ export class ToneInjector {
 
   private burst(): void {
     this.bursts += 1;
+    const burst = this.bursts;
+    const startMs = Date.now();
+    const startSnapshot = this.snapshot();
     let remaining = Math.round(this.burstMs / FRAME_MS);
     const pacer = setInterval(() => {
       remaining -= 1;
-      if (remaining < 0) { clearInterval(pacer); return; }
+      if (remaining < 0) {
+        clearInterval(pacer);
+        if (this.logPath) { try { appendFileSync(this.logPath, JSON.stringify({ burst, hz: this.hz, startMs, startIso: new Date(startMs).toISOString(), endMs: Date.now(), endIso: new Date().toISOString(), start: startSnapshot, end: this.snapshot() }) + "\n"); } catch {} }
+        return;
+      }
       const pcm = Buffer.alloc(FRAME_SAMPLES * 4);
       for (let sample = 0; sample < FRAME_SAMPLES; sample += 1) {
         const value = Math.round(9000 * Math.sin(this.phase));
