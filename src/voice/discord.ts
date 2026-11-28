@@ -1,4 +1,6 @@
-import { PassThrough } from "node:stream";
+import { PassThrough, Transform } from "node:stream";
+import OpusScript from "opusscript";
+import { EnergyMeter, type EnergySnapshot } from "./energy.js";
 import { AudioPlayerStatus, EndBehaviorType, NoSubscriberBehavior, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel } from "@discordjs/voice";
 import { Client, GatewayIntentBits } from "discord.js";
 import type { Config } from "../config.js";
@@ -9,15 +11,27 @@ interface DiscordVoiceSession {
   connection: any;
   player: any;
   stream: PassThrough;
+  played: EnergyMeter;
   userId: string;
   identity: string;
   channelId: string;
   humanUserIds: Set<string>;
 }
 
-function openPlayback(session: { player: any; stream: PassThrough }): void {
-  session.stream = new PassThrough({ objectMode: true, highWaterMark: 16 });
-  session.player.play(createAudioResource(session.stream, { inputType: StreamType.Opus }));
+function openPlayback(session: { player: any; stream: PassThrough; played: EnergyMeter }): void {
+  const decoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
+  const input = new PassThrough({ objectMode: true, highWaterMark: 16 });
+  const tap = new Transform({
+    objectMode: true,
+    transform(chunk: Buffer, _encoding, done) {
+      try { session.played.observe(decoder.decode(chunk)); } catch {}
+      done(null, chunk);
+    },
+    destroy(error, done) { decoder.delete(); done(error); }
+  });
+  input.pipe(tap);
+  session.stream = input;
+  session.player.play(createAudioResource(tap, { inputType: StreamType.Opus }));
 }
 
 function newPlayer(): any {
@@ -142,7 +156,7 @@ export class DiscordVoicePool {
     const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
     await entersState(connection, VoiceConnectionStatus.Ready, 15000);
     const player = newPlayer();
-    const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set([humanUserId]) };
+    const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set([humanUserId]) };
     openPlayback(session);
     connection.subscribe(player);
     this.sessions.set(identity, session);
@@ -159,7 +173,7 @@ export class DiscordVoicePool {
       const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
       await entersState(connection, VoiceConnectionStatus.Ready, 10000);
       const player = newPlayer();
-      const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set<string>() };
+      const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set<string>() };
       openPlayback(session);
       connection.subscribe(player);
       this.sessions.set(identity, session);
@@ -212,6 +226,12 @@ export class DiscordVoicePool {
 
   identityIn(channelId: string): string | null {
     return this.sessionIn(channelId)?.identity ?? null;
+  }
+
+  playedEnergy(): Record<string, EnergySnapshot> {
+    const out: Record<string, EnergySnapshot> = {};
+    for (const session of this.sessions.values()) out[session.identity] = session.played.snapshot();
+    return out;
   }
 
   playerStatuses(): Record<string, string> {

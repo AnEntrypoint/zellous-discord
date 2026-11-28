@@ -1,18 +1,10 @@
 import OpusScript from "opusscript";
+import { AUDIBLE_RMS, EnergyMeter, pcmRms, type EnergySnapshot } from "./energy.js";
 
 const FRAME_SAMPLES = 960;
 const CHANNELS = 2;
 const FRAME_BYTES = FRAME_SAMPLES * CHANNELS * 2;
 const MAX_QUEUED_FRAMES = 12;
-export const AUDIBLE_RMS = 200;
-
-export function pcmRms(pcm: Buffer): number {
-  const samples = Math.floor(pcm.length / 2);
-  if (samples === 0) return 0;
-  let sum = 0;
-  for (let index = 0; index < samples; index += 1) { const value = pcm.readInt16LE(index * 2); sum += value * value; }
-  return Math.sqrt(sum / samples);
-}
 
 interface MixerSource {
   decoder: OpusScript;
@@ -26,6 +18,7 @@ export interface MixerCounters {
   audiblePacketsIn: number;
   audibleFramesOut: number;
   peakRmsOut: number;
+  output: EnergySnapshot;
 }
 
 export class OpusMixer {
@@ -37,6 +30,7 @@ export class OpusMixer {
   private audiblePacketsIn = 0;
   private audibleFramesOut = 0;
   private peakRmsOut = 0;
+  private readonly outputMeter = new EnergyMeter();
   private readonly verifier = new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO);
 
   constructor(private readonly emit: (opus: Buffer, activeSources: number) => void, private readonly tickMs: number = 20) {}
@@ -95,7 +89,9 @@ export class OpusMixer {
     const packet = Buffer.from(encoded);
     this.framesOut += 1;
     try {
-      const rms = pcmRms(this.verifier.decode(packet));
+      const verified = this.verifier.decode(packet);
+      this.outputMeter.observe(verified);
+      const rms = pcmRms(verified);
       if (rms >= AUDIBLE_RMS) this.audibleFramesOut += 1;
       if (rms > this.peakRmsOut) this.peakRmsOut = rms;
     } catch {}
@@ -103,6 +99,6 @@ export class OpusMixer {
   }
 
   counters(): MixerCounters {
-    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut) };
+    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot() };
   }
 }

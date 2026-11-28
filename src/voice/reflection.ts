@@ -148,14 +148,14 @@ export class VoiceReflection {
 
   private syncAudible(): void {
     const toZellous = this.toZellousMixer.counters().audibleFramesOut;
-    const toDiscord = this.toDiscordMixer.counters().audibleFramesOut;
+    const toDiscord = Object.values(this.discordPool.playedEnergy()).reduce((sum, played) => sum + played.audible, 0);
     if (toZellous === this.audibleSynced.toZellous && toDiscord === this.audibleSynced.toDiscord) return;
     this.audibleSynced = { toZellous, toDiscord };
     this.proof = { ...this.proof, discordToZellousAudible: toZellous, zellousToDiscordAudible: toDiscord };
   }
 
   audio() {
-    return { discordToZellous: this.toZellousMixer.counters(), zellousToDiscord: this.toDiscordMixer.counters(), playerStatus: this.discordPool.playerStatuses() };
+    return { discordToZellous: this.toZellousMixer.counters(), zellousToDiscord: this.toDiscordMixer.counters(), playerStatus: this.discordPool.playerStatuses(), discordPlayed: this.discordPool.playedEnergy() };
   }
 
   private writeDiscord(opus: Buffer): void {

@@ -100,7 +100,7 @@ export class BridgeService {
       voiceTokenCount: readiness?.voiceTokenCount ?? 0,
       voicePoolState: readiness?.voicePoolState ?? "absent",
       voiceReflectionComplete: readiness?.voiceReflectionComplete ?? false,
-      voiceReadinessReason: readiness?.reason ?? "UNINITIALIZED",
+      voiceReadinessReason: readiness?.reason ?? "VOICE_UNINITIALIZED",
       voiceIdentityCount: readiness?.identityCount ?? 0,
       voiceFrameCount: readiness?.frameCount ?? 0,
       voiceDiscordToZellousFrames: this.voice ? this.voice.proofState().discordToZellousFrames : 0,
