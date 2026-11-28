@@ -154,7 +154,7 @@ export class ZellousVoiceBridge {
         this.onOpus(info.peerPubkey, Buffer.from(payload));
       });
     };
-    const voice = this.ww.ensureVoice({ serverId: this.serverId, displayName: "Discord bridge", onAudioTrack, onVideoTrack: null });
+    const voice = this.ww.ensureVoice({ serverId: this.serverId, displayName: "Discord bridge", onAudioTrack, onVideoTrack: null, stableRelay: this.config.voiceStableHub });
     voice.setPttMode(false);
     voice.addEventListener("dbg", (event: any) => {
       const detail = event.detail ?? {};
