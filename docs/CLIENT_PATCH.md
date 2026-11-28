@@ -107,3 +107,7 @@ Repository and file: AnEntrypoint/zellous, docs/js/modules/channel-types/index.j
 
 Executed on the live page (fresh visitor, joined to the server): setting the forum channel type's inRail trait to true in the loaded module registry and re-rendering made all four forum channels appear in the page, where before the same page showed none of them (before: inRail undefined and four names absent; after: inRail true and four names present). The change is one line; threaded channels carry the same omission and are not used by this guild. The witness fails on a short rail: source:truth records rail.mapped, rail.listed and rail.missing, prints SOURCE_RAIL_SHORT and exits 1 after writing its result, and source:red-check fails with "short rail" until the rail lists every mapped channel.
 
+## Status after the forum deploy
+
+zellous c4de52c is deployed and serves inRail for forum. The first live runs read 18 of 22 because the browser profile kept the previous channel-types module for the Pages cache lifetime; the witness now refreshes every cached zellous asset before it reloads as a fresh visitor. With that, source:truth reads rail 22 of 22, and the four forum channels each open in the live client without page errors.
+
