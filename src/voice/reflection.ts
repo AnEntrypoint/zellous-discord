@@ -136,6 +136,7 @@ export class VoiceReflection {
   }
 
   private countDiscordToZellous(): void {
+    this.syncAudible();
     this.proof = { ...this.proof, frameCount: this.proof.frameCount + 1, discordToZellousFrames: this.proof.discordToZellousFrames + 1 };
   }
 
@@ -143,11 +144,27 @@ export class VoiceReflection {
     this.toDiscordMixer.push(peerPubkey, opus);
   }
 
+  private audibleSynced = { toZellous: 0, toDiscord: 0 };
+
+  private syncAudible(): void {
+    const toZellous = this.toZellousMixer.counters().audibleFramesOut;
+    const toDiscord = this.toDiscordMixer.counters().audibleFramesOut;
+    if (toZellous === this.audibleSynced.toZellous && toDiscord === this.audibleSynced.toDiscord) return;
+    this.audibleSynced = { toZellous, toDiscord };
+    this.proof = { ...this.proof, discordToZellousAudible: toZellous, zellousToDiscordAudible: toDiscord };
+  }
+
+  audio() {
+    return { discordToZellous: this.toZellousMixer.counters(), zellousToDiscord: this.toDiscordMixer.counters(), playerStatus: this.discordPool.playerStatuses() };
+  }
+
   private writeDiscord(opus: Buffer): void {
     if (!this.bridgeChannelId) return;
     const identity = this.discordPool.identityIn(this.bridgeChannelId);
     if (!identity) return;
-    this.discordPool.send(identity, { voiceId: "zellous-mix", direction: "zellous-to-discord", opusPayload: opus.toString("base64"), ssrc: 0, sequence: 0, timestamp: Date.now(), sampleRate: 48000, channels: 2, codec: "opus", marker: false });
+    const written = this.discordPool.send(identity, { voiceId: "zellous-mix", direction: "zellous-to-discord", opusPayload: opus.toString("base64"), ssrc: 0, sequence: 0, timestamp: Date.now(), sampleRate: 48000, channels: 2, codec: "opus", marker: false });
+    if (!written) return;
+    this.syncAudible();
     this.proof = { ...this.proof, frameCount: this.proof.frameCount + 1, zellousToDiscordFrames: this.proof.zellousToDiscordFrames + 1 };
   }
 
@@ -168,6 +185,7 @@ export class VoiceReflection {
   }
 
   proofState(): VoiceProof {
+    this.syncAudible();
     return { ...this.proof };
   }
 

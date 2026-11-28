@@ -38,3 +38,36 @@ test("mixer emits nothing with no queued audio", async () => {
   mixer.stop();
   assert.equal(emitted.length, 0);
 });
+
+test("mixer counts decoded audio energy and ignores silence", async () => {
+  const encoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
+  const mixer = new OpusMixer(() => undefined, 5);
+  const quietEncoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
+  for (let frame = 0; frame < 6; frame += 1) {
+    mixer.push("loud", Buffer.from(encoder.encode(tone(440), 960)));
+    mixer.push("quiet", Buffer.from(quietEncoder.encode(Buffer.alloc(960 * 4), 960)));
+  }
+  mixer.start();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  quietEncoder.delete();
+  const counters = mixer.counters();
+  mixer.stop();
+  encoder.delete();
+  assert.equal(counters.audiblePacketsIn, 6);
+  assert.ok(counters.audibleFramesOut >= 4);
+  assert.ok(counters.peakRmsOut > 1000);
+});
+
+test("mixer reports no audible output for silent input", async () => {
+  const encoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
+  const mixer = new OpusMixer(() => undefined, 5);
+  for (let frame = 0; frame < 6; frame += 1) mixer.push("quiet", Buffer.from(encoder.encode(Buffer.alloc(960 * 4), 960)));
+  mixer.start();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const counters = mixer.counters();
+  mixer.stop();
+  encoder.delete();
+  assert.ok(counters.framesOut >= 4);
+  assert.equal(counters.audibleFramesOut, 0);
+  assert.equal(counters.audiblePacketsIn, 0);
+});

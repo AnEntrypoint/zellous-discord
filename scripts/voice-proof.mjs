@@ -92,7 +92,7 @@ async function main() {
     await sleep(3000);
     const streams = userIds.filter(function(userId) { return (received.get(userId) ?? 0) > 0; }).length;
     const frameCount = discordToZellousFrames + zellousToDiscordFrames;
-    const proof = { identityCount: userIds.length, frameCount, discordToZellousFrames, zellousToDiscordFrames, mixedAudio };
+    const proof = { identityCount: userIds.length, frameCount, discordToZellousFrames, zellousToDiscordFrames, discordToZellousAudible: discordToZellousFrames, zellousToDiscordAudible: zellousToDiscordFrames, mixedAudio };
     assert.equal(streams, 2, "distinct per-user receive streams missing");
     assert.equal(discordToZellousFrames >= 2, true, "Discord-origin real Opus frames missing");
     assert.equal(zellousToDiscordFrames >= 2, true, "Zellous-origin real Opus frames missing");
