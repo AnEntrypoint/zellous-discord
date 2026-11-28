@@ -5,13 +5,15 @@ import { createInterface } from "node:readline";
 const gmServer = process.env.GM_MCP_SERVER || "/config/.gm-tools/gm-mcp-server.mjs";
 const browserCwd = process.env.GM_BROWSER_CWD || "/config/workspace/hyperagent";
 const nl = String.fromCharCode(10);
+const replyCap = 2000000;
 const warmBody = ["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000"].join(nl);
 
 function browserCode(bodies) {
   const calls = bodies.map(function(body, index) {
     return [
-      "const part" + String(index) + " = await gm.browser({raw_body:" + JSON.stringify(body) + "});",
-      "if (!part" + String(index) + ".ok || part" + String(index) + ".exit_code !== 0) throw new Error('browser steps " + String(index) + " failed: ' + String(part" + String(index) + ".error));",
+      "const part" + String(index) + " = await gm.browser({raw_body:" + JSON.stringify(body) + ",max_chars:" + String(replyCap) + ",full_response:true});",
+      "if (typeof part" + String(index) + " === 'string') throw new Error('browser steps " + String(index) + " returned text, not an object (reply cut at the character cap?): ' + part" + String(index) + ".slice(0, 600));",
+      "if (!part" + String(index) + ".ok || part" + String(index) + ".exit_code !== 0) throw new Error('browser steps " + String(index) + " failed: exit_code=' + String(part" + String(index) + ".exit_code) + ' error=' + String(part" + String(index) + ".error) + ' detail=' + JSON.stringify(part" + String(index) + ", function(key, value) { return typeof value === 'string' && value.length > 400 ? value.slice(0, 400) : value; }).slice(0, 1800));",
       "parts.push(part" + String(index) + ");"
     ].join(nl);
   });

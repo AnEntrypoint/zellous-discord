@@ -47,6 +47,7 @@ export interface Config {
   voiceDiag: boolean;
   voiceKeepalive: boolean;
   voiceStableHub: boolean;
+  voiceJoins: boolean;
   voiceTestToneBurstMs: number;
   voiceTestToneIntervalMs: number;
   nostrRelays: string[];
@@ -69,6 +70,7 @@ const schema = z.object({
   DISCORD_TOKEN: z.string().min(1),
   DISCORD_VOICE_TOKENS: z.string().default(""),
   DISCORD_PRIVILEGED_INTENTS: z.enum(["true", "false", "1", "0"]).default("false"),
+  VOICE_JOINS: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_STABLE_HUB: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_KEEPALIVE: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_DIAG: z.enum(["true", "false", "1", "0"]).default("false"),
@@ -156,6 +158,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     voiceDiag: parsed.VOICE_DIAG === "true" || parsed.VOICE_DIAG === "1",
     voiceKeepalive: parsed.VOICE_KEEPALIVE === "true" || parsed.VOICE_KEEPALIVE === "1",
     voiceStableHub: parsed.VOICE_STABLE_HUB === "true" || parsed.VOICE_STABLE_HUB === "1",
+    voiceJoins: parsed.VOICE_JOINS === "true" || parsed.VOICE_JOINS === "1",
     voiceTestToneBurstMs: parsed.VOICE_TEST_TONE_BURST_MS,
     voiceTestToneIntervalMs: parsed.VOICE_TEST_TONE_INTERVAL_MS,
     nostrRelays: parseRelays(relays.value),

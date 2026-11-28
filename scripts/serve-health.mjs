@@ -5,7 +5,8 @@ import { findSecretPattern, redactText } from "../dist/redaction.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
-import { emptyVoiceProof, voiceReadiness } from "../dist/voice/readiness.js";
+import { emptyVoiceProof, mergeVoiceProof, voiceReadiness } from "../dist/voice/readiness.js";
+import { loadEvidence } from "../dist/voice/evidence.js";
 
 function findSecretPatternName(value) {
   return redactText(value);
@@ -13,7 +14,7 @@ function findSecretPatternName(value) {
 
 const port = 8790;
 const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
-  env: { ...process.env, HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1" },
+  env: { ...process.env, HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
   stdio: ["ignore", "pipe", "pipe"]
 });
 
@@ -40,7 +41,8 @@ for (const feature of ["message-content", "presence", "member-list"]) assert.ok(
 assert.equal(health.voiceTokenCount, 2);
 const proofPath = join(expectedConfig.bridgeStateDir, "voice-proof.json");
 const proof = existsSync(proofPath) ? JSON.parse(readFileSync(proofPath, "utf8")) : emptyVoiceProof();
-const readiness = voiceReadiness(expectedConfig, proof);
+const carried = loadEvidence(expectedConfig.bridgeStateDir);
+const readiness = voiceReadiness(expectedConfig, mergeVoiceProof(proof, carried ? carried.proof : null));
 assert.equal(health.voiceReflectionComplete, readiness.voiceReflectionComplete);
 assert.equal(health.voiceTokenCount, readiness.voiceTokenCount);
 assert.equal(health.voiceReadinessReason, readiness.reason);
