@@ -2,7 +2,11 @@ import type { Config } from "../config.js";
 import { deriveSecretKey, loadOrCreateSeed, publicKeyHex } from "../identity.js";
 import type { Logger } from "../logger.js";
 import { RtpHeader, RtpPacket } from "werift";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
+
+const SILENCE_FRAME = Buffer.from([0xf8, 0xff, 0xfe]);
 
 export function voiceBridgeKey(config: Config): Uint8Array {
   return deriveSecretKey(loadOrCreateSeed(config.bridgeStateDir), "zellous-voice-bridge");
@@ -22,7 +26,8 @@ export interface ZellousVoiceState {
   peers: Array<{ pubkey: string; connection: string; hub: boolean }>;
   relayedSources: string[];
   uplinkClass: number | null;
-  media: { sent: number; received: number; sequenceGaps: number };
+  media: { sent: number; received: number; sequenceGaps: number; keepalive: number };
+  stats: Record<string, unknown>;
 }
 
 export class ZellousVoiceBridge {
@@ -40,7 +45,21 @@ export class ZellousVoiceBridge {
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly onOpus: (peerPubkey: string, opus: Buffer) => void = () => {}) {}
 
-  writeOpus(opus: Buffer): boolean {
+  private keepaliveTimer: NodeJS.Timeout | null = null;
+  private keepalive = 0;
+
+  private startKeepalive(): void {
+    if (!this.config.voiceKeepalive || this.keepaliveTimer) return;
+    this.keepaliveTimer = setInterval(() => { if (this.channel && Date.now() - this.lastWrite >= 19) this.writeOpus(SILENCE_FRAME, true); }, 20);
+    this.keepaliveTimer.unref();
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
+    this.keepaliveTimer = null;
+  }
+
+  writeOpus(opus: Buffer, keepalive: boolean = false): boolean {
     const track = this.ww?.voice?.localStream?.getAudioTracks?.()[0];
     if (!track || typeof track.writeRtp !== "function" || !this.channel) return false;
     const now = Date.now();
@@ -53,11 +72,55 @@ export class ZellousVoiceBridge {
       this.logger.warn("zellous voice write failed", { message: error instanceof Error ? error.message : String(error) });
       return false;
     }
+    if (keepalive) { this.keepalive += 1; return false; }
     this.sent += 1;
     return true;
   }
 
   private lastLogged = "";
+  private diagTimer: NodeJS.Timeout | null = null;
+  private diagLast = "";
+  private lastStats: Record<string, unknown> = {};
+
+  private diag(entry: Record<string, unknown>): void {
+    if (!this.config.voiceDiag) return;
+    try { appendFileSync(join(this.config.bridgeStateDir, "voice-diag.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n"); } catch {}
+  }
+
+  private async collectStats(voice: any): Promise<void> {
+    for (const [pubkey, entry] of voice?.peers?.entries?.() ?? []) {
+      const pc = entry.pc ?? entry.connection;
+      if (!pc || typeof pc.getStats !== "function") continue;
+      const summary: Record<string, unknown> = { peer: String(pubkey).slice(0, 8), connection: pc.connectionState, ice: pc.iceConnectionState, signaling: pc.signalingState, senders: pc.getSenders?.().length ?? null, transceivers: pc.getTransceivers?.().map((t: any) => String(t.direction) + "/" + String(t.currentDirection ?? "")) ?? null };
+      try {
+        const report = await pc.getStats();
+        const entries: any[] = typeof report.values === "function" ? [...report.values()] : [];
+        const types: Record<string, unknown[]> = {};
+        for (const stat of entries) (types[String(stat.type)] ||= []).push(stat);
+        const out = (types["outbound-rtp"] ?? []).map((s: any) => ({ ssrc: s.ssrc, kind: s.kind, packetsSent: s.packetsSent, bytesSent: s.bytesSent }));
+        const remoteIn = (types["remote-inbound-rtp"] ?? []).map((s: any) => ({ ssrc: s.ssrc, packetsLost: s.packetsLost, jitter: s.jitter, roundTripTime: s.roundTripTime, fractionLost: s.fractionLost }));
+        const inbound = (types["inbound-rtp"] ?? []).map((s: any) => ({ ssrc: s.ssrc, packetsReceived: s.packetsReceived, packetsLost: s.packetsLost }));
+        const pair = (types["candidate-pair"] ?? []).find((s: any) => s.state === "succeeded" || s.nominated) as any;
+        Object.assign(summary, { outboundRtp: out, remoteInboundRtp: remoteIn, inboundRtp: inbound, pairState: pair?.state ?? null, pairRtt: pair?.currentRoundTripTime ?? null, statTypes: Object.keys(types) });
+      } catch (error) { summary.statsError = error instanceof Error ? error.message : String(error); }
+      this.lastStats[String(pubkey).slice(0, 8)] = summary;
+      this.diag({ k: "stats", ...summary, rtpSent: this.sent, rtpReceived: this.received });
+    }
+  }
+
+  private startDiagnostics(voice: any): void {
+    if (!this.config.voiceDiag || this.diagTimer) return;
+    for (const name of ["hub-changed", "hub-lost", "peer-connect-failed", "peer-connected", "peer-left"]) voice.addEventListener(name, (event: any) => this.diag({ k: name, detail: JSON.parse(JSON.stringify(event.detail ?? {}, (_key, value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 12 ? "[object]" : value)) }));
+    let tick = 0;
+    this.diagTimer = setInterval(() => {
+      tick += 1;
+      const peers = [...(voice?.peers?.entries?.() ?? [])].map(([pk, entry]: [string, any]) => { const pc = entry.pc ?? entry.connection; return String(pk).slice(0, 8) + ":" + String(pc?.connectionState) + "/" + String(pc?.iceConnectionState) + "/" + String(pc?.signalingState); });
+      const key = String(voice?.sfu?.hub ?? "") + "|" + peers.join(",") + "|" + String(voice?.sfu?.hubAt ?? "");
+      if (key !== this.diagLast) { this.diagLast = key; this.diag({ k: "topology", hub: voice?.sfu?.hub ? String(voice.sfu.hub).slice(0, 8) : null, hubAt: voice?.sfu?.hubAt ?? null, peers, seen: [...(voice?.sfu?.seen?.entries?.() ?? [])].map(([pk, v]: [string, any]) => String(pk).slice(0, 8) + ":claim=" + String(v.claim ? String(v.claim).slice(0, 8) : null) + ":ageMs=" + String(Date.now() - v.at)) }); }
+      if (tick % 5 === 0) void this.collectStats(voice);
+    }, 1000);
+    this.diagTimer.unref();
+  }
 
   logCounters(): void {
     const states: string[] = [];
@@ -68,8 +131,8 @@ export class ZellousVoiceBridge {
     this.logger.info("zellous voice media", { sent: this.sent, received: this.received, peers: this.ww?.voice?.peers?.size ?? null, states });
   }
 
-  mediaCounters(): { sent: number; received: number; sequenceGaps: number } {
-    return { sent: this.sent, received: this.received, sequenceGaps: this.sequenceGaps };
+  mediaCounters(): { sent: number; received: number; sequenceGaps: number; keepalive: number } {
+    return { sent: this.sent, received: this.received, sequenceGaps: this.sequenceGaps, keepalive: this.keepalive };
   }
 
   private session(): any {
@@ -95,6 +158,7 @@ export class ZellousVoiceBridge {
     voice.setPttMode(false);
     voice.addEventListener("dbg", (event: any) => {
       const detail = event.detail ?? {};
+      if (this.config.voiceDiag) this.diag({ k: "dbg", detail: JSON.parse(JSON.stringify(detail, (_key, value) => typeof value === "string" && value.length > 120 ? value.slice(0, 120) : value)) });
       if (detail.k === "ice" || detail.k === "connect" || detail.k === "answer-fail" || detail.k === "ice-add-fail" || detail.k === "signal-drop") this.logger.info("zellous voice dbg", { k: detail.k, state: detail.state ?? null, peer: detail.peer ?? null, err: detail.err ?? detail.why ?? null });
     });
     voice.addEventListener("error", (event: any) => { this.logger.warn("zellous voice error", { message: String(event.detail?.message ?? "") }); });
@@ -105,6 +169,7 @@ export class ZellousVoiceBridge {
       pc.createAnswer = plain(pc.createAnswer);
       return pc;
     };
+    this.startDiagnostics(voice);
     return voice;
   }
 
@@ -114,6 +179,7 @@ export class ZellousVoiceBridge {
       if (this.channel) { this.logger.warn("zellous voice bridge already serves another channel", { active: this.channel, requested: channelName }); return; }
       await this.session().connect(channelName, { displayName: "Discord bridge" });
       this.channel = channelName;
+      this.startKeepalive();
       this.logger.info("zellous voice bridge joined", { channel: channelName, pubkey: voiceBridgePubkey(this.config) });
     }).catch((error: unknown) => { this.logger.error("zellous voice bridge join failed", { channel: channelName, message: error instanceof Error ? error.message : String(error) }); });
     return this.chain;
@@ -122,6 +188,7 @@ export class ZellousVoiceBridge {
   leave(channelName: string): Promise<void> {
     this.chain = this.chain.then(async () => {
       if (this.channel !== channelName) return;
+      this.stopKeepalive();
       await this.ww.voice.disconnect();
       this.channel = null;
       this.logger.info("zellous voice bridge left", { channel: channelName });
@@ -135,7 +202,7 @@ export class ZellousVoiceBridge {
     const own = voiceBridgePubkey(this.config);
     const peers: ZellousVoiceState["peers"] = [];
     for (const [pubkey, entry] of voice?.peers?.entries?.() ?? []) peers.push({ pubkey: String(pubkey).slice(0, 8), connection: String((entry.pc ?? entry.connection)?.connectionState), hub: pubkey === hub });
-    return { channel: this.channel, connected: this.channel !== null, pubkey: own, relays: this.config.nostrRelays.length, hub: hub ? hub.slice(0, 8) : null, hubIsBridge: hub === own, peers, relayedSources: [...(voice?.relayed?.keys?.() ?? [])].map((key: string) => String(key).slice(0, 8)), uplinkClass: typeof voice?.sfu?.myClass === "number" ? voice.sfu.myClass : null, media: this.mediaCounters() };
+    return { channel: this.channel, connected: this.channel !== null, pubkey: own, relays: this.config.nostrRelays.length, hub: hub ? hub.slice(0, 8) : null, hubIsBridge: hub === own, peers, relayedSources: [...(voice?.relayed?.keys?.() ?? [])].map((key: string) => String(key).slice(0, 8)), uplinkClass: typeof voice?.sfu?.myClass === "number" ? voice.sfu.myClass : null, media: this.mediaCounters(), stats: this.lastStats };
   }
 
   async close(): Promise<void> {
