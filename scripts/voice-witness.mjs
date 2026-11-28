@@ -35,7 +35,7 @@ export function assertVoiceWitness(before, after, humans) {
     const grown = played.reduce(function(sum, item) { return sum + item.audible; }, 0) - beforePlayed.reduce(function(sum, item) { return sum + item.audible; }, 0);
     assert.ok(grown > 0, "the Discord player consumed no audible decoded audio during the window");
     const toneHz = Number(process.env.VOICE_WITNESS_TONE_HZ ?? 0);
-    if (toneHz > 0) assert.ok(played.some(function(item) { return item.dominantHz !== null && Math.abs(item.dominantHz - toneHz) <= toneHz * 0.05; }), "the Discord-bound audio does not carry the " + String(toneHz) + " Hz tone: " + JSON.stringify(played.map(function(item) { return item.dominantHz; })));
+    if (toneHz > 0) assert.ok(played.some(function(item) { return typeof item.probeRatio === "number" && item.probeRatio >= 0.2; }), "the Discord-bound audio does not carry the " + String(toneHz) + " Hz tone (service needs VOICE_PROBE_HZ=" + String(toneHz) + "): " + JSON.stringify(played.map(function(item) { return [item.dominantHz, item.probeRatio]; })));
   }
   if (humans.zellous) assert.ok(Object.values(after.voiceAudio?.playerStatus ?? {}).some(function(status) { return status === "playing" || status === "buffering"; }), "the Discord audio player is not playing");
 }

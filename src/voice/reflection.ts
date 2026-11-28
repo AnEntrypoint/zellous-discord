@@ -39,7 +39,7 @@ export class VoiceReflection {
     this.discordPool = new DiscordVoicePool(config);
     this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
     this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz);
-    this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus));
+    this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus), 20, config.voiceProbeHz);
     setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref();
     this.tone = config.voiceTestToneHz > 0 ? new ToneInjector(this.toZellousMixer, config.voiceTestToneHz, config.voiceTestToneBurstMs, config.voiceTestToneIntervalMs, () => this.zellousBridge.state().connected) : null;
     this.tone?.start();
