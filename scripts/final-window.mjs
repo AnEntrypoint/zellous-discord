@@ -9,7 +9,7 @@ const windows = {
   a: [
     npm("typecheck"), npm("build"), npm("unit"), npm("integration"), npm("config:check"),
     npm("intent:guard"), npm("intent:red-check"), npm("spec:alignment"), npm("spec:red-check"),
-    npm("live:alignment"), npm("alignment:red-check"), npm("discover:red-check"),
+    npm("live:alignment", "--", "--offline"), npm("alignment:red-check"), npm("discover:red-check"),
     npm("source:red-check", "--", "--self-test"), npm("presence:red-check", "--", "--self-test"),
     npm("cleanup:red-check", "--", "--self-test"), npm("channel-root:red-check", "--", "--self-test"),
     npm("text:red-check", "--", "--self-test"), npm("voice:red-check", "--", "--self-test"),
@@ -18,7 +18,7 @@ const windows = {
     ["git", ["check-ignore", "-v", ".env"]]
   ],
   b: [
-    npm("discover:query"), npm("source:truth"), npm("source:red-check"), npm("presence:red-check"),
+    npm("discover:query"), npm("live:alignment"), npm("source:truth"), npm("source:red-check"), npm("presence:red-check"),
     npm("snapshot:reconcile"), npm("live:inventory"), npm("snapshot:red-check"), npm("channel-root:red-check"), npm("cleanup:red-check"), npm("attribution:witness"), npm("forum:witness"), npm("text:marker"), npm("text:red-check"), npm("ui:marker"), npm("ui:marker-red-check"), npm("serve:check")
   ]
 };
