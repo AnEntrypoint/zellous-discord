@@ -65,7 +65,8 @@
     "live:restart": "node scripts/live-restart.mjs",
     "restart:recovery": "node scripts/restart-recovery.mjs",
     "health": "node dist/cli.js health",
-    "serve": "node dist/cli.js serve"
+    "serve": "node dist/cli.js serve",
+    "voice:witness": "node scripts/voice-witness.mjs"
   },
   "dependencies": {
     "@discordjs/voice": "0.19.2",
