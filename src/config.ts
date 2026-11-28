@@ -43,6 +43,7 @@ export interface Config {
   voiceIdentityCapacity: number;
   privilegedIntentsEnabled: boolean;
   voiceTestToneHz: number;
+  voiceProbeHz: number;
   voiceTestToneBurstMs: number;
   voiceTestToneIntervalMs: number;
   nostrRelays: string[];
@@ -65,6 +66,7 @@ const schema = z.object({
   DISCORD_TOKEN: z.string().min(1),
   DISCORD_VOICE_TOKENS: z.string().default(""),
   DISCORD_PRIVILEGED_INTENTS: z.enum(["true", "false", "1", "0"]).default("false"),
+  VOICE_PROBE_HZ: z.coerce.number().min(0).max(20000).default(0),
   VOICE_TEST_TONE_HZ: z.coerce.number().min(0).max(20000).default(0),
   VOICE_TEST_TONE_BURST_MS: z.coerce.number().min(20).max(5000).default(2000),
   VOICE_TEST_TONE_INTERVAL_MS: z.coerce.number().min(5000).max(3600000).default(10000),
@@ -144,6 +146,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     voiceIdentityCapacity: voiceTokens.length,
     privilegedIntentsEnabled: parsed.DISCORD_PRIVILEGED_INTENTS === "true" || parsed.DISCORD_PRIVILEGED_INTENTS === "1",
     voiceTestToneHz: parsed.VOICE_TEST_TONE_HZ,
+    voiceProbeHz: parsed.VOICE_PROBE_HZ,
     voiceTestToneBurstMs: parsed.VOICE_TEST_TONE_BURST_MS,
     voiceTestToneIntervalMs: parsed.VOICE_TEST_TONE_INTERVAL_MS,
     nostrRelays: parseRelays(relays.value),

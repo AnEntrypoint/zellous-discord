@@ -156,7 +156,7 @@ export class DiscordVoicePool {
     const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
     await entersState(connection, VoiceConnectionStatus.Ready, 15000);
     const player = newPlayer();
-    const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set([humanUserId]) };
+    const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(this.config.voiceProbeHz), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set([humanUserId]) };
     openPlayback(session);
     connection.subscribe(player);
     this.sessions.set(identity, session);
@@ -173,7 +173,7 @@ export class DiscordVoicePool {
       const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
       await entersState(connection, VoiceConnectionStatus.Ready, 10000);
       const player = newPlayer();
-      const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set<string>() };
+      const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(this.config.voiceProbeHz), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set<string>() };
       openPlayback(session);
       connection.subscribe(player);
       this.sessions.set(identity, session);

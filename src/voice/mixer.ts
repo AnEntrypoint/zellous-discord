@@ -42,7 +42,7 @@ export class OpusMixer {
 
   private syntheticFramesOut = 0;
 
-  constructor(private readonly emit: (opus: Buffer, activeSources: number, realSources: number) => void, private readonly tickMs: number = 20, probeHz: number = 0) {
+  constructor(private readonly emit: (opus: Buffer, activeSources: number, realSources: number) => void, private readonly tickMs: number = 20, private readonly probeHz: number = 0) {
     this.outputMeter = new EnergyMeter(probeHz);
   }
 
@@ -63,7 +63,7 @@ export class OpusMixer {
   push(sourceId: string, opus: Buffer, synthetic: boolean = false): void {
     let source = this.sources.get(sourceId);
     if (!source) {
-      source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0 };
+      source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(this.probeHz), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0 };
       this.sources.set(sourceId, source);
     }
     let decoded: Buffer;
