@@ -4,7 +4,7 @@ Each Done condition of specs/discord-live-reflection.md read against live eviden
 
 | Condition | State | Evidence |
 |---|---|---|
-| 1a Bridge live against guild 367741339393327104, owner-signed server on Discover | proven on relays, card render not witnessed | one service answering /health; discover:query RELAY_QUERY_PASS for kinds 34550 and 30078 signed by 988af764; the Discover dialog card itself was not read from the client |
+| 1a Bridge live against guild 367741339393327104, owner-signed server on Discover | proven | one service answering /health; discover:query RELAY_QUERY_PASS for kinds 34550 and 30078 signed by 988af764; the live client Discover surface (rail compass, surface discover) renders the card 247420 with the Discord guild logo img (ds-g3-dsc-img, source the guild icon URL), the listing description, community and en, the tags and an Open button, and no Discord Bridge text; source:truth discoverCard.ok=true |
 | 1b Live client shows 247420 and the carried-over logo | proven | fresh-visitor source:truth: rail title 247420, rail img ca-rail-logo from the Discord guild icon URL, no Discord Bridge text; relay.primal.net and relay.snort.social serve it, nos.lol serves the old name and relay.damus.io is silent (warnings) |
 | 1c Voice bridge visible | proven on both client lists, bot join proven one way | three voice channels under VOICE CHANNELS equal Discord's three; a Zellous join started the Discord bot and voice:bridge confirmed it with Discord's own voice state |
 | 1d 21 canonical channels plus Rules in the client | open | client state holds 22, the rail lists 18; the four forum channels lack the inRail trait in zellous docs/js/modules/channel-types/index.js (docs/CLIENT_PATCH.md); the witness now fails on the short rail |

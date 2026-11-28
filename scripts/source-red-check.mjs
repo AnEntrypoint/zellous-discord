@@ -45,6 +45,14 @@ function assertSource(result, log) {
   assert.equal(channels.discordRest.length, 22, "changed channel count");
   assert.equal(result.channelCount, 22, "changed channel count");
   for (const name of requiredChannelNames) assert.ok(channels.browserDomVisible.includes(name), "browser DOM missing channel " + name);
+  assert.ok(result.discoverCard, "Discover card result missing");
+  assert.equal(result.discoverCard.found, true, "Discover card for 247420 is not shown in the live client");
+  assert.equal(result.discoverCard.name, "247420", "Discover card name is not 247420");
+  assert.ok(String(result.discoverCard.logoSrc).startsWith(iconPrefix), "Discover card does not carry the Discord guild logo");
+  assert.equal(result.discoverCard.logoSrc, result.iconSurfaces.discordRest, "Discover card logo is not the Discord guild logo");
+  assert.ok((result.discoverCard.buttons ?? []).includes("Open"), "Discover card has no Open button");
+  assert.ok(!String(result.discoverCard.text ?? "").includes("Discord Bridge"), "Discover card shows the stale name");
+  assert.equal(result.discoverCard.ok, true, "Discover card witness not ok");
   assert.ok(result.rail && Array.isArray(result.rail.missing), "rail result missing");
   assert.equal(result.rail.listed, result.rail.mapped, "short rail: the live client rail lists " + String(result.rail?.listed) + " of " + String(result.rail?.mapped) + " channels");
   assert.deepEqual(result.rail.missing, [], "short rail: the live client rail does not list " + String((result.rail?.missing ?? []).join(",")));
@@ -60,7 +68,7 @@ function selfTest() {
   const relayMetadata = { "wss://a": { name: "247420", icon }, "wss://b": { name: "Discord Bridge", icon: "" }, "wss://c": null };
   const warnings = [{ surface: "relay", relay: "wss://b", message: "serves name Discord Bridge" }, { surface: "relay", relay: "wss://c", message: "serves no server metadata" }, { surface: "client", message: "the live client rail draws no guild logo" }];
   const browser = { url: "https://anentrypoint.github.io/zellous/nostr-chat/", sendPath: "live-zellous-ui", cachedOnly: false, steps: ["eval", "url", "wait", "eval", "screenshot"], firstSteps: ["eval", "url"], secondSteps: ["eval"], firstBody: "eval=clear\nurl=https://anentrypoint.github.io/zellous/nostr-chat/\nscreenshot=source-discover.png", secondBody: "eval=evidence", screenshot: "source-discover.png" };
-  const base = { ok: true, owner: OWNER_HEX, serverId: "server", surfaces: { discordRest: "247420", relayMetadata: "247420", relayListing: "247420", cachedServers: "247420" }, iconSurfaces: { discordRest: icon, relayMetadata: icon, relayListing: icon, cachedServers: icon }, relayMetadata, accepting: ["wss://a", "wss://b"], staleRelays: ["wss://b"], silentRelays: ["wss://c"], warnings, liveClient: { nameShown: true, railLogoRendered: false, staleNamePresent: false }, rail: { mapped: 22, listed: 22, missing: [] }, channelSurfaces: { discordRest: channelNames, relaySnapshot: channelNames, cachedChannelMap: channelNames, browserDomVisible: channelNames }, voiceSurfaces: { discordRest: voiceNames, browserDom: voiceNames, headingVisible: true }, channelCount: 22, liveServiceCount: 1, liveServicePid: "1", browser };
+  const base = { ok: true, owner: OWNER_HEX, serverId: "server", surfaces: { discordRest: "247420", relayMetadata: "247420", relayListing: "247420", cachedServers: "247420" }, iconSurfaces: { discordRest: icon, relayMetadata: icon, relayListing: icon, cachedServers: icon }, relayMetadata, accepting: ["wss://a", "wss://b"], staleRelays: ["wss://b"], silentRelays: ["wss://c"], warnings, liveClient: { nameShown: true, railLogoRendered: false, staleNamePresent: false }, rail: { mapped: 22, listed: 22, missing: [] }, discoverCard: { found: true, ok: true, name: "247420", logoSrc: icon, buttons: ["Open"], text: "247420 | Live Discord guild bridge" }, channelSurfaces: { discordRest: channelNames, relaySnapshot: channelNames, cachedChannelMap: channelNames, browserDomVisible: channelNames }, voiceSurfaces: { discordRest: voiceNames, browserDom: voiceNames, headingVisible: true }, channelCount: 22, liveServiceCount: 1, liveServicePid: "1", browser };
   assertSource(base, "");
   const cases = [
     [{ ...base, owner: "wrong" }, "", "wrong author did not fail"],
@@ -90,6 +98,14 @@ function selfTest() {
     [{ ...base, channelCount: 21 }, "", "changed channel count did not fail"],
     [{ ...base, rail: { mapped: 22, listed: 18, missing: ["forum-discussion", "ideas-that-might-heal-your-soul", "ideas-that-will-ruin-my-life", "longpost-longhouse"] } }, "", "short rail did not fail"],
     [{ ...base, rail: undefined }, "", "missing rail result did not fail"],
+    [{ ...base, discoverCard: undefined }, "", "missing Discover card result did not fail"],
+    [{ ...base, discoverCard: { ...base.discoverCard, found: false } }, "", "absent Discover card did not fail"],
+    [{ ...base, discoverCard: { ...base.discoverCard, name: "Discord Bridge" } }, "", "stale Discover card name did not fail"],
+    [{ ...base, discoverCard: { ...base.discoverCard, logoSrc: "" } }, "", "Discover card without a logo did not fail"],
+    [{ ...base, discoverCard: { ...base.discoverCard, logoSrc: "https://example.com/x.png" } }, "", "Discover card with a foreign logo did not fail"],
+    [{ ...base, discoverCard: { ...base.discoverCard, buttons: [] } }, "", "Discover card without Open did not fail"],
+    [{ ...base, discoverCard: { ...base.discoverCard, text: "Discord Bridge | 247420" } }, "", "Discover card showing the stale name did not fail"],
+    [{ ...base, discoverCard: { ...base.discoverCard, ok: false } }, "", "failed Discover card witness did not fail"],
     [base, "Presence: unknown status", "degraded presence did not fail"],
     [base, "Cannot read properties of null (reading 'userId')", "nullable presence did not fail"],
     [{ ...base, token: syntheticDiscordToken }, "", "secret value did not fail"]
