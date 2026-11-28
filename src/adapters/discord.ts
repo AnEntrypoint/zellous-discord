@@ -124,6 +124,7 @@ export class DiscordAdapter implements BridgeAdapter {
     client.on(Events.VoiceStateUpdate, async (oldState: any, newState: any) => { const state = newState ?? oldState; if (!state) return; if (oldState?.channelId === newState?.channelId) return; await publish(this.voiceEvent(state)); });
     client.on(Events.Error, async (error: Error) => { this.logger.error("discord gateway error", { message: error.message }); });
     await client.login(this.config.discordToken.reveal());
+    for (let attempt = 0; attempt < 40 && !(client.isReady() && client.guilds.cache.get(this.config.discordGuildId)); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 500));
     if (client.isReady()) ready = true;
     const guild = client.guilds.cache.get(this.config.discordGuildId);
     for (const state of guild?.voiceStates.cache.values() ?? []) if (state.channelId && !state.member?.user?.bot) await publish(this.voiceEvent(state));

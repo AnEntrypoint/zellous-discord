@@ -8,6 +8,7 @@ import { VoiceIdentityLedger } from "./identity.js";
 import { VoiceWorkerPool } from "./pool.js";
 import { emptyVoiceProof, voiceReadiness, type VoiceProof } from "./readiness.js";
 import { WeriftVoicePeer } from "./webrtc.js";
+import { OpusMixer } from "./mixer.js";
 import { ZellousVoiceBridge } from "./zellous.js";
 
 function frameFromVoiceEvent(event: CanonicalEvent): VoiceFrame | null {
@@ -28,10 +29,18 @@ export class VoiceReflection {
   private readonly discordHumans = new Map<string, Set<string>>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly proofPath: string;
+  private readonly toZellousMixer: OpusMixer;
+  private readonly toDiscordMixer: OpusMixer;
+  private bridgeChannelId: string | null = null;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null) {
     this.discordPool = new DiscordVoicePool(config);
-    this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger);
+    this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
+    this.toZellousMixer = new OpusMixer((opus) => { if (this.zellousBridge.writeOpus(opus)) this.countDiscordToZellous(); });
+    this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus));
+    setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref();
+    this.toZellousMixer.start();
+    this.toDiscordMixer.start();
     this.identities = new VoiceIdentityLedger(config.bridgeStateDir);
     this.proofPath = join(config.bridgeStateDir, "voice-proof.json");
     this.loadProof();
@@ -54,7 +63,7 @@ export class VoiceReflection {
     }
     const frame = frameFromVoiceEvent(event);
     if (!frame) return;
-    if (frame.direction === "zellous-to-discord") this.acceptZellousFrame(frame);
+    if (frame.direction === "zellous-to-discord") this.toDiscordMixer.push(frame.voiceId, Buffer.from(frame.opusPayload, "base64"));
   }
 
   private followHuman(event: CanonicalEvent): void {
@@ -96,7 +105,10 @@ export class VoiceReflection {
     set.add(userId);
     this.discordHumans.set(channelId, set);
     const name = this.channelName(channelId);
-    if (name) await this.zellousBridge.join(name);
+    if (name) {
+      await this.zellousBridge.join(name);
+      if (this.zellousBridge.state().channel === name) this.bridgeChannelId = channelId;
+    }
   }
 
   private async releaseDiscordHuman(userId: string): Promise<void> {
@@ -106,6 +118,7 @@ export class VoiceReflection {
         this.discordHumans.delete(channelId);
         const name = this.channelName(channelId);
         if (name) await this.zellousBridge.leave(name);
+        if (this.bridgeChannelId === channelId) this.bridgeChannelId = null;
       }
     }
   }
@@ -118,19 +131,23 @@ export class VoiceReflection {
     this.proof = { ...this.proof, identityCount: this.discordPool.identities().length };
   }
 
-  private acceptDiscordFrame(identity: string, frame: VoiceFrame): void {
-    this.workers.send(identity, frame);
-    const peer = this.peers.get(frame.voiceId);
-    if (!peer) return;
-    peer.writeFrame(frame);
+  private acceptDiscordFrame(_identity: string, frame: VoiceFrame): void {
+    this.toZellousMixer.push(frame.voiceId, Buffer.from(frame.opusPayload, "base64"));
+  }
+
+  private countDiscordToZellous(): void {
     this.proof = { ...this.proof, frameCount: this.proof.frameCount + 1, discordToZellousFrames: this.proof.discordToZellousFrames + 1 };
   }
 
-  private acceptZellousFrame(frame: VoiceFrame): void {
-    const identity = this.discordPool.identities()[0];
+  private fromZellous(peerPubkey: string, opus: Buffer): void {
+    this.toDiscordMixer.push(peerPubkey, opus);
+  }
+
+  private writeDiscord(opus: Buffer): void {
+    if (!this.bridgeChannelId) return;
+    const identity = this.discordPool.identityIn(this.bridgeChannelId);
     if (!identity) return;
-    this.workers.send(identity, frame);
-    this.discordPool.send(identity, frame);
+    this.discordPool.send(identity, { voiceId: "zellous-mix", direction: "zellous-to-discord", opusPayload: opus.toString("base64"), ssrc: 0, sequence: 0, timestamp: Date.now(), sampleRate: 48000, channels: 2, codec: "opus", marker: false });
     this.proof = { ...this.proof, frameCount: this.proof.frameCount + 1, zellousToDiscordFrames: this.proof.zellousToDiscordFrames + 1 };
   }
 
@@ -155,6 +172,8 @@ export class VoiceReflection {
   }
 
   async stop(): Promise<void> {
+    this.toZellousMixer.stop();
+    this.toDiscordMixer.stop();
     await this.zellousBridge.close();
     await this.discordPool.close();
     await this.workers.stopAll();

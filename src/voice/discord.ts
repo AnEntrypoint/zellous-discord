@@ -101,7 +101,15 @@ export class DiscordVoicePool {
     return -1;
   }
 
-  async join(guildId: string, channelId: string, humanUserId: string, onFrame: (identity: string, frame: VoiceFrame) => void): Promise<VoiceJoinResult | null> {
+  private joinChain: Promise<unknown> = Promise.resolve();
+
+  join(guildId: string, channelId: string, humanUserId: string, onFrame: (identity: string, frame: VoiceFrame) => void): Promise<VoiceJoinResult | null> {
+    const run = this.joinChain.then(() => this.joinNow(guildId, channelId, humanUserId, onFrame));
+    this.joinChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async joinNow(guildId: string, channelId: string, humanUserId: string, onFrame: (identity: string, frame: VoiceFrame) => void): Promise<VoiceJoinResult | null> {
     const current = this.sessionFor(humanUserId);
     if (current && current.channelId === channelId) return { identity: current.identity, botUserId: current.userId, channelId, moved: false, shared: current.humanUserIds.size > 1 };
     if (current) this.leave(humanUserId);
@@ -190,6 +198,10 @@ export class DiscordVoicePool {
 
   userIds(): string[] {
     return Array.from(this.sessions.values()).map((session) => session.userId);
+  }
+
+  identityIn(channelId: string): string | null {
+    return this.sessionIn(channelId)?.identity ?? null;
   }
 
   identities(): string[] {
