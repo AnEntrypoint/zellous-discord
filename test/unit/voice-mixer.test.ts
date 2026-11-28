@@ -1,0 +1,40 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import OpusScript from "opusscript";
+import { OpusMixer } from "../../src/voice/mixer.js";
+
+function tone(frequency: number): Buffer {
+  const pcm = Buffer.alloc(960 * 2 * 2);
+  for (let index = 0; index < 960; index += 1) {
+    const value = Math.round(8000 * Math.sin((2 * Math.PI * frequency * index) / 48000));
+    pcm.writeInt16LE(value, index * 4);
+    pcm.writeInt16LE(value, index * 4 + 2);
+  }
+  return pcm;
+}
+
+test("mixer decodes two sources and emits one encoded frame per tick", async () => {
+  const encoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
+  const emitted: Array<{ size: number; active: number }> = [];
+  const mixer = new OpusMixer((opus, active) => emitted.push({ size: opus.length, active }), 5);
+  for (let frame = 0; frame < 6; frame += 1) {
+    mixer.push("a", Buffer.from(encoder.encode(tone(440), 960)));
+    mixer.push("b", Buffer.from(encoder.encode(tone(660), 960)));
+  }
+  mixer.start();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  mixer.stop();
+  encoder.delete();
+  assert.ok(emitted.length >= 4);
+  assert.ok(emitted.every((item) => item.size > 0));
+  assert.ok(emitted.some((item) => item.active === 2));
+});
+
+test("mixer emits nothing with no queued audio", async () => {
+  const emitted: number[] = [];
+  const mixer = new OpusMixer((opus) => emitted.push(opus.length), 5);
+  mixer.start();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  mixer.stop();
+  assert.equal(emitted.length, 0);
+});

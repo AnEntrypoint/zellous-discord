@@ -17,7 +17,7 @@ function assertSessions(health, voiceStates, channelNames = new Map()) {
     }
   }
   if (!health.voiceSessions.some(function(session) { return session.discordHumanCount > 0; })) assert.notEqual(health.zellousVoiceBridge?.connected, true, "Zellous voice bridge joined without a Discord human");
-  assert.equal(health.voiceReflectionComplete, false, "voice reported complete without delivered frames");
+  assert.ok(health.voiceReflectionComplete !== true || Number(health.voiceFrameCount) >= 2, "voice reported complete without delivered frames");
 }
 
 function selfTest() {
@@ -30,7 +30,7 @@ function selfTest() {
     [health, new Map([["1", "8"]]), "bot in the wrong channel did not fail"],
     [health, new Map(), "bot absent on Discord did not fail"],
     [{ ...health, voiceSessions: [{ ...health.voiceSessions[0], humanCount: 0 }] }, new Map([["1", "9"]]), "bot without a human did not fail"],
-    [{ ...health, voiceReflectionComplete: true }, new Map([["1", "9"]]), "complete without frames did not fail"],
+    [{ ...health, voiceReflectionComplete: true, voiceFrameCount: 0 }, new Map([["1", "9"]]), "complete without frames did not fail"],
     [{ ...health, zellousVoiceBridge: { connected: false, channel: null } }, new Map([["1", "9"]]), "Discord join without the Zellous bridge did not fail"],
     [{ ...health, zellousVoiceBridge: { connected: true, channel: "other" } }, new Map([["1", "9"]]), "Zellous bridge in the wrong channel did not fail"],
     [{ ...health, voiceSessions: [{ ...health.voiceSessions[0], discordHumanCount: 0, zellousHumanCount: 2 }] }, new Map([["1", "9"]]), "Zellous bridge without a Discord human did not fail"],
