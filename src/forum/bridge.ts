@@ -1,0 +1,200 @@
+import { discordRequest } from "../adapters/discord.js";
+import type { Config } from "../config.js";
+import type { Logger } from "../logger.js";
+import { discordMessageKey, discordProfileEvent, liveClientAuthor, parseAttribution, visibleDiscordContent } from "../live/source.js";
+import { publicKeyHex } from "../identity.js";
+import { buildForumPost, buildForumReply, forumRoots, isBridgeEvent, postRootOf, replyTargetOf, snowflakeMs, threadName } from "./events.js";
+import type { ForumStore } from "./store.js";
+
+export interface ForumPool {
+  publish(event: any): unknown;
+  subscribe(id: string, filters: any[], onEvent: (event: any) => void, onEose?: () => void): unknown;
+  unsubscribe?(id: string): unknown;
+}
+
+export type DiscordCall = (config: Config, method: string, path: string, body?: unknown) => Promise<unknown>;
+
+interface DiscordUser { id: string; username: string; global_name?: string | null; bot?: boolean }
+interface DiscordMessage { id: string; type: number; content: string; author: DiscordUser; attachments?: Array<{ url: string }> }
+interface DiscordThread { id: string; name: string; parent_id: string }
+
+const NEW_THREADS_PER_POLL = 10;
+const NEW_REPLIES_PER_POLL = 60;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function discordUsername(user: DiscordUser): string {
+  return String(user.global_name || user.username || user.id);
+}
+
+export function messageBody(message: DiscordMessage): string {
+  const links = (message.attachments ?? []).map((item) => item.url);
+  return [message.content, ...links].filter(Boolean).join("\n");
+}
+
+export class ForumBridge {
+  private timer: NodeJS.Timeout | null = null;
+  private polling = false;
+  private readonly inflight = new Set<string>();
+  private readonly subscriptions: string[] = [];
+
+  constructor(
+    private readonly config: Config,
+    private readonly serverId: string,
+    private readonly logger: Logger,
+    private readonly pool: ForumPool,
+    private readonly forumIds: () => string[],
+    private readonly store: ForumStore,
+    private readonly call: DiscordCall = discordRequest,
+    private readonly pause: (ms: number) => Promise<void> = sleep
+  ) {}
+
+  start(): void {
+    const ids = this.forumIds();
+    const since = Math.floor(this.store.startedAt() / 1000) - 60;
+    if (ids.length > 0) {
+      const roots = [...forumRoots(this.serverId, ids).keys()];
+      this.pool.subscribe("zdb-forum-posts", [{ kinds: [11], "#e": roots, since }], (event) => { void this.onZellousPost(event); });
+      this.pool.subscribe("zdb-forum-replies", [{ kinds: [1111], "#k": ["11"], since }], (event) => { void this.onZellousReply(event); });
+      this.subscriptions.push("zdb-forum-posts", "zdb-forum-replies");
+    }
+    void this.pollDiscord();
+    this.timer = setInterval(() => { void this.pollDiscord(); }, 30000);
+    this.logger.info("forum bridge started", { forums: ids.length, known: this.store.counts() });
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    for (const id of this.subscriptions) this.pool.unsubscribe?.(id);
+  }
+
+  private async threadsOf(forumId: string): Promise<DiscordThread[]> {
+    const found = new Map<string, DiscordThread>();
+    const active = await this.call(this.config, "GET", "/guilds/" + this.config.discordGuildId + "/threads/active") as { threads?: DiscordThread[] };
+    for (const thread of active.threads ?? []) if (thread.parent_id === forumId) found.set(thread.id, thread);
+    let before = "";
+    for (let page = 0; page < 3; page += 1) {
+      const archived = await this.call(this.config, "GET", "/channels/" + forumId + "/threads/archived/public?limit=100" + (before ? "&before=" + encodeURIComponent(before) : "")) as { threads?: Array<DiscordThread & { thread_metadata?: { archive_timestamp?: string } }>; has_more?: boolean };
+      for (const thread of archived.threads ?? []) found.set(thread.id, thread);
+      const last = (archived.threads ?? []).at(-1);
+      if (!archived.has_more || !last?.thread_metadata?.archive_timestamp) break;
+      before = last.thread_metadata.archive_timestamp;
+    }
+    return [...found.values()].sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1));
+  }
+
+  async pollDiscord(): Promise<void> {
+    if (this.polling) return;
+    this.polling = true;
+    let newThreads = 0;
+    let newReplies = 0;
+    try {
+      for (const forumId of this.forumIds()) {
+        const threads = await this.threadsOf(forumId);
+        for (const thread of threads) {
+          let record = this.store.thread(thread.id);
+          if (!record) {
+            if (newThreads >= NEW_THREADS_PER_POLL) continue;
+            record = await this.mirrorThread(thread, forumId);
+            if (record) newThreads += 1;
+          }
+          if (!record) continue;
+          newReplies += await this.mirrorReplies(thread.id, NEW_REPLIES_PER_POLL - newReplies);
+        }
+      }
+    } catch (error) {
+      this.logger.warn("forum poll degraded", { message: error instanceof Error ? error.message : String(error) });
+    } finally { this.polling = false; }
+    if (newThreads + newReplies > 0) this.logger.info("forum mirrored to zellous", { threads: newThreads, replies: newReplies });
+  }
+
+  private async mirrorThread(thread: DiscordThread, forumId: string) {
+    const starter = await this.call(this.config, "GET", "/channels/" + thread.id + "/messages/" + thread.id).catch(() => null) as DiscordMessage | null;
+    if (!starter) return null;
+    if (this.store.messageMirrored(starter.id)) return null;
+    const username = discordUsername(starter.author);
+    const key = discordMessageKey(this.config, starter.author.id);
+    const event = buildForumPost(key, this.serverId, forumId, thread.name, messageBody(starter) || thread.name, username, Math.floor(snowflakeMs(thread.id) / 1000));
+    await Promise.all([this.pool.publish(discordProfileEvent(key, username)), this.pool.publish(event)]);
+    const record = { threadId: thread.id, forumId, postId: String(event.id), postPubkey: String(event.pubkey), origin: "discord" as const, lastMessageId: starter.id };
+    this.store.rememberThread(record);
+    await this.pause(700);
+    return record;
+  }
+
+  private async mirrorReplies(threadId: string, budget: number): Promise<number> {
+    if (budget <= 0) return 0;
+    const record = this.store.thread(threadId);
+    if (!record) return 0;
+    const messages = await this.call(this.config, "GET", "/channels/" + threadId + "/messages?after=" + record.lastMessageId + "&limit=100").catch(() => []) as DiscordMessage[];
+    const ordered = [...messages].sort((a, b) => (BigInt(a.id) > BigInt(b.id) ? 1 : -1));
+    let mirrored = 0;
+    for (const message of ordered) {
+      if (mirrored >= budget) break;
+      if (message.id !== threadId && (message.type === 0 || message.type === 19) && !this.store.messageMirrored(message.id) && !this.store.replyMirrored(message.id)) {
+        const username = discordUsername(message.author);
+        const key = discordMessageKey(this.config, message.author.id);
+        const body = messageBody(message);
+        if (body) {
+          const event = buildForumReply(key, record.postId, record.postPubkey, body, username, Math.floor(snowflakeMs(message.id) / 1000));
+          await Promise.all([this.pool.publish(discordProfileEvent(key, username)), this.pool.publish(event)]);
+          this.store.rememberReply(message.id, String(event.id));
+          mirrored += 1;
+          await this.pause(700);
+        }
+      }
+      this.store.advance(threadId, message.id);
+    }
+    return mirrored;
+  }
+
+  private authorOf(event: any): string {
+    return parseAttribution(event.tags ?? []) ?? liveClientAuthor(String(event.pubkey));
+  }
+
+  async onZellousPost(event: any): Promise<void> {
+    const id = String(event.id);
+    if (isBridgeEvent(event) || this.inflight.has(id) || this.store.threadForPost(id)) return;
+    if (Number(event.created_at) < Math.floor(this.store.startedAt() / 1000) - 60) return;
+    const forumId = forumRoots(this.serverId, this.forumIds()).get(postRootOf(event));
+    if (!forumId) return;
+    this.inflight.add(id);
+    try {
+      const title = String((event.tags ?? []).find((tag: string[]) => tag[0] === "title")?.[1] ?? "untitled");
+      const username = this.authorOf(event);
+      const content = visibleDiscordContent(username, String(event.content || title));
+      const created = await this.call(this.config, "POST", "/channels/" + forumId + "/threads", { name: threadName(title), auto_archive_duration: 10080, message: { content, allowed_mentions: { parse: [] } } }) as { id: string };
+      this.store.rememberMirroredMessage(created.id);
+      this.store.rememberThread({ threadId: created.id, forumId, postId: id, postPubkey: String(event.pubkey), origin: "zellous", lastMessageId: created.id });
+      this.logger.info("forum post mirrored to discord", { forumId, threadId: created.id });
+    } catch (error) {
+      this.inflight.delete(id);
+      this.logger.warn("forum post to discord degraded", { message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  async onZellousReply(event: any): Promise<void> {
+    const id = String(event.id);
+    if (isBridgeEvent(event) || this.inflight.has(id) || this.store.replyMirrored(id)) return;
+    const record = this.store.threadForPost(replyTargetOf(event));
+    if (!record) return;
+    this.inflight.add(id);
+    try {
+      const username = this.authorOf(event);
+      const created = await this.call(this.config, "POST", "/channels/" + record.threadId + "/messages", { content: visibleDiscordContent(username, String(event.content)), allowed_mentions: { parse: [] } }) as { id: string };
+      this.store.rememberMirroredMessage(created.id);
+      this.store.rememberReply(id, created.id);
+      this.logger.info("forum reply mirrored to discord", { threadId: record.threadId });
+    } catch (error) {
+      this.inflight.delete(id);
+      this.logger.warn("forum reply to discord degraded", { message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+}
+
+export function forumKeyPubkey(config: Config, userId: string): string {
+  return publicKeyHex(discordMessageKey(config, userId));
+}
