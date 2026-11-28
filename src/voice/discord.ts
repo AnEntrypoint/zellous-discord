@@ -173,7 +173,7 @@ export class DiscordVoicePool {
   subscribe(identity: string, userId: string, onFrame: (frame: VoiceFrame) => void): void {
     const session = this.sessions.get(identity);
     if (!session) return;
-    const opus = session.connection.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 100 } });
+    const opus = session.connection.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.Manual } });
     opus.on("data", (packet: Buffer) => {
       onFrame({
         voiceId: userId,

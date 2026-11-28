@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+
+const base = process.env.ZDBRIDGE_HEALTH_URL ?? "http://127.0.0.1:8789";
+const windowMs = Number(process.env.VOICE_WITNESS_MS ?? 20000);
+
+export function assertVoiceWitness(before, after, humans) {
+  assert.ok(Array.isArray(after.voiceSessions), "health does not report voice sessions");
+  assert.ok(humans.discord || humans.zellous, "NO_HUMAN_IN_VOICE");
+  if (humans.discord) {
+    assert.ok(after.voiceSessions.some(function(session) { return session.discordHumanCount > 0; }), "a Discord join started no bot session");
+    assert.equal(after.zellousVoiceBridge?.connected, true, "a Discord join did not start the Discord bridge participant in the Zellous room");
+  }
+  if (humans.zellous) assert.ok(after.voiceSessions.some(function(session) { return session.zellousHumanCount > 0; }), "a Zellous join started no bot in the Discord channel");
+  if (humans.discord) assert.ok(after.voiceDiscordToZellousFrames - before.voiceDiscordToZellousFrames > 0, "no Discord to Zellous frame crossed during the window");
+  if (humans.zellous) assert.ok(after.voiceZellousToDiscordFrames - before.voiceZellousToDiscordFrames > 0, "no Zellous to Discord frame crossed during the window");
+}
+
+function selfTest() {
+  const session = { discordHumanCount: 1, zellousHumanCount: 1 };
+  const good = { voiceSessions: [session], zellousVoiceBridge: { connected: true }, voiceDiscordToZellousFrames: 50, voiceZellousToDiscordFrames: 90 };
+  const start = { voiceDiscordToZellousFrames: 0, voiceZellousToDiscordFrames: 0 };
+  const both = { discord: true, zellous: true };
+  assertVoiceWitness(start, good, both);
+  const cases = [
+    [start, { ...good, voiceSessions: [] }, both, "Discord join with no bot did not fail"],
+    [start, { ...good, zellousVoiceBridge: { connected: false } }, both, "Discord join without the bridge participant did not fail"],
+    [start, { ...good, voiceSessions: [{ discordHumanCount: 1, zellousHumanCount: 0 }] }, both, "Zellous join with no bot did not fail"],
+    [{ ...start, voiceDiscordToZellousFrames: 50 }, good, both, "no Discord to Zellous frames did not fail"],
+    [{ ...start, voiceZellousToDiscordFrames: 90 }, good, both, "no Zellous to Discord frames did not fail"],
+    [start, good, { discord: false, zellous: false }, "no human did not fail"]
+  ];
+  for (const [a, b, humans, label] of cases) {
+    let threw = false;
+    try { assertVoiceWitness(a, b, humans); } catch { threw = true; }
+    assert.ok(threw, label);
+  }
+  console.log("VOICE_WITNESS_SELF_TEST_PASS cases=" + String(cases.length + 1));
+}
+
+async function health() {
+  return await (await fetch(base + "/health")).json();
+}
+
+async function live() {
+  const before = await health();
+  const humans = { discord: before.voiceSessions.some(function(session) { return session.discordHumanCount > 0; }), zellous: before.voiceSessions.some(function(session) { return session.zellousHumanCount > 0; }) };
+  if (!humans.discord && !humans.zellous) {
+    console.log("VOICE_WITNESS_NO_HUMAN sessions=0 reason=no human is in a mapped voice room; join on either side and rerun");
+    process.exit(2);
+  }
+  await new Promise(function(resolve) { setTimeout(resolve, windowMs); });
+  const after = await health();
+  assertVoiceWitness(before, after, humans);
+  console.log("VOICE_WITNESS_PASS discordToZellous=" + String(after.voiceDiscordToZellousFrames - before.voiceDiscordToZellousFrames) + " zellousToDiscord=" + String(after.voiceZellousToDiscordFrames - before.voiceZellousToDiscordFrames) + " windowMs=" + String(windowMs) + " bridgeConnected=" + String(after.zellousVoiceBridge?.connected));
+}
+
+if (process.argv.includes("--self-test")) selfTest();
+else await live();

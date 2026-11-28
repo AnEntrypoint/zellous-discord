@@ -103,6 +103,8 @@ export class BridgeService {
       voiceReadinessReason: readiness?.reason ?? "UNINITIALIZED",
       voiceIdentityCount: readiness?.identityCount ?? 0,
       voiceFrameCount: readiness?.frameCount ?? 0,
+      voiceDiscordToZellousFrames: this.voice ? this.voice.proofState().discordToZellousFrames : 0,
+      voiceZellousToDiscordFrames: this.voice ? this.voice.proofState().zellousToDiscordFrames : 0,
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,
       voiceSessions: this.voice ? this.voice.sessions() : [],
