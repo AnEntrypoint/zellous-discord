@@ -10,6 +10,7 @@ interface MixerSource {
   decoder: OpusScript;
   pcm: Buffer;
   meter: EnergyMeter;
+  synthetic: boolean;
   bytes: number;
   pcmBytes: number;
   lastToc: number;
@@ -23,7 +24,8 @@ export interface MixerCounters {
   audibleFramesOut: number;
   peakRmsOut: number;
   output: EnergySnapshot;
-  perSource: Record<string, EnergySnapshot & { avgOpusBytes: number; avgPcmBytes: number; lastToc: number }>;
+  syntheticFramesOut: number;
+  perSource: Record<string, EnergySnapshot & { synthetic: boolean; avgOpusBytes: number; avgPcmBytes: number; lastToc: number }>;
 }
 
 export class OpusMixer {
@@ -35,10 +37,14 @@ export class OpusMixer {
   private audiblePacketsIn = 0;
   private audibleFramesOut = 0;
   private peakRmsOut = 0;
-  private readonly outputMeter = new EnergyMeter();
+  private readonly outputMeter: EnergyMeter;
   private readonly verifier = new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO);
 
-  constructor(private readonly emit: (opus: Buffer, activeSources: number) => void, private readonly tickMs: number = 20) {}
+  private syntheticFramesOut = 0;
+
+  constructor(private readonly emit: (opus: Buffer, activeSources: number, realSources: number) => void, private readonly tickMs: number = 20, probeHz: number = 0) {
+    this.outputMeter = new EnergyMeter(probeHz);
+  }
 
   start(): void {
     if (this.timer) return;
@@ -54,10 +60,10 @@ export class OpusMixer {
     this.verifier.delete();
   }
 
-  push(sourceId: string, opus: Buffer): void {
+  push(sourceId: string, opus: Buffer, synthetic: boolean = false): void {
     let source = this.sources.get(sourceId);
     if (!source) {
-      source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(), bytes: 0, pcmBytes: 0, lastToc: 0 };
+      source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0 };
       this.sources.set(sourceId, source);
     }
     let decoded: Buffer;
@@ -67,7 +73,7 @@ export class OpusMixer {
     source.bytes += opus.length;
     source.pcmBytes += decoded.length;
     source.lastToc = opus[0] ?? 0;
-    if (pcmRms(decoded) >= AUDIBLE_RMS) this.audiblePacketsIn += 1;
+    if (!synthetic && pcmRms(decoded) >= AUDIBLE_RMS) this.audiblePacketsIn += 1;
     source.pcm = Buffer.concat([source.pcm, decoded]);
     const limit = MAX_QUEUED_FRAMES * FRAME_BYTES;
     if (source.pcm.length > limit) source.pcm = source.pcm.subarray(source.pcm.length - limit);
@@ -82,13 +88,20 @@ export class OpusMixer {
 
   private tick(): void {
     const mixed = new Int32Array(FRAME_SAMPLES * CHANNELS);
+    const real = new Int32Array(FRAME_SAMPLES * CHANNELS);
     let active = 0;
+    let realActive = 0;
     for (const source of this.sources.values()) {
       if (source.pcm.length < FRAME_BYTES) continue;
       const frame = source.pcm.subarray(0, FRAME_BYTES);
       source.pcm = source.pcm.subarray(FRAME_BYTES);
-      for (let index = 0; index < mixed.length; index += 1) mixed[index] += frame.readInt16LE(index * 2);
+      for (let index = 0; index < mixed.length; index += 1) {
+        const sample = frame.readInt16LE(index * 2);
+        mixed[index] += sample;
+        if (!source.synthetic) real[index] += sample;
+      }
       active += 1;
+      if (!source.synthetic) realActive += 1;
     }
     if (active === 0) return;
     const out = Buffer.alloc(FRAME_BYTES);
@@ -101,13 +114,16 @@ export class OpusMixer {
       const verified = this.verifier.decode(packet);
       this.outputMeter.observe(verified);
       const rms = pcmRms(verified);
-      if (rms >= AUDIBLE_RMS) this.audibleFramesOut += 1;
+      let realSquares = 0;
+      for (let index = 0; index < real.length; index += 1) realSquares += real[index] * real[index];
+      if (realActive > 0 && Math.sqrt(realSquares / real.length) >= AUDIBLE_RMS && rms >= AUDIBLE_RMS) this.audibleFramesOut += 1;
+      if (realActive < active) this.syntheticFramesOut += 1;
       if (rms > this.peakRmsOut) this.peakRmsOut = rms;
     } catch {}
-    this.emit(packet, active);
+    this.emit(packet, active, realActive);
   }
 
   counters(): MixerCounters {
-    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc }]; })) };
+    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), syntheticFramesOut: this.syntheticFramesOut, perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, synthetic: source.synthetic, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc }]; })) };
   }
 }

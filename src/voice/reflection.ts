@@ -10,6 +10,7 @@ import { emptyVoiceProof, voiceReadiness, type VoiceProof } from "./readiness.js
 import { WeriftVoicePeer } from "./webrtc.js";
 import { OpusMixer } from "./mixer.js";
 import { ZellousVoiceBridge } from "./zellous.js";
+import { ToneInjector } from "./tone.js";
 
 function frameFromVoiceEvent(event: CanonicalEvent): VoiceFrame | null {
   const voice = event.payload.voice as { opusPayload?: string; identity?: string; userId?: string; direction?: string } | undefined;
@@ -32,13 +33,16 @@ export class VoiceReflection {
   private readonly toZellousMixer: OpusMixer;
   private readonly toDiscordMixer: OpusMixer;
   private bridgeChannelId: string | null = null;
+  private readonly tone: ToneInjector | null;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null) {
     this.discordPool = new DiscordVoicePool(config);
     this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
-    this.toZellousMixer = new OpusMixer((opus) => { if (this.zellousBridge.writeOpus(opus)) this.countDiscordToZellous(); });
+    this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz);
     this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus));
     setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref();
+    this.tone = config.voiceTestToneHz > 0 ? new ToneInjector(this.toZellousMixer, config.voiceTestToneHz, config.voiceTestToneBurstMs, config.voiceTestToneIntervalMs, () => this.zellousBridge.state().connected) : null;
+    this.tone?.start();
     this.toZellousMixer.start();
     this.toDiscordMixer.start();
     this.identities = new VoiceIdentityLedger(config.bridgeStateDir);
@@ -155,7 +159,7 @@ export class VoiceReflection {
   }
 
   audio() {
-    return { discordToZellous: this.toZellousMixer.counters(), zellousToDiscord: this.toDiscordMixer.counters(), playerStatus: this.discordPool.playerStatuses(), discordPlayed: this.discordPool.playedEnergy() };
+    return { discordToZellous: this.toZellousMixer.counters(), zellousToDiscord: this.toDiscordMixer.counters(), testTone: this.tone?.state() ?? { enabled: false, hz: 0, burstMs: 0, intervalMs: 0, bursts: 0, frames: 0 }, playerStatus: this.discordPool.playerStatuses(), discordPlayed: this.discordPool.playedEnergy() };
   }
 
   private writeDiscord(opus: Buffer): void {
@@ -190,6 +194,7 @@ export class VoiceReflection {
   }
 
   async stop(): Promise<void> {
+    this.tone?.stop();
     this.toZellousMixer.stop();
     this.toDiscordMixer.stop();
     await this.zellousBridge.close();
