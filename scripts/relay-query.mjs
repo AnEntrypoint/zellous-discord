@@ -1,27 +1,72 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
 import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
-import { loadConfigFromEnvFile, OWNER_HEX } from "../dist/config.js";
+import { loadConfigFromEnvFile } from "../dist/config.js";
+import { ownerHex, resolveServerId } from "../dist/identity.js";
+import { dtag } from "../dist/nostr.js";
+
+const quorum = 2;
+
+export function judge(rows, relayCount) {
+  const failures = [];
+  const warnings = [];
+  for (const row of rows) {
+    if (row.owners.some(function(pubkey) { return pubkey !== row.owner; })) failures.push(row.label + " signed by a non-owner key");
+    if (row.relays.length < quorum) failures.push(row.label + " is on " + String(row.relays.length) + " of " + String(relayCount) + " relays, quorum is " + String(quorum));
+    else if (row.relays.length < relayCount) warnings.push(row.label + " missing on " + row.missing.join(","));
+  }
+  return { failures, warnings };
+}
+
+function selfTest() {
+  const owner = "o";
+  const good = { label: "a", owner, owners: [owner, owner], relays: ["r1", "r2"], missing: ["r3"] };
+  assert.deepEqual(judge([good], 3).failures, []);
+  assert.equal(judge([good], 3).warnings.length, 1);
+  assert.equal(judge([{ ...good, relays: ["r1"] }], 3).failures.length, 1, "below quorum did not fail");
+  assert.equal(judge([{ ...good, owners: [owner, "x"] }], 3).failures.length, 1, "a non-owner signature did not fail");
+  console.log("RELAY_QUERY_SELF_TEST_PASS cases=4");
+}
+
+async function newest(pool, relay, owner, kind, dTag) {
+  const timeout = new Promise(function(resolve) { setTimeout(function() { resolve([]); }, 10000); });
+  const events = await Promise.race([pool.querySync([relay], { kinds: [kind], authors: [owner], "#d": [dTag], limit: 5 }, { maxWait: 8000 }).catch(function() { return []; }), timeout]);
+  return events.sort(function(a, b) { return b.created_at - a.created_at; })[0] ?? null;
+}
 
 async function main() {
   const config = loadConfigFromEnvFile();
-  if (!existsSync("data/discover-events.json")) throw new Error("owner bundle not published: BRIDGE_PRIVATE_KEY_HEX is missing from .env");
-  const ids = JSON.parse(readFileSync("data/discover-events.json", "utf8"));
-  assert.equal(ids.length, 4, "expected four owner bundle event ids");
+  const owner = ownerHex(config);
+  const serverId = resolveServerId(config, owner);
+  const wanted = [
+    { label: "kind 34550 server", kind: 34550, d: config.zellousServerDTag },
+    { label: "kind 30078 discover listing", kind: 30078, d: dtag("discover", serverId) },
+    { label: "kind 30078 roles", kind: 30078, d: dtag("roles", serverId) },
+    { label: "kind 30078 channel snapshot", kind: 30078, d: dtag("channels", serverId) }
+  ];
   useWebSocketImplementation(globalThis.WebSocket);
-  const pool = new SimplePool({ enableReconnect: true });
-  const found = [];
-  for (const id of ids) {
-    const event = await pool.get(config.nostrRelays, { ids: [id] }, { maxWait: 8000 });
-    assert.ok(event, "missing relay event " + id);
-    assert.equal(event.pubkey, OWNER_HEX, "wrong pubkey for " + id);
-    found.push(event);
-  }
-  pool.destroy();
-  const created = found.map(function(event) { return event.created_at; });
-  assert.deepEqual(created, [...created].sort(function(a, b) { return a - b; }), "event timestamps are not increasing");
-  console.log("RELAY_QUERY_PASS kinds=" + found.map(function(event) { return String(event.kind); }).join(",") + " owner=" + OWNER_HEX);
+  const pool = new SimplePool({ enableReconnect: false });
+  const rows = [];
+  try {
+    for (const item of wanted) {
+      const row = { label: item.label, owner, owners: [], relays: [], missing: [], names: [] };
+      for (const relay of config.nostrRelays) {
+        const event = await newest(pool, relay, owner, item.kind, item.d);
+        if (!event) { row.missing.push(relay); continue; }
+        row.relays.push(relay);
+        row.owners.push(event.pubkey);
+        if (item.kind === 34550) row.names.push(String((event.tags.find(function(tag) { return tag[0] === "name"; }) || [])[1] ?? ""));
+      }
+      rows.push(row);
+    }
+  } finally { pool.destroy(); }
+  const verdict = judge(rows, config.nostrRelays.length);
+  for (const warning of verdict.warnings) console.log("RELAY_QUERY_WARNING " + warning);
+  for (const row of rows) if (row.names.length) console.log("RELAY_QUERY_NAMES " + JSON.stringify(row.names));
+  assert.deepEqual(verdict.failures, [], verdict.failures.join("; "));
+  console.log("RELAY_QUERY_PASS events=" + String(rows.length) + " quorum=" + String(quorum) + " relays=" + rows.map(function(row) { return String(row.relays.length); }).join("/") + " owner=" + owner);
+  process.exit(0);
 }
 
-await main();
+if (process.argv.includes("--self-test")) selfTest();
+else await main();
