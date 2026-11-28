@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const nl = String.fromCharCode(10);
-const livePin = "f1d4d753e671a17a28c81b2479ec98e81d5d716a";
-const previousLivePin = "f2a3ee3a063ed5f13e2134a6a38437e1a4d997fc";
+const livePin = "89bb06cf051d89fcaada814f427d7c9deb51542a";
+const previousLivePin = "f1d4d753e671a17a28c81b2479ec98e81d5d716a";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
 const liveRelays = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nos.lol", "wss://relay.snort.social"];
 const liveRelayText = liveRelays.join(",");
