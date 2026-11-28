@@ -9,6 +9,10 @@ const MAX_QUEUED_FRAMES = 12;
 interface MixerSource {
   decoder: OpusScript;
   pcm: Buffer;
+  meter: EnergyMeter;
+  bytes: number;
+  pcmBytes: number;
+  lastToc: number;
 }
 
 export interface MixerCounters {
@@ -19,6 +23,7 @@ export interface MixerCounters {
   audibleFramesOut: number;
   peakRmsOut: number;
   output: EnergySnapshot;
+  perSource: Record<string, EnergySnapshot & { avgOpusBytes: number; avgPcmBytes: number; lastToc: number }>;
 }
 
 export class OpusMixer {
@@ -52,12 +57,16 @@ export class OpusMixer {
   push(sourceId: string, opus: Buffer): void {
     let source = this.sources.get(sourceId);
     if (!source) {
-      source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0) };
+      source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(), bytes: 0, pcmBytes: 0, lastToc: 0 };
       this.sources.set(sourceId, source);
     }
     let decoded: Buffer;
     try { decoded = source.decoder.decode(opus); } catch { return; }
     this.packetsIn += 1;
+    source.meter.observe(decoded);
+    source.bytes += opus.length;
+    source.pcmBytes += decoded.length;
+    source.lastToc = opus[0] ?? 0;
     if (pcmRms(decoded) >= AUDIBLE_RMS) this.audiblePacketsIn += 1;
     source.pcm = Buffer.concat([source.pcm, decoded]);
     const limit = MAX_QUEUED_FRAMES * FRAME_BYTES;
@@ -99,6 +108,6 @@ export class OpusMixer {
   }
 
   counters(): MixerCounters {
-    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot() };
+    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc }]; })) };
   }
 }
