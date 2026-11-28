@@ -5,6 +5,8 @@ import { loadConfigFromEnvFile } from "../dist/config.js";
 import { bridgeSecretKey, ownerHex, resolveServerId } from "../dist/identity.js";
 import { discordInventory, liveInventory } from "../dist/live/inventory.js";
 import { findSecretPattern, redactText } from "../dist/redaction.js";
+import { emptyVoiceProof, mergeVoiceProof, voiceReadiness } from "../dist/voice/readiness.js";
+import { loadEvidence } from "../dist/voice/evidence.js";
 import { readFileSync } from "node:fs";
 import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
@@ -42,21 +44,24 @@ async function main() {
   const before = ids(await discordInventory(config));
   const port = 8794;
   const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
-    env: { ...process.env, HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1" },
+    env: { ...process.env, HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
     stdio: ["ignore", "pipe", "pipe"]
   });
   let output = "";
   child.stdout.on("data", function(chunk) { output += chunk.toString(); });
   child.stderr.on("data", function(chunk) { output += chunk.toString(); });
-  await new Promise(function(resolve) { setTimeout(resolve, 5000); });
-  let response;
-  try { response = await fetch("http://127.0.0.1:" + String(port) + "/health"); }
-  catch (error) { child.kill("SIGKILL"); throw new Error("health fetch failed; redacted output: " + redactText(output).slice(0, 2000)); }
+  let response = null;
+  for (let attempt = 0; attempt < 30 && !response; attempt += 1) {
+    await new Promise(function(resolve) { setTimeout(resolve, 1000); });
+    try { response = await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(2000) }); } catch { response = null; }
+  }
+  if (!response) { child.kill("SIGKILL"); throw new Error("health fetch failed after 30 attempts; redacted output: " + redactText(output).slice(0, 2000)); }
   if (response.status !== 200) { child.kill("SIGKILL"); throw new Error("health returned " + String(response.status) + "; redacted output: " + redactText(output).slice(0, 2000)); }
   const health = await response.json();
   assert.equal(health.status, "degraded");
   assert.equal(health.privilegedIntentsEnabled, false);
-  assert.equal(health.voiceReflectionComplete, false);
+  const carried = loadEvidence(config.bridgeStateDir);
+  assert.equal(health.voiceReflectionComplete, voiceReadiness(config, mergeVoiceProof(emptyVoiceProof(), carried ? carried.proof : null)).complete);
   assert.equal(findSecretPattern(output), null);
   const pid = child.pid;
   child.kill("SIGTERM");
