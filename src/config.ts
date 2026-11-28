@@ -44,6 +44,8 @@ export interface Config {
   privilegedIntentsEnabled: boolean;
   voiceTestToneHz: number;
   voiceProbeHz: number;
+  voiceDiag: boolean;
+  voiceKeepalive: boolean;
   voiceTestToneBurstMs: number;
   voiceTestToneIntervalMs: number;
   nostrRelays: string[];
@@ -66,6 +68,8 @@ const schema = z.object({
   DISCORD_TOKEN: z.string().min(1),
   DISCORD_VOICE_TOKENS: z.string().default(""),
   DISCORD_PRIVILEGED_INTENTS: z.enum(["true", "false", "1", "0"]).default("false"),
+  VOICE_KEEPALIVE: z.enum(["true", "false", "1", "0"]).default("true"),
+  VOICE_DIAG: z.enum(["true", "false", "1", "0"]).default("false"),
   VOICE_PROBE_HZ: z.coerce.number().min(0).max(20000).default(0),
   VOICE_TEST_TONE_HZ: z.coerce.number().min(0).max(20000).default(0),
   VOICE_TEST_TONE_BURST_MS: z.coerce.number().min(20).max(5000).default(2000),
@@ -147,6 +151,8 @@ export function loadConfig(environment: Record<string, string>): Config {
     privilegedIntentsEnabled: parsed.DISCORD_PRIVILEGED_INTENTS === "true" || parsed.DISCORD_PRIVILEGED_INTENTS === "1",
     voiceTestToneHz: parsed.VOICE_TEST_TONE_HZ,
     voiceProbeHz: parsed.VOICE_PROBE_HZ,
+    voiceDiag: parsed.VOICE_DIAG === "true" || parsed.VOICE_DIAG === "1",
+    voiceKeepalive: parsed.VOICE_KEEPALIVE === "true" || parsed.VOICE_KEEPALIVE === "1",
     voiceTestToneBurstMs: parsed.VOICE_TEST_TONE_BURST_MS,
     voiceTestToneIntervalMs: parsed.VOICE_TEST_TONE_INTERVAL_MS,
     nostrRelays: parseRelays(relays.value),
