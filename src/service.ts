@@ -108,6 +108,7 @@ export class BridgeService {
       voiceDiscordToZellousAudible: this.voice ? this.voice.proofState().discordToZellousAudible : 0,
       voiceZellousToDiscordAudible: this.voice ? this.voice.proofState().zellousToDiscordAudible : 0,
       voiceAudio: this.voice ? this.voice.audio() : null,
+      voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,
       voiceSessions: this.voice ? this.voice.sessions() : [],

@@ -21,6 +21,19 @@ export interface VoiceReadiness {
   frameCount: number;
 }
 
+export function mergeVoiceProof(live: VoiceProof, carried: VoiceProof | null): VoiceProof {
+  if (!carried) return live;
+  return {
+    identityCount: Math.max(live.identityCount, carried.identityCount),
+    frameCount: Math.max(live.frameCount, carried.frameCount),
+    discordToZellousFrames: Math.max(live.discordToZellousFrames, carried.discordToZellousFrames),
+    zellousToDiscordFrames: Math.max(live.zellousToDiscordFrames, carried.zellousToDiscordFrames),
+    discordToZellousAudible: Math.max(live.discordToZellousAudible, carried.discordToZellousAudible),
+    zellousToDiscordAudible: Math.max(live.zellousToDiscordAudible, carried.zellousToDiscordAudible),
+    mixedAudio: live.mixedAudio || carried.mixedAudio
+  };
+}
+
 export function emptyVoiceProof(): VoiceProof {
   return { identityCount: 0, frameCount: 0, discordToZellousFrames: 0, zellousToDiscordFrames: 0, discordToZellousAudible: 0, zellousToDiscordAudible: 0, mixedAudio: false };
 }
