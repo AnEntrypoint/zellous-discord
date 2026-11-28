@@ -92,18 +92,14 @@ export class ForumBridge {
     let newThreads = 0;
     let newReplies = 0;
     try {
-      for (const forumId of this.forumIds()) {
-        const threads = await this.threadsOf(forumId);
-        for (const thread of threads) {
-          let record = this.store.thread(thread.id);
-          if (!record) {
-            if (newThreads >= NEW_THREADS_PER_POLL) continue;
-            record = await this.mirrorThread(thread, forumId);
-            if (record) newThreads += 1;
-          }
-          if (!record) continue;
-          newReplies += await this.mirrorReplies(thread.id, NEW_REPLIES_PER_POLL - newReplies);
-        }
+      const all: Array<{ thread: DiscordThread; forumId: string }> = [];
+      for (const forumId of this.forumIds()) for (const thread of await this.threadsOf(forumId)) all.push({ thread, forumId });
+      all.sort((a, b) => (BigInt(b.thread.id) > BigInt(a.thread.id) ? 1 : -1));
+      const fresh = all.filter((item) => !this.store.thread(item.thread.id)).slice(0, NEW_THREADS_PER_POLL);
+      for (const item of fresh) if (await this.mirrorThread(item.thread, item.forumId)) newThreads += 1;
+      for (const item of all) {
+        if (newReplies >= NEW_REPLIES_PER_POLL) break;
+        if (this.store.thread(item.thread.id)) newReplies += await this.mirrorReplies(item.thread.id, NEW_REPLIES_PER_POLL - newReplies);
       }
     } catch (error) {
       this.logger.warn("forum poll degraded", { message: error instanceof Error ? error.message : String(error) });

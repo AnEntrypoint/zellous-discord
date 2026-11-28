@@ -137,3 +137,30 @@ test("bridge events, stale events and unknown forums are never mirrored to disco
   await h.bridge.onZellousPost(otherPlain);
   assert.equal(h.calls.filter((call) => call.method === "POST").length, 0);
 });
+
+test("the newest threads of every forum are mirrored first so a backlog cannot starve another forum", async function() {
+  const h = harness();
+  const other = "1497680326343000235";
+  for (let index = 0; index < 14; index += 1) {
+    const id = String(1400000000000000000n + BigInt(index));
+    h.threads.push({ id, name: "old " + String(index), parent_id: forumId });
+    h.messages[id] = [{ id, type: 0, content: "old", author: { id: "111", username: "alice", bot: false } }];
+  }
+  const newest = "1600000000000000000";
+  h.threads.push({ id: newest, name: "newest in the other forum", parent_id: other });
+  h.messages[newest] = [{ id: newest, type: 0, content: "fresh", author: { id: "222", username: "bob", bot: false } }];
+  const bridge = new ForumBridge(config, serverId, logger, { publish: (event: any) => { h.published.push(event); }, subscribe: () => {}, unsubscribe: () => {} }, () => [forumId, other], h.store, async (_c: unknown, method: string, path: string) => {
+    if (method === "GET" && path.includes("/threads/active")) return { threads: h.threads };
+    if (method === "GET" && path.includes("/threads/archived/public")) return { threads: [], has_more: false };
+    const starter = path.match(/\/channels\/(\d+)\/messages\/(\d+)$/);
+    if (method === "GET" && starter) return (h.messages[starter[1]] ?? []).find((message) => message.id === starter[2]) ?? null;
+    return [];
+  }, async () => {});
+  await bridge.pollDiscord();
+  const titles = h.published.filter((event) => event.kind === 11).map((event) => event.tags.find((tag: string[]) => tag[0] === "title")[1]);
+  assert.equal(titles.length, 10);
+  assert.equal(titles[0], "newest in the other forum");
+  await bridge.pollDiscord();
+  assert.equal(h.published.filter((event) => event.kind === 11).length, 15, "the backlog drains over the next polls without duplicates");
+});
+
