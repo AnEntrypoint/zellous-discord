@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { channelHash } from "../dist/nostr.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { channelRoot, liveClientAuthor, visibleDiscordContent } from "../dist/live/source.js";
+import { scratchRoot } from "./lib/env.mjs";
 
 const ownerHex = "988af764450d7128e20e8d31004efb717fd10abfd79e57224465863d81468711";
 
@@ -156,7 +157,7 @@ function selfTest() {
 
 if (process.argv.includes("--self-test")) selfTest();
 else {
-  const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+  const scratch = scratchRoot();
   const result = JSON.parse(readFileSync(join(scratch, "zellous-discord", "ui-marker-result.json"), "utf8"));
   assertResult(result);
   console.log("UI_MARKER_RED_CHECK_PASS sendPath=live-zellous-ui channels=2 wrongChannel=0 unknownRootPosts=0");

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { scratchRoot } from "./lib/env.mjs";
 
 function assertProof(result) {
   assert.equal(result.ok, true, "missing voice proof");
@@ -59,7 +60,7 @@ function selfTest() {
 
 if (process.argv.includes("--self-test")) selfTest();
 else {
-  const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+  const scratch = scratchRoot();
   const result = JSON.parse(readFileSync(join(scratch, "zellous-discord", "voice-proof-result.json"), "utf8"));
   assertProof(result);
   const stored = JSON.parse(readFileSync(join(process.cwd(), "data", "voice-proof.json"), "utf8"));

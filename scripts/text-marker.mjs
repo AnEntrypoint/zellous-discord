@@ -12,6 +12,7 @@ import { publishChatEvent } from "../dist/live/chat.js";
 import { ATTRIBUTION_PREFIX, parseAttribution, visibleDiscordContent } from "../dist/live/source.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
+import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
 const config = loadConfigFromEnvFile();
 const discordRequest = createDiscordRequest(config);
@@ -24,7 +25,7 @@ const discordMarker = "zdb-discord-" + randomUUID();
 const zellousMarker = "zdb-zellous-" + randomUUID();
 const zellousUsername = "zdb-user-" + randomUUID();
 const visibleZellousMarker = visibleDiscordContent(zellousUsername, zellousMarker);
-const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+const scratch = scratchRoot();
 const dir = join(scratch, "zellous-discord");
 mkdirSync(dir, { recursive: true });
 
@@ -36,7 +37,7 @@ async function relayEvents() {
 }
 
 async function main() {
-  const processLines = execFileSync("ps", ["-eo", "pid,args"], { encoding: "utf8" }).split(String.fromCharCode(10)).filter(function(line) { return line.indexOf("dist/cli.js serve") >= 0; });
+  const processLines = serviceLines();
   assert.equal(processLines.length, 1, "more than one live service");
   const liveServicePid = String(processLines[0].trim().split(/\s+/)[0]);
   const before = await discordRequest("GET", "/guilds/" + config.discordGuildId + "/channels");

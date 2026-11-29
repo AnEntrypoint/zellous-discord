@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { OWNER_HEX } from "../dist/config.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { syntheticDiscordToken } from "./secret-fixtures.mjs";
+import { scratchRoot } from "./lib/env.mjs";
 
 const nl = String.fromCharCode(10);
 const requiredChannelNames = ["inference", "warez-and-wonders", "Rules"];
@@ -133,7 +134,7 @@ function selfTest() {
 
 if (process.argv.includes("--self-test")) selfTest();
 else {
-  const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+  const scratch = scratchRoot();
   const result = JSON.parse(readFileSync("data/source-truth.json", "utf8"));
   const log = readFileSync(join(scratch, "zellous-discord", "live-service-current.log"), "utf8").split(nl).slice(-500).join(nl);
   assertSource(result, log);

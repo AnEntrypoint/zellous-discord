@@ -11,13 +11,11 @@ import { dtag } from "../dist/nostr.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
+import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
 const nl = String.fromCharCode(10);
 const requiredChannelNames = ["inference", "warez-and-wonders", "Rules"];
 
-function serviceLines() {
-  return execFileSync("ps", ["-eo", "pid,args"], { encoding: "utf8" }).split(nl).filter(function(line) { return line.indexOf("dist/cli.js serve") >= 0; });
-}
 
 async function queryEvents(config, owner, d, relays = config.nostrRelays) {
   useWebSocketImplementation(globalThis.WebSocket);
@@ -96,7 +94,7 @@ async function main() {
   const listing = JSON.parse(listingEvent.content);
   const cachedName = cachedServerName(config, serverId);
   const cachedIcon = cachedServerIcon(config, serverId);
-  const scratchDir = join(process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp", "zellous-discord");
+  const scratchDir = join(scratchRoot(), "zellous-discord");
   mkdirSync(scratchDir, { recursive: true });
   const lines = serviceLines();
   assert.equal(lines.length, 1, "more than one live service");
