@@ -15,7 +15,7 @@ const windows = {
     npm("cleanup:red-check", "--", "--self-test"), npm("channel-root:red-check", "--", "--self-test"),
     npm("text:red-check", "--", "--self-test"), npm("voice:red-check", "--", "--self-test"),
     npm("live:restart", "--", "--self-test"), npm("ui:marker-red-check", "--", "--self-test"),
-    npm("voice:bridge", "--", "--self-test"), npm("voice:witness", "--", "--self-test"), npm("voice:proof", "--", "--self-test"), npm("voice:rail-witness", "--", "--self-test"), npm("restart:resume", "--", "--self-test"), npm("voice:proof-red-check", "--", "--self-test"), npm("attribution:witness", "--", "--self-test"), npm("profile:witness", "--", "--self-test"), npm("tag:witness", "--", "--self-test"), npm("forum:witness", "--", "--self-test"), npm("relay:heal", "--", "--self-test"), npm("discover:query", "--", "--self-test"),
+    npm("voice:bridge", "--", "--self-test"), npm("voice:witness", "--", "--self-test"), npm("voice:proof", "--", "--self-test"), npm("voice:rail-witness", "--", "--self-test"), npm("restart:resume", "--", "--self-test"), npm("voice:proof-red-check", "--", "--self-test"), npm("attribution:witness", "--", "--self-test"), npm("profile:witness", "--", "--self-test"), npm("tag:witness", "--", "--self-test"), npm("pin:drift", "--", "--self-test"), npm("forum:witness", "--", "--self-test"), npm("relay:heal", "--", "--self-test"), npm("discover:query", "--", "--self-test"),
     npm("secret:scan"), npm("secret:red-check"),
     ["npm", ["audit", "--omit=dev", "--audit-level=high"]]
   ],
