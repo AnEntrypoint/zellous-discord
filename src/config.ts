@@ -9,10 +9,10 @@ export const OWNER_NPUB = "npub1nz90wez9p4cj3csw35csqnhmw9lazz4l6709wgjyvkrrmq2x
 export const OWNER_HEX = "988af764450d7128e20e8d31004efb717fd10abfd79e57224465863d81468711";
 export const REQUIRED_SERVER_ID = OWNER_HEX + ":discord-367741339393327104";
 export const CLIENT_DEFAULT_RELAYS = [
-  "wss://relay.damus.io",
   "wss://relay.primal.net",
-  "wss://nos.lol",
-  "wss://relay.snort.social"
+  "wss://relay.snort.social",
+  "wss://relay.nostr.net",
+  "wss://nostr.sathoarder.com"
 ];
 export const BRIDGE_RELAYS = [
   "wss://relay.primal.net",
