@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { discordRequestWithToken } from "../discord-rest.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -170,7 +171,7 @@ export function refreshCachedServerName(config: Config, serverId: string, name: 
 }
 
 export function sourceEvidencePath(): string {
-  const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+  const scratch = process.env.HYPERAGENT_SCRATCH || (existsSync("/config/workspace/tmp") ? "/config/workspace/tmp" : tmpdir());
   return join(scratch, "zellous-discord", "source-evidence.json");
 }
 
