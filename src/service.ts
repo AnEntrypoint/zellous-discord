@@ -130,11 +130,10 @@ export class BridgeService {
     const state = this.ledger?.getState();
     const alertSamples: MetricSample[] = ALERT_RULES.map((rule) => ({ name: "alert." + rule.name, value: this.alerts.firing().includes(rule.name) ? 1 : 0, kind: "gauge" as const }));
     const backup: MetricSample[] = [];
+    if (this.config) backup.push(...this.watchdogSamples());
     if (this.config && process.env.ZDBRIDGE_PROBE !== "1") {
       const status = backupStatus(process.env.BACKUP_DIR ?? join(dirname(this.config.bridgeStateDir), "backups"));
-      let restartsLastHour = 0;
-      try { restartsLastHour = (JSON.parse(readFileSync(join(this.config.bridgeStateDir, "watchdog.json"), "utf8")) as { restarts?: number[] }).restarts?.filter((at) => Date.now() - at < 3600000).length ?? 0; } catch (error) { if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      backup.push({ name: "watchdog.restarts_last_hour", value: restartsLastHour, kind: "gauge" }, { name: "backup.age_seconds", value: status.ageSeconds, kind: "gauge" }, { name: "backup.last_ok", value: status.ok ? 1 : 0, kind: "gauge" });
+      backup.push({ name: "backup.age_seconds", value: status.ageSeconds, kind: "gauge" }, { name: "backup.last_ok", value: status.ok ? 1 : 0, kind: "gauge" });
     }
     return [
       ...this.metrics.samples(),
@@ -147,6 +146,17 @@ export class BridgeService {
       { name: "bridge.uptime_seconds", value: Math.floor(process.uptime()), kind: "gauge" },
       { name: "ledger.rooms", value: state?.rooms.size ?? 0, kind: "gauge" },
       { name: "ledger.messages", value: state?.messages.size ?? 0, kind: "gauge" }
+    ];
+  }
+
+  private watchdogSamples(): MetricSample[] {
+    if (!this.config) return [];
+    let state: { restarts?: number[]; circuitOpenAt?: number | null; capHits?: number } = {};
+    try { state = JSON.parse(readFileSync(join(this.config.bridgeStateDir, "watchdog.json"), "utf8")) as typeof state; } catch (error) { if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    return [
+      { name: "watchdog.restarts_last_hour", value: (state.restarts ?? []).filter((at) => Date.now() - at < 3600000).length, kind: "gauge" },
+      { name: "watchdog.circuit_open", value: typeof state.circuitOpenAt === "number" ? 1 : 0, kind: "gauge" },
+      { name: "watchdog.cap_hits", value: state.capHits ?? 0, kind: "counter" }
     ];
   }
 
