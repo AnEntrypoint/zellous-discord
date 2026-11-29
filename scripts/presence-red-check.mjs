@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { scratchRoot } from "./lib/env.mjs";
 
 function assertLog(log) {
   assert.ok(log.length > 0, "current live service log is empty");
@@ -27,7 +28,7 @@ function selfTest() {
 
 if (process.argv.includes("--self-test")) selfTest();
 else {
-  const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+  const scratch = scratchRoot();
   const logPath = join(scratch, "zellous-discord", "live-service-current.log");
   assert.ok(existsSync(logPath), "current live service log missing");
   assertLog(readFileSync(logPath, "utf8"));

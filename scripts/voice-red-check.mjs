@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { loadConfig, loadConfigFromEnvFile } from "../dist/config.js";
 import { emptyVoiceProof, voiceReadiness } from "../dist/voice/readiness.js";
 import { BridgeEchoStore } from "../dist/sync/echo.js";
 import { VoiceWorkerPool } from "../dist/voice/pool.js";
 import { AudioRouter } from "../dist/voice/router.js";
+import { scratchRoot } from "./lib/env.mjs";
 
 function frame(voiceId, direction, marker) {
   return { voiceId, direction, opusPayload: Buffer.from("frame-" + String(marker)).toString("base64"), ssrc: marker, sequence: marker, timestamp: marker, sampleRate: 48000, channels: 2, codec: "opus", marker: marker === 0 };
@@ -44,7 +46,7 @@ function assertWorkerIsolation() {
 }
 
 function assertEchoStore() {
-  const store = new BridgeEchoStore("/config/workspace/tmp/zellous-discord/voice-red-check");
+  const store = new BridgeEchoStore(join(scratchRoot(), "zellous-discord", "voice-red-check"));
   store.rememberDiscord("discord-native-id");
   store.rememberZellous("zellous-native-id");
   store.rememberNonce("zdb-native-id");

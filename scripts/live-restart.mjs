@@ -4,10 +4,8 @@ import { openSync, closeSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { findSecretPattern, redactText } from "../dist/redaction.js";
+import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
-function serviceLines() {
-  return execFileSync("ps", ["-eo", "pid,args"], { encoding: "utf8" }).split(String.fromCharCode(10)).filter(function(line) { return line.indexOf("dist/cli.js serve") >= 0; });
-}
 
 function assertOneService(lines) {
   assert.equal(lines.length, 1, "expected exactly one live service");
@@ -84,7 +82,7 @@ else {
     const response = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(1000) });
     assert.notEqual(response.status, 200, "live service health still answers after stop");
   } catch {}
-  const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+  const scratch = scratchRoot();
   const logDir = join(scratch, "zellous-discord");
   mkdirSync(logDir, { recursive: true });
   const logPath = join(logDir, "live-service-current.log");

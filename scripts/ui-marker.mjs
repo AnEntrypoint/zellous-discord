@@ -14,6 +14,7 @@ import { channelHash } from "../dist/nostr.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
+import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
 const nl = String.fromCharCode(10);
 const config = loadConfigFromEnvFile();
@@ -21,7 +22,7 @@ const discordRequest = createDiscordRequest(config);
 const serverId = resolveServerId(config, ownerHex(config));
 const names = ["inference", "warez-and-wonders"];
 const markers = { inference: "zdb-ui-inference-" + randomUUID(), "warez-and-wonders": "zdb-ui-warez-" + randomUUID() };
-const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+const scratch = scratchRoot();
 const dir = join(scratch, "zellous-discord");
 mkdirSync(dir, { recursive: true });
 const screenshotPath = join(dir, "ui-discover.png");
@@ -39,9 +40,6 @@ function distFresh() {
   return statSync("dist/cli.js").mtimeMs >= Math.max(...sourceMtimes("src", []));
 }
 
-function serviceLines() {
-  return execFileSync("ps", ["-eo", "pid,args"], { encoding: "utf8" }).split(nl).filter(function(line) { return line.indexOf("dist/cli.js serve") >= 0; });
-}
 
 async function relayEvents(roots) {
   useWebSocketImplementation(globalThis.WebSocket);

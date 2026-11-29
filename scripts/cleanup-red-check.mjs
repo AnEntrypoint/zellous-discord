@@ -4,10 +4,8 @@ import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { cleanupState, duplicateKeys } from "../dist/live/cleanup.js";
 import { findSecretPattern } from "../dist/redaction.js";
+import { servicePids } from "./lib/env.mjs";
 
-function servicePids() {
-  return execFileSync("ps", ["-eo", "pid,args"], { encoding: "utf8" }).split(String.fromCharCode(10)).filter(function(line) { return line.indexOf("dist/cli.js serve") >= 0; }).map(function(line) { return Number(line.trim().split(/\s+/)[0]); }).filter(function(pid) { return pid > 0; });
-}
 
 function selfTest() {
   const channels = [

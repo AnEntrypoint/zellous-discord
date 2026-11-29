@@ -9,6 +9,7 @@ import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { Logger } from "../dist/logger.js";
 import { EnergyMeter } from "../dist/voice/energy.js";
 import { ZellousVoiceBridge } from "../dist/voice/zellous.js";
+import { servicePids } from "./lib/env.mjs";
 
 const toneHz = 600;
 const maxResumeMs = Number(process.env.RESUME_MAX_MS ?? 8000);
@@ -178,7 +179,7 @@ async function liveRestart() {
   let lastProcessKey = "";
   while (Date.now() - watchStart < 120000) {
     await sleep(500);
-    const pids = (await new Promise(function(resolve) { const ps = spawn("sh", ["-c", "ps -eo pid,args | grep 'dist/cli.js serve' | grep -v grep | awk '{print $1}' | tr '\\n' ,"]); let text = ""; ps.stdout.on("data", function(chunk) { text += chunk; }); ps.on("close", function() { resolve(text); }); }));
+    const pids = servicePids().join(",") + ",";
     const health = await fetch("http://127.0.0.1:" + String(process.env.RESUME_HEALTH_PORT ?? 8789) + "/health", { signal: AbortSignal.timeout(1500) }).then(function(response) { return response.status; }).catch(function() { return 0; });
     const key = pids + "|" + String(health);
     if (key !== lastProcessKey) { lastProcessKey = key; processTimeline.push({ afterRestartStartMs: Date.now() - killMs, pids, health }); }

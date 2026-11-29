@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { scratchRoot } from "./lib/env.mjs";
 
-const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+const scratch = scratchRoot();
 const dir = join(scratch, "zellous-discord");
 mkdirSync(dir, { recursive: true });
 const logPath = join(dir, "live-service.log");

@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { scratchRoot } from "./lib/env.mjs";
 
-const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+const scratch = scratchRoot();
 const evidencePath = join(scratch, "zellous-discord", "discover-evidence.txt");
 const npm = function(...args) { return ["npm", ["run", ...args]]; };
 const windows = {

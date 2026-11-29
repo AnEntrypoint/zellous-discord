@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { playwriter } from "./playwriter.mjs";
+import { scratchRoot } from "./lib/env.mjs";
 
 const nl = String.fromCharCode(10);
 
@@ -32,7 +33,7 @@ async function main() {
   const serverId = resolveServerId(config, ownerHex(config));
   const joinStep = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";localStorage.removeItem('zn_servers');localStorage.removeItem('zn_lastServer');await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
   const probe = "eval=(function(){var z=window.__zellous;var body=String(document.body.innerText||'');var voice=[];var occupants=[];try{var rooms=(z.wireweave.channels.channels||[]).filter(function(c){return c.type==='voice'||c.type==='audio'});voice=rooms.map(function(c){return String(c.name)})}catch(e){}var els=Array.from(document.querySelectorAll('*')).filter(function(e){return String(e.textContent||'').indexOf('Discord bridge')>=0&&!Array.from(e.children).some(function(c){return String(c.textContent||'').indexOf('Discord bridge')>=0})});occupants=els.map(function(e){return String(e.textContent).trim().slice(0,80)});var links=Array.from(document.querySelectorAll('a[title]')).filter(function(l){return voice.indexOf(String(l.getAttribute('title')))>=0});var under=els.map(function(e){var prev=null;links.forEach(function(l){if(l.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)prev=l});return prev?String(prev.getAttribute('title')):''}).filter(Boolean);var joined=false;try{joined=Boolean(z.wireweave.voice&&z.wireweave.voice.roomId)}catch(e){}return JSON.stringify({railLoaded:body.length>200,joinedVoice:joined,voiceChannelNames:voice,occupantNames:occupants,occupantUnderVoiceChannel:under,bodyHasName:body.indexOf('Discord bridge')>=0})})()";
-  const scratch = join(process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp", "zellous-discord");
+  const scratch = join(scratchRoot(), "zellous-discord");
   mkdirSync(scratch, { recursive: true });
   const shot = join(scratch, "voice-rail.png");
   const first = ["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", joinStep, "wait=12000", "screenshot=" + shot].join(nl);

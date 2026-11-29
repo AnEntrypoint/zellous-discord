@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { scratchRoot } from "./lib/env.mjs";
 
 function assertResult(result) {
   assert.equal(result.ok, true, "missing marker");
@@ -59,7 +60,7 @@ function selfTest() {
 
 if (process.argv.includes("--self-test")) selfTest();
 else {
-  const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
+  const scratch = scratchRoot();
   const result = JSON.parse(readFileSync(join(scratch, "zellous-discord", "text-marker-result.json"), "utf8"));
   assertResult(result);
   console.log("TEXT_RED_CHECK_PASS root=" + result.root + " channelCount=" + String(result.channelCount));

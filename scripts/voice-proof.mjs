@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findSecretPattern } from "../dist/redaction.js";
+import { scratchRoot } from "./lib/env.mjs";
 
 const base = process.env.ZDBRIDGE_HEALTH_URL ?? "http://127.0.0.1:8789";
 const windowMs = Number(process.env.VOICE_PROOF_MS ?? 30000);
@@ -128,7 +129,7 @@ async function live() {
   const result = { ok: true, discordSource: verdict.source, realHuman: answer.realHuman, syntheticFrames: after.voiceAudio.testTone.frames - (before.voiceAudio.testTone?.frames ?? 0), syntheticProbeRatio: after.voiceAudio.discordToZellous.output.probeRatio, marker, acceptedAt: answer.acceptedAt, windowMs, toneHz, probeRatio, discordToZellousAudibleGrowth: after.voiceDiscordToZellousAudible - before.voiceDiscordToZellousAudible, zellousToDiscordAudibleGrowth: after.voiceZellousToDiscordAudible - before.voiceZellousToDiscordAudible, playedAudible: played.reduce(function(total, item) { return total + item.audible; }, 0), hubIsBridge: after.zellousVoiceBridge.hubIsBridge, evidenceSource: after.voiceEvidence.source, healthOk: confirmed.status === "ok", voiceReflectionComplete: confirmed.voiceReflectionComplete, degradedFeatureCount: confirmed.degradedFeatures.length, secretFound: false };
   const output = JSON.stringify(result);
   assert.equal(findSecretPattern(output), null, "secret value in output");
-  const dir = join(process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp", "zellous-discord");
+  const dir = join(scratchRoot(), "zellous-discord");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "voice-proof-result.json"), output, { mode: 0o600 });
   console.log("VOICE_PROOF_PASS marker=" + marker + " d2zAudible=" + String(result.discordToZellousAudibleGrowth) + " z2dAudible=" + String(result.zellousToDiscordAudibleGrowth) + " playedAudible=" + String(result.playedAudible) + " probeRatio=" + String(probeRatio) + " hubIsBridge=" + String(result.hubIsBridge) + " discordSource=" + verdict.source + " realHumanProven=" + String(result.realHuman.proven));
