@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { createCanonicalEvent, recordFromEvent } from "./canonical.js";
 import type { CanonicalEvent, LedgerRecord, LedgerState, MessageRecord, PresenceRecord, ProfileRecord, RoomRecord, Source, VoiceRecord, VoiceWorkerRecord, Operation } from "./types.js";
@@ -49,9 +49,21 @@ export class Ledger {
   load(): void {
     if (!existsSync(this.path)) return;
     const text = readFileSync(this.path, "utf8");
-    for (const line of text.split(nl)) {
-      if (!line.trim()) continue;
-      this.applyRecord(JSON.parse(line) as LedgerRecord);
+    const lines = text.split(nl);
+    let goodBytes = 0;
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const lineBytes = Buffer.byteLength(line) + 1;
+      if (!line.trim()) { goodBytes += lineBytes; continue; }
+      let record: LedgerRecord;
+      try { record = JSON.parse(line) as LedgerRecord; } catch {
+        if (lines.slice(index + 1).some((rest) => rest.trim())) throw new Error("ledger line " + String(index + 1) + " is corrupt and is not the last line");
+        writeFileSync(this.path + ".torn", line + nl, { mode: 0o600 });
+        truncateSync(this.path, goodBytes);
+        return;
+      }
+      this.applyRecord(record);
+      goodBytes += lineBytes;
     }
   }
 

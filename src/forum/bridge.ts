@@ -125,7 +125,7 @@ export class ForumBridge {
     const profile = await this.identity(starter.author);
     const username = profile.name;
     const key = discordMessageKey(this.config, starter.author.id);
-    const event = buildForumPost(key, this.serverId, forumId, thread.name, messageBody(starter) || thread.name, username, Math.floor(snowflakeMs(thread.id) / 1000));
+    const event = buildForumPost(key, this.serverId, forumId, thread.name, messageBody(starter) || thread.name, username, Math.floor(snowflakeMs(thread.id) / 1000), profile.avatarUrl);
     await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
     const record = { threadId: thread.id, forumId, postId: String(event.id), postPubkey: String(event.pubkey), origin: "discord" as const, lastMessageId: starter.id };
     this.store.rememberThread(record);
@@ -148,7 +148,7 @@ export class ForumBridge {
         const key = discordMessageKey(this.config, message.author.id);
         const body = messageBody(message);
         if (body) {
-          const event = buildForumReply(key, record.postId, record.postPubkey, body, username, Math.floor(snowflakeMs(message.id) / 1000));
+          const event = buildForumReply(key, record.postId, record.postPubkey, body, username, Math.floor(snowflakeMs(message.id) / 1000), profile.avatarUrl);
           await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
           this.store.rememberReply(message.id, String(event.id));
           mirrored += 1;
