@@ -9,6 +9,7 @@ import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { Logger } from "../dist/logger.js";
 import { EnergyMeter } from "../dist/voice/energy.js";
 import { ZellousVoiceBridge } from "../dist/voice/zellous.js";
+import { tolerate } from "./lib/env.mjs";
 
 const toneHz = 600;
 const joinMs = 22000;
@@ -25,7 +26,7 @@ async function child(role, channel) {
   const bridge = new ZellousVoiceBridge(config, serverId, new Logger("error"), function(peer, opus) {
     const key = peer.slice(0, 8);
     if (!meters.has(key)) { meters.set(key, new EnergyMeter(toneHz)); decoders.set(key, new OpusScript(48000, 2, OpusScript.Application.AUDIO)); }
-    try { meters.get(key).observe(decoders.get(key).decode(opus)); } catch {}
+    tolerate(function() { meters.get(key).observe(decoders.get(key).decode(opus)); });
   });
   await bridge.join(channel);
   const started = Date.now();

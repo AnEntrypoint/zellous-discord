@@ -10,6 +10,7 @@ import { loadEvidence } from "../dist/voice/evidence.js";
 import { readFileSync } from "node:fs";
 import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
+import { tolerate } from "./lib/env.mjs";
 
 function ids(rooms) {
   return rooms.map(function(room) { return String(room.discordId); }).sort();
@@ -47,8 +48,8 @@ async function main() {
     env: { ...process.env, ZDBRIDGE_PROBE: "1", HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
     stdio: ["ignore", "pipe", "pipe"]
   });
-  process.on("exit", function() { try { if (child.exitCode === null) child.kill("SIGKILL"); } catch {} });
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, function() { try { child.kill("SIGKILL"); } catch {} process.exit(130); });
+  process.on("exit", function() { tolerate(function() { if (child.exitCode === null) child.kill("SIGKILL"); }); });
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, function() { tolerate(function() { child.kill("SIGKILL"); }); process.exit(130); });
 let output = "";
   child.stdout.on("data", function(chunk) { output += chunk.toString(); });
   child.stderr.on("data", function(chunk) { output += chunk.toString(); });

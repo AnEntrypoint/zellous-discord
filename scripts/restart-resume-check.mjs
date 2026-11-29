@@ -9,7 +9,7 @@ import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { Logger } from "../dist/logger.js";
 import { EnergyMeter } from "../dist/voice/energy.js";
 import { ZellousVoiceBridge } from "../dist/voice/zellous.js";
-import { servicePids } from "./lib/env.mjs";
+import { servicePids, tolerate } from "./lib/env.mjs";
 
 const toneHz = 600;
 const maxResumeMs = Number(process.env.RESUME_MAX_MS ?? 8000);
@@ -69,7 +69,7 @@ async function child(role, channel, dir, lifeMs) {
   const serverId = resolveServerId(config, ownerHex(base));
   const meter = new EnergyMeter(toneHz);
   const decoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
-  const bridge = new ZellousVoiceBridge(config, serverId, new Logger("error"), function(_peer, opus) { try { meter.observe(decoder.decode(opus)); } catch {} });
+  const bridge = new ZellousVoiceBridge(config, serverId, new Logger("error"), function(_peer, opus) { tolerate(function() { meter.observe(decoder.decode(opus)); }); });
   const started = Date.now();
   await bridge.join(channel);
   console.log("HRC_READY " + JSON.stringify({ role, pubkey: bridge.state().pubkey, joinMs: Date.now() - started, at: Date.now() }));

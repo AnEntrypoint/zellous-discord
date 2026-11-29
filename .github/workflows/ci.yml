@@ -16,3 +16,13 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: cp .env.example .env
       - run: npm run window:offline
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t zdb-ci .
+      - name: image holds no secrets or state and runs unprivileged
+        run: |
+          docker run --rm --entrypoint sh zdb-ci -c 'test "$(id -u)" != 0 && ! test -e /app/.env && ! test -e /app/data/bridge-ledger.jsonl && test -f /app/dist/cli.js && ! test -d /app/test && ! test -d /app/docs'
+      - name: image declares a health check on /ready
+        run: docker inspect --format '{{json .Config.Healthcheck.Test}}' zdb-ci | grep -q '/ready'
