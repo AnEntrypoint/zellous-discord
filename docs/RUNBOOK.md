@@ -9,7 +9,7 @@ The health server binds HEALTH_HOST (default 127.0.0.1, port HEALTH_PORT, defaul
 | Path | Answer |
 |---|---|
 | GET /ready | 200 once the sync engine runs, 503 while starting or stopping; the container HEALTHCHECK uses it |
-| GET /health | JSON snapshot: status ok, degraded or stopping (503 only while stopping), degradedFeatures, voice* fields, voiceSessions, zellousVoiceBridge, rooms, messages |
+| GET /health | JSON snapshot: status ok, degraded-idle, degraded or stopping (503 only while stopping), degradedFeatures, alerts, voiceActivity, voice* fields, voiceSessions, zellousVoiceBridge, rooms, messages |
 | GET /metrics | Prometheus text, one `# TYPE` and one sample per series, names prefixed zdb_; loopback peers only unless HEALTH_AUTH_TOKEN is set, then the bearer token is required |
 | GET /metrics.json | the plain counter map (same access rule) |
 | POST /voice-proof | accepted voice proof; bearer token when HEALTH_AUTH_TOKEN is set, loopback peers otherwise |
@@ -29,8 +29,42 @@ Counters (names end _total) and gauges worth alerting on:
 | zdb_voice_decode_errors_total | Opus frames the playback meter could not decode |
 | zdb_voice_discord_sessions_ready, zdb_voice_zellous_peers | gauges: Ready Discord voice sessions and Zellous peers connected to the bridge |
 | zdb_ledger_rooms, zdb_ledger_messages | gauges from the ledger state |
+| zdb_voice_idle, zdb_voice_active, zdb_voice_broken, zdb_voice_unavailable, zdb_voice_humans | gauges for voiceActivity (exactly one of the four states is 1) and the humans in bridged voice channels |
+| zdb_alert_<name>, zdb_alerts_firing | 1 while the named alert fires; the count of firing alerts |
 
 Logs are one JSON object per line on stdout: time, level (debug, info, warn, error), optional component (voice, discord, zellous, forum), message and meta. Secrets are redacted before writing. Level is LOG_LEVEL. The live service writes to /config/workspace/tmp/zellous-discord/live-service-current.log (override with HYPERAGENT_SCRATCH). Useful filters: `grep '"level":"error"'`, `grep '"component":"voice"'`.
+
+### Status values and voice idle versus broken
+
+voiceReflectionComplete stays false until decoded audio has crossed both ways inside the evidence window; the status words only say whether that matters right now.
+
+| status | Meaning |
+|---|---|
+| ok | nothing degraded, voice proven |
+| degraded-idle | the only degraded feature is per-user-voice-reflection and voiceActivity.state is idle (no humans in a bridged voice channel, or humans present and nobody speaking, or still observing): nothing to fix |
+| degraded | anything else: another feature is degraded, or voice is broken, active but not yet proven, or unavailable |
+| stopping | shutdown in progress (HTTP 503) |
+
+voiceActivity.state, decided from the Discord voice sessions, the Zellous bridge room and the last 30 seconds of packet and frame counters (5 second samples):
+
+| state | reason | Meaning |
+|---|---|---|
+| idle | NO_HUMANS, NO_SPEECH, OBSERVING | nobody to carry, nobody speaking, or less than 10 seconds of history |
+| active | FRAMES_FLOWING | packets arrive and frames leave |
+| broken | DISCORD_CONNECTION_DOWN, ZELLOUS_BRIDGE_ABSENT, DISCORD_TO_ZELLOUS_STALLED, ZELLOUS_TO_DISCORD_STALLED | humans are present and the path is down, the bridge peer is in no room, or at least 50 packets arrived in the window while fewer than a quarter as many frames left |
+| unavailable | VOICE_POOL_ABSENT, VOICE_TOKENS_UNUSABLE | no usable voice token |
+
+## Alerts
+
+The service evaluates rules every 30 seconds over the last 15 minutes of its own counters, logs "alert firing" and "alert resolved" (warn and info, so they never feed the error alert), lists the firing names in /health alerts and sets zdb_alert_<name>. `npm run alerts:check` reads /health and exits 1 when an alert fires or status is degraded or stopping (degraded-idle passes), for cron or an external watcher; process death is for the container HEALTHCHECK or an external poll of /ready, not an in-process alert.
+
+| Alert | Fires when |
+|---|---|
+| log_errors | an error line was logged in the last 5 minutes |
+| relay_publish_failed | a publish failed on every relay in the last 10 minutes |
+| voice_reconnect_failed | a Discord voice reconnect attempt failed in the last 10 minutes |
+| voice_broken | voiceActivity.state has been broken for a full minute |
+| voice_decode_errors (warn) | 100 or more Opus decode errors in 5 minutes |
 
 ## 2. Restart
 

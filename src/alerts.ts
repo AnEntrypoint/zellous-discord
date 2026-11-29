@@ -1,0 +1,68 @@
+export interface AlertSample {
+  at: number;
+  values: Record<string, number>;
+}
+
+export interface AlertRule {
+  name: string;
+  severity: "error" | "warn";
+  describe: string;
+  firing: (history: AlertSample[], now: number) => boolean;
+}
+
+const MINUTE = 60000;
+
+function delta(history: AlertSample[], now: number, key: string, windowMs: number): number {
+  const recent = history.filter((sample) => now - sample.at <= windowMs && key in sample.values);
+  if (recent.length < 2) return 0;
+  return recent[recent.length - 1].values[key] - recent[0].values[key];
+}
+
+function steady(history: AlertSample[], now: number, key: string, forMs: number): boolean {
+  const recent = history.filter((sample) => now - sample.at <= forMs + 15000);
+  if (recent.length < 2) return false;
+  if (recent[recent.length - 1].at - recent[0].at < forMs) return false;
+  return recent.every((sample) => sample.values[key] === 1);
+}
+
+export const ALERT_RULES: AlertRule[] = [
+  { name: "log_errors", severity: "error", describe: "an error line was logged in the last 5 minutes", firing: (history, now) => delta(history, now, "log.error", 5 * MINUTE) >= 1 },
+  { name: "relay_publish_failed", severity: "error", describe: "a publish failed on every relay in the last 10 minutes", firing: (history, now) => delta(history, now, "relay.publish.failed", 10 * MINUTE) >= 1 },
+  { name: "voice_reconnect_failed", severity: "error", describe: "a Discord voice reconnect attempt failed in the last 10 minutes", firing: (history, now) => delta(history, now, "voice.discord.reconnect_failures", 10 * MINUTE) >= 1 },
+  { name: "voice_broken", severity: "error", describe: "humans are present and voice has been broken for a minute (see voiceActivity.reason)", firing: (history, now) => steady(history, now, "voice.broken", MINUTE) },
+  { name: "voice_decode_errors", severity: "warn", describe: "100 or more Opus decode errors in the last 5 minutes", firing: (history, now) => delta(history, now, "voice.decode_errors", 5 * MINUTE) >= 100 }
+];
+
+export interface AlertTransition {
+  firing: string[];
+  opened: string[];
+  resolved: string[];
+}
+
+export class AlertEngine {
+  private readonly history: AlertSample[] = [];
+  private active = new Set<string>();
+
+  constructor(private readonly rules: AlertRule[] = ALERT_RULES, private readonly retainMs = 15 * MINUTE) {}
+
+  record(sample: AlertSample): void {
+    this.history.push(sample);
+    while (this.history.length > 0 && sample.at - this.history[0].at > this.retainMs) this.history.shift();
+  }
+
+  evaluate(now: number): AlertTransition {
+    const next = new Set(this.rules.filter((rule) => rule.firing(this.history, now)).map((rule) => rule.name));
+    const opened = [...next].filter((name) => !this.active.has(name));
+    const resolved = [...this.active].filter((name) => !next.has(name));
+    this.active = next;
+    return { firing: [...next], opened, resolved };
+  }
+
+  firing(): string[] {
+    return [...this.active];
+  }
+
+  rule(name: string): AlertRule | undefined {
+    return this.rules.find((rule) => rule.name === name);
+  }
+}

@@ -41,7 +41,7 @@ function assertOneTokenState(config) {
 }
 
 function assertHealth(health) {
-  assert.equal(health.status, "degraded");
+  assert.ok(["degraded", "degraded-idle"].includes(health.status));
   assert.equal(health.privilegedIntentsEnabled, false);
   assert.ok(Array.isArray(health.degradedFeatures));
   assertDegradedFeatures(health.degradedFeatures);

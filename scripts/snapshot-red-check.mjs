@@ -62,7 +62,7 @@ let output = "";
   let health;
   try { health = await response.json(); } catch (error) { child.kill("SIGKILL"); throw error; }
   try {
-  assert.equal(health.status, "degraded");
+  assert.ok(["degraded", "degraded-idle"].includes(health.status));
   assert.equal(health.privilegedIntentsEnabled, false);
   const carried = loadEvidence(config.bridgeStateDir);
   assert.equal(health.voiceReflectionComplete, voiceReadiness(loadConfigFromEnvFile(".env", { ...process.env, DISCORD_PRIVILEGED_INTENTS: "false", HEALTH_PORT: String(port) }), mergeVoiceProof(emptyVoiceProof(), carried ? carried.proof : null)).complete);

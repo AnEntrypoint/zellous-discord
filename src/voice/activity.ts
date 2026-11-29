@@ -1,0 +1,61 @@
+export interface ActivitySample {
+  at: number;
+  discordPackets: number;
+  discordFrames: number;
+  zellousPackets: number;
+  zellousFrames: number;
+}
+
+export interface SessionView {
+  connection: string;
+  humanCount: number;
+}
+
+export type VoiceActivityState = "unavailable" | "idle" | "active" | "broken";
+
+export interface VoiceActivity {
+  state: VoiceActivityState;
+  reason: string;
+  humans: number;
+}
+
+export const ACTIVITY_WINDOW_MS = 30000;
+export const ACTIVITY_MIN_SPAN_MS = 10000;
+export const STALL_MIN_PACKETS = 50;
+
+export interface ActivityInput {
+  poolState: string;
+  sessions: SessionView[];
+  bridgeConnected: boolean;
+  samples: ActivitySample[];
+  now: number;
+}
+
+export function classifyVoice(input: ActivityInput): VoiceActivity {
+  const humans = input.sessions.reduce((sum, session) => sum + session.humanCount, 0);
+  if (input.poolState === "absent") return { state: "unavailable", reason: "VOICE_POOL_ABSENT", humans };
+  if (input.poolState === "unusable") return { state: "unavailable", reason: "VOICE_TOKENS_UNUSABLE", humans };
+  if (humans === 0) return { state: "idle", reason: "NO_HUMANS", humans };
+  if (input.sessions.some((session) => session.connection !== "ready")) return { state: "broken", reason: "DISCORD_CONNECTION_DOWN", humans };
+  if (!input.bridgeConnected) return { state: "broken", reason: "ZELLOUS_BRIDGE_ABSENT", humans };
+  const recent = input.samples.filter((sample) => input.now - sample.at <= ACTIVITY_WINDOW_MS);
+  if (recent.length < 2) return { state: "idle", reason: "OBSERVING", humans };
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  if (last.at - first.at < ACTIVITY_MIN_SPAN_MS) return { state: "idle", reason: "OBSERVING", humans };
+  const discordPackets = last.discordPackets - first.discordPackets;
+  const discordFrames = last.discordFrames - first.discordFrames;
+  const zellousPackets = last.zellousPackets - first.zellousPackets;
+  const zellousFrames = last.zellousFrames - first.zellousFrames;
+  if (discordPackets >= STALL_MIN_PACKETS && discordFrames * 4 < discordPackets) return { state: "broken", reason: "DISCORD_TO_ZELLOUS_STALLED", humans };
+  if (zellousPackets >= STALL_MIN_PACKETS && zellousFrames * 4 < zellousPackets) return { state: "broken", reason: "ZELLOUS_TO_DISCORD_STALLED", humans };
+  if (discordPackets > 0 || zellousPackets > 0) return { state: "active", reason: "FRAMES_FLOWING", humans };
+  return { state: "idle", reason: "NO_SPEECH", humans };
+}
+
+export function healthStatus(degradedFeatures: string[], activity: VoiceActivity, stopping: boolean): "ok" | "degraded-idle" | "degraded" | "stopping" {
+  if (stopping) return "stopping";
+  if (degradedFeatures.length === 0) return "ok";
+  const onlyVoice = degradedFeatures.every((feature) => feature === "per-user-voice-reflection");
+  return onlyVoice && activity.state === "idle" ? "degraded-idle" : "degraded";
+}

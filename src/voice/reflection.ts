@@ -14,6 +14,7 @@ import { ToneInjector } from "./tone.js";
 import { Metrics, type MetricSample } from "../observability.js";
 import { playbackCounters } from "./discord.js";
 import { FrameClock, ssrcFor } from "./frame-clock.js";
+import { classifyVoice, type ActivitySample, type VoiceActivity } from "./activity.js";
 
 const clocks = new Map<string, FrameClock>();
 
@@ -52,6 +53,7 @@ export class VoiceReflection {
   private readonly tone: ToneInjector | null;
   private readonly timers: NodeJS.Timeout[] = [];
   private readonly mixClock = new FrameClock(ssrcFor("zellous-mix"));
+  private readonly activitySamples: ActivitySample[] = [];
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null, private readonly metrics: Metrics = new Metrics()) {
     this.discordPool = new DiscordVoicePool(config);
@@ -68,6 +70,7 @@ export class VoiceReflection {
     this.tone = config.voiceTestToneHz > 0 ? new ToneInjector(this.toZellousMixer, config.voiceTestToneHz, config.voiceTestToneBurstMs, config.voiceTestToneIntervalMs, () => this.zellousBridge.state().connected, join(config.bridgeStateDir, "tone-bursts.jsonl"), () => ({ rtpSent: this.zellousBridge.mediaCounters().sent, syntheticFrames: this.toZellousMixer.counters().syntheticFramesOut })) : null;
     this.tone?.start();
     this.timers.push(setInterval(() => { this.syncAudible(); this.persistEvidence(); }, 15000).unref());
+    this.timers.push(setInterval(() => { this.sampleActivity(); }, 5000).unref());
     this.toZellousMixer.start();
     this.toDiscordMixer.start();
     this.identities = new VoiceIdentityLedger(config.bridgeStateDir);
@@ -162,7 +165,18 @@ export class VoiceReflection {
     await this.park();
   }
 
+  private sampleActivity(): void {
+    this.activitySamples.push({ at: Date.now(), discordPackets: this.toZellousMixer.counters().packetsIn, discordFrames: this.proof.discordToZellousFrames, zellousPackets: this.toDiscordMixer.counters().packetsIn, zellousFrames: this.proof.zellousToDiscordFrames });
+    while (this.activitySamples.length > 12) this.activitySamples.shift();
+  }
+
+  activity(): VoiceActivity {
+    const readiness = voiceReadiness(this.config, this.proof, this.discordPool.usableCount());
+    return classifyVoice({ poolState: readiness.voicePoolState, sessions: this.discordPool.boundIdentities().map((session) => ({ connection: session.connection, humanCount: session.humanUserIds.length })), bridgeConnected: this.zellousBridge.state().connected, samples: this.activitySamples, now: Date.now() });
+  }
+
   metricSamples(): MetricSample[] {
+    const activity = this.activity();
     const live = this.liveProofState();
     const media = this.zellousBridge.mediaCounters();
     return [
@@ -175,7 +189,12 @@ export class VoiceReflection {
       { name: "voice.rtp.sequence_gaps", value: media.sequenceGaps, kind: "counter" },
       { name: "voice.decode_errors", value: playbackCounters.decodeErrors, kind: "counter" },
       { name: "voice.discord.sessions_ready", value: this.discordPool.readyCount(), kind: "gauge" },
-      { name: "voice.zellous.peers", value: this.zellousBridge.state().peers.length, kind: "gauge" }
+      { name: "voice.zellous.peers", value: this.zellousBridge.state().peers.length, kind: "gauge" },
+      { name: "voice.humans", value: activity.humans, kind: "gauge" },
+      { name: "voice.idle", value: activity.state === "idle" ? 1 : 0, kind: "gauge" },
+      { name: "voice.active", value: activity.state === "active" ? 1 : 0, kind: "gauge" },
+      { name: "voice.broken", value: activity.state === "broken" ? 1 : 0, kind: "gauge" },
+      { name: "voice.unavailable", value: activity.state === "unavailable" ? 1 : 0, kind: "gauge" }
     ];
   }
 
