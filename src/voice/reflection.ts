@@ -266,6 +266,11 @@ export class VoiceReflection {
     return this.discordPool.boundIdentities().map(function(session) { const discord = session.humanUserIds.filter(function(id) { return /^[0-9]{17,20}$/.test(id); }).length; return { identity: session.identity, botUserId: session.botUserId, channelId: session.channelId, humanCount: session.humanUserIds.length, discordHumanCount: discord, zellousHumanCount: session.humanUserIds.length - discord }; });
   }
 
+  liveProofState(): VoiceProof {
+    this.syncAudible();
+    return { ...this.proof };
+  }
+
   proofState(): VoiceProof {
     this.syncAudible();
     return this.effectiveProof();
