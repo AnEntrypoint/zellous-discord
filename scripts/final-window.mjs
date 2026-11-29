@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratchRoot } from "./lib/env.mjs";
-import { loadConfigFromEnvFile } from "../dist/config.js";
 import { windowEntries } from "./manifest.mjs";
 
 const evidencePath = join(scratchRoot(), "zellous-discord", "discover-evidence.txt");
@@ -17,8 +16,12 @@ function checkEvidence() {
 }
 
 let code = 0;
-const lockPath = join(loadConfigFromEnvFile().bridgeStateDir, "window.lock");
-if (part === "b") writeFileSync(lockPath, JSON.stringify({ pid: process.pid, part, at: new Date().toISOString() }), { mode: 0o600 });
+let lockPath = null;
+if (part === "b") {
+  const { loadConfigFromEnvFile } = await import("../dist/config.js");
+  lockPath = join(loadConfigFromEnvFile().bridgeStateDir, "window.lock");
+  writeFileSync(lockPath, JSON.stringify({ pid: process.pid, part, at: new Date().toISOString() }), { mode: 0o600 });
+}
 try {
   rmSync(evidencePath, { force: true });
   if (process.env.GATE_TREE) {
@@ -34,7 +37,7 @@ try {
   code = typeof error.status === "number" ? error.status : 1;
   console.error(String(error.message || error));
 }
-rmSync(lockPath, { force: true });
+if (lockPath) rmSync(lockPath, { force: true });
 console.log("WINDOW_" + part.toUpperCase() + "_DONE " + String(code));
 console.log("LIVE_DONE " + String(code));
 process.exitCode = code;
