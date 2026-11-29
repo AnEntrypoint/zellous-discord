@@ -35,7 +35,7 @@ function assertOneTokenState(config) {
   const readiness = voiceReadiness(one, emptyVoiceProof());
   assert.equal(readiness.voiceTokenCount, 1);
   assert.equal(readiness.voicePoolState, "ready");
-  assert.equal(readiness.reason, "PRIVILEGED_INTENTS_ABSENT");
+  assert.equal(readiness.reason, "VOICE_FRAMES_UNPROVEN");
   assert.notEqual(readiness.reason, "VOICE_POOL_ABSENT");
   assert.equal(readiness.voiceReflectionComplete, false);
 }

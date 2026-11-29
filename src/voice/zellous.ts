@@ -67,6 +67,18 @@ export class ZellousVoiceBridge {
   private received = 0;
   private sequenceGaps = 0;
   private readonly lastSequence = new Map<string, number>();
+  private wiredVoice: any = null;
+  private readonly listeners: Array<{ target: any; name: string; handler: (event: any) => void }> = [];
+
+  private listen(target: any, name: string, handler: (event: any) => void): void {
+    target.addEventListener(name, handler);
+    this.listeners.push({ target, name, handler });
+  }
+
+  private unlisten(): void {
+    for (const entry of this.listeners) entry.target.removeEventListener?.(entry.name, entry.handler);
+    this.listeners.length = 0;
+  }
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly onOpus: (peerPubkey: string, opus: Buffer) => void = () => {}) {}
 
@@ -146,7 +158,7 @@ export class ZellousVoiceBridge {
 
   private startDiagnostics(voice: any): void {
     if (!this.config.voiceDiag || this.diagTimer) return;
-    for (const name of ["hub-changed", "hub-lost", "peer-connect-failed", "peer-connected", "peer-left"]) voice.addEventListener(name, (event: any) => this.diag({ k: name, detail: JSON.parse(JSON.stringify(event.detail ?? {}, (_key, value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 12 ? "[object]" : value)) }));
+    for (const name of ["hub-changed", "hub-lost", "peer-connect-failed", "peer-connected", "peer-left"]) this.listen(voice, name, (event: any) => this.diag({ k: name, detail: JSON.parse(JSON.stringify(event.detail ?? {}, (_key, value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 12 ? "[object]" : value)) }));
     let tick = 0;
     this.diagTimer = setInterval(() => {
       tick += 1;
@@ -185,19 +197,22 @@ export class ZellousVoiceBridge {
         if (typeof sequence === "number") {
           const previous = this.lastSequence.get(info.peerPubkey);
           if (previous !== undefined) { const gap = (sequence - previous - 1) & 0xffff; if (gap > 0 && gap < 1000) this.sequenceGaps += gap; }
+          if (!this.lastSequence.has(info.peerPubkey) && this.lastSequence.size >= 256) this.lastSequence.clear();
           this.lastSequence.set(info.peerPubkey, sequence);
         }
         this.onOpus(info.peerPubkey, Buffer.from(payload));
       });
     };
     const voice = this.ww.ensureVoice({ serverId: this.serverId, displayName: "Discord bridge", onAudioTrack, onVideoTrack: null, stableRelay: this.config.voiceStableHub, bridge: true });
+    if (this.wiredVoice === voice) return voice;
+    this.wiredVoice = voice;
     voice.setPttMode(false);
-    voice.addEventListener("dbg", (event: any) => {
+    this.listen(voice, "dbg", (event: any) => {
       const detail = event.detail ?? {};
       if (this.config.voiceDiag) this.diag({ k: "dbg", detail: JSON.parse(JSON.stringify(detail, (_key, value) => typeof value === "string" && value.length > 120 ? value.slice(0, 120) : value)) });
       if (detail.k === "ice" || detail.k === "connect" || detail.k === "answer-fail" || detail.k === "ice-add-fail" || detail.k === "signal-drop") this.logger.info("zellous voice dbg", { k: detail.k, state: detail.state ?? null, peer: detail.peer ?? null, err: detail.err ?? detail.why ?? null });
     });
-    voice.addEventListener("error", (event: any) => { this.logger.warn("zellous voice error", { message: String(event.detail?.message ?? "") }); });
+    this.listen(voice, "error", (event: any) => { this.logger.warn("zellous voice error", { message: String(event.detail?.message ?? "") }); });
     voice.createPeerConnection = (configuration: Record<string, unknown>) => {
       const pc = new (globalThis as any).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0 });
       const plain = (original: (...args: unknown[]) => Promise<any>) => async (...args: unknown[]) => { const description = await original.apply(pc, args); return { type: description.type, sdp: description.sdp }; };
@@ -228,6 +243,7 @@ export class ZellousVoiceBridge {
       this.stopKeepalive();
       await this.ww.voice.disconnect();
       this.channel = null;
+      this.lastSequence.clear();
       this.logger.info("zellous voice bridge left", { channel: channelName });
     }).catch((error: unknown) => { this.logger.error("zellous voice bridge leave failed", { channel: channelName, message: error instanceof Error ? error.message : String(error) }); });
     return this.chain;
@@ -244,7 +260,11 @@ export class ZellousVoiceBridge {
 
   async close(): Promise<void> {
     if (this.channel) await this.leave(this.channel);
+    if (this.diagTimer) { clearInterval(this.diagTimer); this.diagTimer = null; }
+    this.unlisten();
+    this.lastSequence.clear();
     if (this.ww) this.ww.pool.disconnect();
     this.ww = null;
+    this.wiredVoice = null;
   }
 }

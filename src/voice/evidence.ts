@@ -2,8 +2,8 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { emptyVoiceProof, type VoiceProof } from "./readiness.js";
 
-export const EVIDENCE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const FIELDS: Array<keyof VoiceProof> = ["identityCount", "frameCount", "discordToZellousFrames", "zellousToDiscordFrames", "discordToZellousAudible", "zellousToDiscordAudible"];
+export const EVIDENCE_MAX_AGE_MS = 30 * 60 * 1000;
+const FIELDS: Array<keyof VoiceProof> = ["frameCount", "discordToZellousFrames", "zellousToDiscordFrames", "discordToZellousAudible", "zellousToDiscordAudible"];
 
 export interface VoiceEvidence {
   proof: VoiceProof;

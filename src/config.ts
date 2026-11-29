@@ -61,6 +61,8 @@ export interface Config {
   bridgePrivateKeyHex: SecretString | null;
   logLevel: LogLevel;
   healthPort: number;
+  healthHost: string;
+  healthAuthToken: SecretString | null;
   reconcileIntervalMs: number;
   heartbeatMs: number;
   voiceWorkerCount: number;
@@ -91,6 +93,8 @@ const schema = z.object({
   BRIDGE_PRIVATE_KEY_HEX: z.string().default(""),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   HEALTH_PORT: z.coerce.number().int().min(0).max(65535).default(8789),
+  HEALTH_HOST: z.string().min(1).default("127.0.0.1"),
+  HEALTH_AUTH_TOKEN: z.string().default(""),
   RECONCILE_INTERVAL_MS: z.coerce.number().int().min(1000).default(60000),
   HEARTBEAT_MS: z.coerce.number().int().min(1000).default(15000),
   VOICE_WORKER_COUNT: z.coerce.number().int().min(1).max(64).default(4),
@@ -174,6 +178,8 @@ export function loadConfig(environment: Record<string, string>): Config {
     bridgePrivateKeyHex: parsed.BRIDGE_PRIVATE_KEY_HEX ? new SecretString(parsed.BRIDGE_PRIVATE_KEY_HEX) : null,
     logLevel: parsed.LOG_LEVEL,
     healthPort: parsed.HEALTH_PORT,
+    healthHost: parsed.HEALTH_HOST,
+    healthAuthToken: parsed.HEALTH_AUTH_TOKEN ? new SecretString(parsed.HEALTH_AUTH_TOKEN) : null,
     reconcileIntervalMs: parsed.RECONCILE_INTERVAL_MS,
     heartbeatMs: parsed.HEARTBEAT_MS,
     voiceWorkerCount: parsed.VOICE_WORKER_COUNT,

@@ -16,9 +16,18 @@ interface DiscordVoiceSession {
   identity: string;
   channelId: string;
   humanUserIds: Set<string>;
+  guildId: string;
+  tap: Transform | null;
+  subscriptions: Map<string, { stream: any; onFrame: (frame: VoiceFrame) => void }>;
+  closing: boolean;
+  reconnectTimer: NodeJS.Timeout | null;
+  reconnectAttempts: number;
+  reconnects: number;
 }
 
-function openPlayback(session: { player: any; stream: PassThrough; played: EnergyMeter }): void {
+function openPlayback(session: { player: any; stream: PassThrough; played: EnergyMeter; tap?: Transform | null }): void {
+  const retiredInput = session.stream;
+  const retiredTap = session.tap ?? null;
   const decoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
   const input = new PassThrough({ objectMode: true, highWaterMark: 16 });
   const tap = new Transform({
@@ -31,7 +40,11 @@ function openPlayback(session: { player: any; stream: PassThrough; played: Energ
   });
   input.pipe(tap);
   session.stream = input;
+  session.tap = tap;
   session.player.play(createAudioResource(tap, { inputType: StreamType.Opus }));
+  retiredInput.unpipe();
+  retiredInput.destroy();
+  retiredTap?.destroy();
 }
 
 function newPlayer(): any {
@@ -58,7 +71,87 @@ export class DiscordVoicePool {
   private invalidIndexes: number[] = [];
   private duplicateIndexes: number[] = [];
 
+  onEvent: (event: string, detail: Record<string, unknown>) => void = () => undefined;
+  reconnectBaseMs = 2000;
+  reconnectMaxMs = 30000;
+
   constructor(private readonly config: Config) {}
+
+  async connect(client: Client, guildId: string, channelId: string, timeoutMs: number): Promise<any> {
+    const guild = await client.guilds.fetch(guildId);
+    await guild.channels.fetch(channelId);
+    const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, timeoutMs);
+    } catch (error) {
+      if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+      throw error;
+    }
+    return connection;
+  }
+
+  private newSession(client: Client, connection: any, identity: string, guildId: string, channelId: string, humans: Set<string>): DiscordVoiceSession {
+    const session: DiscordVoiceSession = { client, connection, player: newPlayer(), stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(this.config.voiceProbeHz), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: humans, guildId, tap: null, subscriptions: new Map(), closing: false, reconnectTimer: null, reconnectAttempts: 0, reconnects: 0 };
+    openPlayback(session);
+    connection.subscribe(session.player);
+    this.watch(session, connection);
+    this.sessions.set(identity, session);
+    return session;
+  }
+
+  private watch(session: DiscordVoiceSession, connection: any): void {
+    connection.on(VoiceConnectionStatus.Disconnected, () => {
+      if (session.closing || session.connection !== connection) return;
+      Promise.race([entersState(connection, VoiceConnectionStatus.Signalling, 5000), entersState(connection, VoiceConnectionStatus.Connecting, 5000)]).catch(() => {
+        if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+      });
+    });
+    connection.on(VoiceConnectionStatus.Destroyed, () => {
+      if (session.closing || session.connection !== connection) return;
+      this.onEvent("voice connection lost", { identity: session.identity, channelId: session.channelId });
+      this.scheduleReconnect(session);
+    });
+  }
+
+  private scheduleReconnect(session: DiscordVoiceSession): void {
+    if (session.closing || session.reconnectTimer) return;
+    const delay = Math.min(this.reconnectMaxMs, this.reconnectBaseMs * 2 ** Math.min(session.reconnectAttempts, 10));
+    session.reconnectTimer = setTimeout(() => { session.reconnectTimer = null; void this.reconnect(session); }, delay);
+    session.reconnectTimer.unref();
+  }
+
+  private async reconnect(session: DiscordVoiceSession): Promise<void> {
+    if (session.closing) return;
+    try {
+      const connection = await this.connect(session.client, session.guildId, session.channelId, 15000);
+      if (session.closing) { connection.destroy(); return; }
+      session.connection = connection;
+      session.reconnectAttempts = 0;
+      session.reconnects += 1;
+      connection.subscribe(session.player);
+      this.watch(session, connection);
+      for (const [userId, entry] of [...session.subscriptions.entries()]) this.attach(session, userId, entry.onFrame);
+      this.onEvent("voice connection restored", { identity: session.identity, channelId: session.channelId, reconnects: session.reconnects });
+    } catch (error) {
+      session.reconnectAttempts += 1;
+      this.onEvent("voice reconnect failed", { identity: session.identity, attempt: session.reconnectAttempts, message: error instanceof Error ? error.message : String(error) });
+      this.scheduleReconnect(session);
+    }
+  }
+
+  private closeSession(session: DiscordVoiceSession): void {
+    session.closing = true;
+    if (session.reconnectTimer) { clearTimeout(session.reconnectTimer); session.reconnectTimer = null; }
+    for (const entry of session.subscriptions.values()) entry.stream.destroy();
+    session.subscriptions.clear();
+    session.stream.end();
+    session.player.stop(true);
+    if (session.connection.state.status !== VoiceConnectionStatus.Destroyed) session.connection.destroy();
+    session.stream.unpipe();
+    session.stream.destroy();
+    session.tap?.destroy();
+    this.sessions.delete(session.identity);
+  }
 
   async probe(): Promise<{ usable: number; invalid: number; duplicate: number }> {
     const seen = new Set<string>();
@@ -151,15 +244,8 @@ export class DiscordVoicePool {
       this.invalidIndexes.push(index);
       throw error;
     }
-    const guild = await client.guilds.fetch(guildId);
-    await guild.channels.fetch(channelId);
-    const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
-    await entersState(connection, VoiceConnectionStatus.Ready, 15000);
-    const player = newPlayer();
-    const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(this.config.voiceProbeHz), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set([humanUserId]) };
-    openPlayback(session);
-    connection.subscribe(player);
-    this.sessions.set(identity, session);
+    const connection = await this.connect(client, guildId, channelId, 15000);
+    const session = this.newSession(client, connection, identity, guildId, channelId, new Set([humanUserId]));
     if (isSnowflake(humanUserId)) this.subscribe(identity, humanUserId, function(frame: VoiceFrame) { onFrame(identity, frame); });
     return { identity, botUserId: session.userId, channelId, moved: Boolean(current), shared: false };
   }
@@ -168,15 +254,8 @@ export class DiscordVoicePool {
     for (let index = 0; index < this.config.voiceTokens.length; index += 1) {
       const identity = "voice-bot-" + String(index + 1);
       const client = await this.clientFor(index);
-      const guild = await client.guilds.fetch(guildId);
-      await guild.channels.fetch(channelId);
-      const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
-      await entersState(connection, VoiceConnectionStatus.Ready, 10000);
-      const player = newPlayer();
-      const session: DiscordVoiceSession = { client, connection, player, stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(this.config.voiceProbeHz), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: new Set<string>() };
-      openPlayback(session);
-      connection.subscribe(player);
-      this.sessions.set(identity, session);
+      const connection = await this.connect(client, guildId, channelId, 10000);
+      this.newSession(client, connection, identity, guildId, channelId, new Set<string>());
     }
   }
 
@@ -184,17 +263,23 @@ export class DiscordVoicePool {
     const session = this.sessionFor(humanUserId);
     if (!session) return null;
     session.humanUserIds.delete(humanUserId);
+    const subscription = session.subscriptions.get(humanUserId);
+    if (subscription) { subscription.stream.destroy(); session.subscriptions.delete(humanUserId); }
     if (session.humanUserIds.size > 0) return null;
-    session.stream.end();
-    session.connection.destroy();
-    this.sessions.delete(session.identity);
+    this.closeSession(session);
     return session.identity;
   }
 
   subscribe(identity: string, userId: string, onFrame: (frame: VoiceFrame) => void): void {
     const session = this.sessions.get(identity);
     if (!session) return;
+    this.attach(session, userId, onFrame);
+  }
+
+  private attach(session: DiscordVoiceSession, userId: string, onFrame: (frame: VoiceFrame) => void): void {
+    session.subscriptions.get(userId)?.stream.destroy();
     const opus = session.connection.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.Manual } });
+    session.subscriptions.set(userId, { stream: opus, onFrame });
     opus.on("data", (packet: Buffer) => {
       onFrame({
         voiceId: userId,
@@ -213,7 +298,7 @@ export class DiscordVoicePool {
 
   send(identity: string, frame: VoiceFrame): boolean {
     const session = this.sessions.get(identity);
-    if (!session) return false;
+    if (!session || session.closing || session.connection.state.status !== VoiceConnectionStatus.Ready) return false;
     if (session.player.state.status === AudioPlayerStatus.Idle || session.stream.destroyed || session.stream.writableEnded) openPlayback(session);
     if (session.stream.writableLength >= 12) return false;
     session.stream.write(Buffer.from(frame.opusPayload, "base64"));
@@ -240,19 +325,22 @@ export class DiscordVoicePool {
     return out;
   }
 
+  readyCount(): number {
+    let ready = 0;
+    for (const session of this.sessions.values()) if (!session.closing && session.connection.state.status === VoiceConnectionStatus.Ready) ready += 1;
+    return ready;
+  }
+
   identities(): string[] {
     return Array.from(this.sessions.keys());
   }
 
-  boundIdentities(): Array<{ identity: string; botUserId: string; channelId: string; humanUserIds: string[] }> {
-    return Array.from(this.sessions.values()).map((session) => ({ identity: session.identity, botUserId: session.userId, channelId: session.channelId, humanUserIds: [...session.humanUserIds] }));
+  boundIdentities(): Array<{ identity: string; botUserId: string; channelId: string; humanUserIds: string[]; connection: string; reconnects: number }> {
+    return Array.from(this.sessions.values()).map((session) => ({ identity: session.identity, botUserId: session.userId, channelId: session.channelId, humanUserIds: [...session.humanUserIds], connection: String(session.connection.state.status), reconnects: session.reconnects }));
   }
 
   async close(): Promise<void> {
-    for (const session of this.sessions.values()) {
-      session.stream.end();
-      session.connection.destroy();
-    }
+    for (const session of [...this.sessions.values()]) this.closeSession(session);
     this.sessions.clear();
     for (const client of this.clients.values()) client.destroy();
     this.clients.clear();
