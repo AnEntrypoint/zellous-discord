@@ -187,23 +187,40 @@ export class VoiceReflection {
   acceptProof(request: Record<string, unknown>, degraded: string[], status: string): { status: number; body: Record<string, unknown> } {
     const marker = typeof request.marker === "string" && /^[A-Za-z0-9-]{8,64}$/.test(request.marker) ? request.marker : null;
     if (!marker) return { status: 400, body: { accepted: false, reason: "MARKER_INVALID" } };
+    const discordSource = request.discordSource === "synthetic-injector" ? "synthetic-injector" : request.discordSource === undefined || request.discordSource === "real-human" ? "real-human" : null;
+    if (!discordSource) return { status: 400, body: { accepted: false, reason: "DISCORD_SOURCE_INVALID" } };
     this.syncAudible();
     const evidence = this.evidence();
-    const readiness = voiceReadiness(this.config, this.proof, this.discordPool.usableCount());
+    const readiness = voiceReadiness(this.config, this.effectiveProof(), this.discordPool.usableCount());
+    const toneHz = Number(request.toneHz ?? 0);
+    const played = Object.values(this.discordPool.playedEnergy());
+    const playedProbe = Math.max(0, ...played.map((item) => item.probeRatio ?? 0));
+    const injector = this.toZellousMixer.counters();
+    const humans = this.sessions().some((session) => session.discordHumanCount > 0);
     const refusals: string[] = [];
     if (status !== "ok") refusals.push("STATUS_NOT_OK");
     if (degraded.length > 0) refusals.push("DEGRADED_FEATURES");
-    if (!readiness.complete || evidence.source !== "live") refusals.push("LIVE_EVIDENCE_INCOMPLETE");
-    if (this.proof.discordToZellousAudible === 0) refusals.push("DISCORD_TO_ZELLOUS_SILENT");
+    if (!readiness.complete) refusals.push("VERDICT_INCOMPLETE");
     if (this.proof.zellousToDiscordAudible === 0) refusals.push("ZELLOUS_TO_DISCORD_SILENT");
+    if (discordSource === "real-human") {
+      if (evidence.source !== "live") refusals.push("LIVE_EVIDENCE_INCOMPLETE");
+      if (this.proof.discordToZellousAudible === 0) refusals.push("DISCORD_TO_ZELLOUS_SILENT");
+    } else {
+      if (this.tone === null || !this.tone.state().enabled) refusals.push("INJECTOR_OFF");
+      else if (this.tone.state().frames === 0 || injector.syntheticFramesOut === 0) refusals.push("INJECTOR_SENT_NOTHING");
+      else if ((injector.output.probeRatio ?? 0) < 0.2) refusals.push("INJECTED_TONE_NOT_IN_OUTPUT");
+      if (!(toneHz > 0)) refusals.push("ZELLOUS_TONE_REQUIRED");
+    }
+    if (toneHz > 0 && (this.config.voiceProbeHz !== toneHz || playedProbe < 0.2)) refusals.push("ZELLOUS_TONE_NOT_AT_DISCORD_PLAYER");
     if (refusals.length > 0) return { status: 409, body: { accepted: false, reason: refusals } };
     const acceptedAt = new Date().toISOString();
-    const record = { ...this.proof, marker, acceptedAt, windowMs: Number(request.windowMs ?? 0), toneHz: Number(request.toneHz ?? 0), probeRatio: typeof request.probeRatio === "number" ? request.probeRatio : null, hubIsBridge: this.zellousBridge.state().hubIsBridge };
+    const realHumanProven = this.proof.discordToZellousAudible > 0 && humans;
+    const record = { ...this.effectiveProof(), marker, acceptedAt, windowMs: Number(request.windowMs ?? 0), toneHz, probeRatio: playedProbe, discordSource, realHuman: { proven: realHumanProven, note: realHumanProven ? "a Discord human was audible in the live proof window" : "UNPROVEN: no speaking Discord human; awaiting a speaking Discord human or the owner's ear" }, synthetic: discordSource === "synthetic-injector" ? { hz: this.config.voiceTestToneHz, frames: this.tone?.state().frames ?? 0, outputProbeRatio: injector.output.probeRatio } : null, evidenceSource: evidence.source, hubIsBridge: this.zellousBridge.state().hubIsBridge };
     const path = this.proofPath;
     writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
     chmodSync(path, 0o600);
     this.acceptedProof = { acceptedAt, marker };
-    return { status: 200, body: { accepted: true, marker, acceptedAt } };
+    return { status: 200, body: { accepted: true, marker, acceptedAt, discordSource, realHuman: record.realHuman } };
   }
 
   loadProof(): void {
