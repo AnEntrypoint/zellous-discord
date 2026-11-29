@@ -57,12 +57,15 @@ async function main() {
   }
   if (!response) { child.kill("SIGKILL"); throw new Error("health fetch failed after 30 attempts; redacted output: " + redactText(output).slice(0, 2000)); }
   if (response.status !== 200) { child.kill("SIGKILL"); throw new Error("health returned " + String(response.status) + "; redacted output: " + redactText(output).slice(0, 2000)); }
-  const health = await response.json();
+  let health;
+  try { health = await response.json(); } catch (error) { child.kill("SIGKILL"); throw error; }
+  try {
   assert.equal(health.status, "degraded");
   assert.equal(health.privilegedIntentsEnabled, false);
   const carried = loadEvidence(config.bridgeStateDir);
   assert.equal(health.voiceReflectionComplete, voiceReadiness(loadConfigFromEnvFile(".env", { ...process.env, DISCORD_PRIVILEGED_INTENTS: "false", HEALTH_PORT: String(port) }), mergeVoiceProof(emptyVoiceProof(), carried ? carried.proof : null)).complete);
   assert.equal(findSecretPattern(output), null);
+  } catch (error) { child.kill("SIGKILL"); throw error; }
   const pid = child.pid;
   child.kill("SIGTERM");
   if (child.exitCode === null) {
