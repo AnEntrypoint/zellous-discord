@@ -59,7 +59,11 @@ export class BridgeService {
       this.forum.start();
     }
     this.metrics.set("service.started", 1);
-    this.health = new HealthServer(config.healthPort, this.metrics, () => this.snapshot());
+    this.health = new HealthServer(config.healthPort, this.metrics, () => this.snapshot(), (body) => {
+      if (!this.voice) return { status: 503, body: { accepted: false, reason: "VOICE_NOT_STARTED" } };
+      const snapshot = this.snapshot();
+      return this.voice.acceptProof(body, snapshot.degradedFeatures as string[], String(snapshot.status));
+    });
     await this.health.start();
     const shutdown = () => { void this.stop(); };
     process.once("SIGTERM", shutdown);
@@ -108,6 +112,7 @@ export class BridgeService {
       voiceDiscordToZellousAudible: this.voice ? this.voice.proofState().discordToZellousAudible : 0,
       voiceZellousToDiscordAudible: this.voice ? this.voice.proofState().zellousToDiscordAudible : 0,
       voiceAudio: this.voice ? this.voice.audio() : null,
+      voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,

@@ -4,9 +4,22 @@ import type { Metrics } from "./observability.js";
 export class HealthServer {
   private readonly server: Server;
 
-  constructor(private readonly port: number, private readonly metrics: Metrics, private readonly snapshot: () => Record<string, unknown>) {
+  constructor(private readonly port: number, private readonly metrics: Metrics, private readonly snapshot: () => Record<string, unknown>, private readonly onVoiceProof: (body: Record<string, unknown>) => { status: number; body: Record<string, unknown> } = () => ({ status: 404, body: { error: "not found" } })) {
     this.server = createServer((request, response) => {
       const path = request.url ?? "/";
+      if (path === "/voice-proof" && request.method === "POST") {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        request.on("data", (chunk: Buffer) => { size += chunk.length; if (size <= 8192) chunks.push(chunk); });
+        request.on("end", () => {
+          let parsed: Record<string, unknown> = {};
+          try { parsed = size <= 8192 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}; } catch { parsed = {}; }
+          const result = this.onVoiceProof(parsed);
+          response.writeHead(result.status, { "content-type": "application/json" });
+          response.end(JSON.stringify(result.body));
+        });
+        return;
+      }
       if (path === "/health") {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ status: "ok", ...this.snapshot() }));
