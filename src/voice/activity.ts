@@ -22,8 +22,12 @@ export interface VoiceActivity {
 export const ACTIVITY_WINDOW_MS = 30000;
 export const ACTIVITY_MIN_SPAN_MS = 10000;
 export const STALL_MIN_PACKETS = 50;
+export const JOIN_GRACE_MS = 20000;
 
 export interface ActivityInput {
+  pendingHumans?: number;
+  pendingForMs?: number;
+  joinGraceMs?: number;
   poolState: string;
   sessions: SessionView[];
   bridgeConnected: boolean;
@@ -32,9 +36,11 @@ export interface ActivityInput {
 }
 
 export function classifyVoice(input: ActivityInput): VoiceActivity {
+  const pending = input.pendingHumans ?? 0;
   const humans = input.sessions.reduce((sum, session) => sum + session.humanCount, 0);
   if (input.poolState === "absent") return { state: "unavailable", reason: "VOICE_POOL_ABSENT", humans };
   if (input.poolState === "unusable") return { state: "unavailable", reason: "VOICE_TOKENS_UNUSABLE", humans };
+  if (humans === 0 && pending > 0) return (input.pendingForMs ?? 0) < (input.joinGraceMs ?? JOIN_GRACE_MS) ? { state: "idle", reason: "JOINING", humans: pending } : { state: "broken", reason: "DISCORD_JOIN_STALLED", humans: pending };
   if (humans === 0) return { state: "idle", reason: "NO_HUMANS", humans };
   if (input.sessions.some((session) => session.connection !== "ready")) return { state: "broken", reason: "DISCORD_CONNECTION_DOWN", humans };
   if (!input.bridgeConnected) return { state: "broken", reason: "ZELLOUS_BRIDGE_ABSENT", humans };

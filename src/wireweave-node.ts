@@ -137,6 +137,7 @@ export function createNodeWireweave(config: Config, options: NodeWireweaveOption
   }) as Wireweave;
   const secretKey = options.secretKey ?? bridgeSecretKey(config);
   ww.auth.importKey(Buffer.from(secretKey).toString("hex"));
+  ww.pool.autoRotate = false;
   publishGate.configure({ burst: config.relayPublishBurst, perMinute: config.relayPublishPerMinute });
   if (process.env.ZDBRIDGE_PROBE !== "1" || process.env.RELAY_PUBLISH_GATE !== "off") publishGate.attach(ww.pool);
   ww.pool.connect();

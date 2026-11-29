@@ -1,5 +1,6 @@
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
-import { injectPublishBurst } from "./probe-faults.js";
+import { connectivityFeatures } from "./connectivity.js";
+import { flapGateway, injectPublishBurst, killGateway, startChaosControl } from "./probe-faults.js";
 import { publishGate } from "./publish-gate.js";
 import { backupStatus } from "./backup.js";
 import { healthStatus, type VoiceActivity } from "./voice/activity.js";
@@ -85,6 +86,7 @@ export class BridgeService {
     await this.health.start();
     this.alertTimer = setInterval(() => this.alertTick(), Number(process.env.ALERT_TICK_MS ?? 30000));
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "publish-burst" && this.zellous instanceof NostrAdapter) setTimeout(() => injectPublishBurst((this.zellous as NostrAdapter).pool), Number(process.env.PROBE_BURST_DELAY_MS ?? 4000)).unref();
+    if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "chaos") startChaosControl({ flapGateway: (ms) => { const client = this.discord instanceof DiscordAdapter ? this.discord.gatewayClient : null; if (client) flapGateway(client, ms); }, killGateway: async () => { const client = this.discord instanceof DiscordAdapter ? this.discord.gatewayClient : null; if (client) await killGateway(client); } });
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "error-log") setTimeout(() => this.logger?.error("probe fault injected", { fault: "error-log" }), 2000).unref();
     this.alertTimer.unref();
     phase("health listening");
@@ -136,12 +138,22 @@ export class BridgeService {
       ...backup,
       ...(this.voice ? this.voice.metricSamples() : []),
       ...publishGate.samples(),
+      ...this.connectivitySamples(),
       ...alertSamples,
       { name: "alerts.firing", value: this.alerts.firing().length, kind: "gauge" },
       { name: "bridge.uptime_seconds", value: Math.floor(process.uptime()), kind: "gauge" },
       { name: "ledger.rooms", value: state?.rooms.size ?? 0, kind: "gauge" },
       { name: "ledger.messages", value: state?.messages.size ?? 0, kind: "gauge" }
     ];
+  }
+
+  private connectivitySamples(): MetricSample[] {
+    const gateway = this.discord instanceof DiscordAdapter ? this.discord.gatewayState() : null;
+    const relays = this.zellous instanceof NostrAdapter ? this.zellous.relayState() : null;
+    const out: MetricSample[] = [];
+    if (gateway) out.push({ name: "discord.gateway.ready", value: gateway.ready ? 1 : 0, kind: "gauge" }, { name: "discord.gateway.down", value: gateway.ready ? 0 : 1, kind: "gauge" }, { name: "discord.gateway.ping_ms", value: gateway.pingMs, kind: "gauge" }, { name: "discord.gateway.disconnects", value: gateway.disconnects, kind: "counter" }, { name: "discord.gateway.reconnecting", value: gateway.reconnecting, kind: "counter" }, { name: "discord.gateway.resumes", value: gateway.resumes, kind: "counter" }, { name: "discord.gateway.rebuilds", value: gateway.rebuilds, kind: "counter" }, { name: "discord.gateway.recovering", value: gateway.recovering ? 1 : 0, kind: "gauge" });
+    if (relays) out.push({ name: "relays.configured", value: relays.configured.length, kind: "gauge" }, { name: "relays.connected", value: relays.connected.length, kind: "gauge" }, { name: "relays.below_quorum", value: relays.connected.length < Math.min(relays.quorum, relays.configured.length) ? 1 : 0, kind: "gauge" });
+    return out;
   }
 
   private alertTick(): void {
@@ -169,7 +181,9 @@ export class BridgeService {
   snapshot(): Record<string, unknown> {
     const state = this.ledger?.getState();
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
-    const features = this.config ? degradedFeatures(this.config, readiness ?? undefined) : ["uninitialized"];
+    const gateway = this.discord instanceof DiscordAdapter && !this.stopping ? this.discord.gatewayState() : null;
+    const relays = this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.relayState() : null;
+    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays)] : ["uninitialized"];
     const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
       status: healthStatus(features, activity, this.stopping),
@@ -183,6 +197,8 @@ export class BridgeService {
       voiceReflectionComplete: readiness?.voiceReflectionComplete ?? false,
       voiceReadinessReason: readiness?.reason ?? "VOICE_UNINITIALIZED",
       voiceActivity: activity,
+      gateway,
+      relays,
       alerts: this.alerts.firing(),
       voiceIdentityCount: readiness?.identityCount ?? 0,
       voiceFrameCount: readiness?.frameCount ?? 0,

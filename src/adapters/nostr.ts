@@ -1,3 +1,5 @@
+import { relayStateFrom, type RelayState } from "../connectivity.js";
+import { BRIDGE_RELAY_QUORUM } from "../config.js";
 import { Metrics } from "../observability.js";
 import type { Event, Filter } from "nostr-tools";
 import type { Wireweave, WireDetail, WirePool } from "../wireweave-types.js";
@@ -30,6 +32,11 @@ export class NostrAdapter implements BridgeAdapter {
   }
 
   metrics: Metrics = new Metrics();
+
+  relayState(): RelayState {
+    const pool = this.ww.pool;
+    return relayStateFrom(this.config.nostrRelays, pool.urls ?? [], (url) => pool.relays?.get(url)?.ws?.readyState, BRIDGE_RELAY_QUORUM);
+  }
 
   private countPublish(detail: unknown): void {
     const status = detail as { state?: string; failed?: number; failures?: Array<{ url?: string; reason?: string }> } | null;

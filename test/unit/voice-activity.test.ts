@@ -53,3 +53,11 @@ test("status separates idle voice from broken voice and never hides other degrad
   assert.equal(healthStatus([...voice, "message-content"], idle, false), "degraded");
   assert.equal(healthStatus(voice, idle, true), "stopping");
 });
+
+test("a human whose bot has not joined yet reads joining, then broken after the grace; an absent pool still wins", () => {
+  const pending = { poolState: "ready", sessions: [], bridgeConnected: true, samples: [], now, pendingHumans: 2, joinGraceMs: 20000 };
+  assert.deepEqual(classifyVoice({ ...pending, pendingForMs: 5000 }), { state: "idle", reason: "JOINING", humans: 2 });
+  assert.deepEqual(classifyVoice({ ...pending, pendingForMs: 25000 }), { state: "broken", reason: "DISCORD_JOIN_STALLED", humans: 2 });
+  assert.equal(classifyVoice({ ...pending, pendingForMs: 25000, poolState: "absent" }).state, "unavailable");
+  assert.equal(classifyVoice({ ...pending, pendingHumans: 0, pendingForMs: 0 }).reason, "NO_HUMANS");
+});

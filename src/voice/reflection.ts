@@ -54,6 +54,11 @@ export class VoiceReflection {
   private readonly timers: NodeJS.Timeout[] = [];
   private readonly mixClock = new FrameClock(ssrcFor("zellous-mix"));
   private readonly activitySamples: ActivitySample[] = [];
+  private readonly pendingSince = new Map<string, number>();
+  private readonly joinTimers = new Map<string, NodeJS.Timeout>();
+  private readonly joinAttempts = new Map<string, number>();
+  joinGraceMs = 20000;
+  joinRetryBaseMs = 2000;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null, private readonly metrics: Metrics = new Metrics()) {
     this.discordPool = new DiscordVoicePool(config);
@@ -124,24 +129,61 @@ export class VoiceReflection {
         return;
       }
       await this.holdDiscordHuman(userId, voice.channelId);
-      const joined = await this.discordPool.join(this.config.discordGuildId, voice.channelId, userId, (identity, frame) => this.acceptDiscordFrame(identity, frame));
-      if (!joined) {
-        this.logger.warn("voice pool has no free identity", { humanUserId: userId, capacity: this.discordPool.capacity() });
-        return;
-      }
-      this.logger.info("voice bot joined channel", { identity: joined.identity, botUserId: joined.botUserId, channelId: joined.channelId, humanUserId: userId, moved: joined.moved, shared: joined.shared });
-      this.refreshIdentityCount();
-      if (joined.shared) this.proof = { ...this.proof, mixedAudio: true };
+      await this.joinHuman(userId, voice.channelId);
     }).catch((error: unknown) => {
       this.logger.error("voice bot join failed", { humanUserId: userId, message: error instanceof Error ? error.message : String(error) });
+      if (voice?.channelId) this.scheduleJoinRetry(userId, voice.channelId);
     });
     this.chains.set(userId, next);
+  }
+
+  private async joinHuman(userId: string, channelId: string): Promise<void> {
+    const joined = await this.discordPool.join(this.config.discordGuildId, channelId, userId, (identity, frame) => this.acceptDiscordFrame(identity, frame));
+    if (!joined) {
+      this.logger.warn("voice pool has no free identity", { humanUserId: userId, capacity: this.discordPool.capacity() });
+      this.scheduleJoinRetry(userId, channelId);
+      return;
+    }
+    this.logger.info("voice bot joined channel", { identity: joined.identity, botUserId: joined.botUserId, channelId: joined.channelId, humanUserId: userId, moved: joined.moved, shared: joined.shared });
+    this.joinAttempts.delete(userId);
+    this.pendingSince.delete(channelId);
+    this.refreshIdentityCount();
+    if (joined.shared) this.proof = { ...this.proof, mixedAudio: true };
+  }
+
+  private scheduleJoinRetry(userId: string, channelId: string): void {
+    if (!this.started || !this.discordHumans.get(channelId)?.has(userId)) return;
+    const attempt = (this.joinAttempts.get(userId) ?? 0) + 1;
+    this.joinAttempts.set(userId, attempt);
+    this.metrics.increment("voice.discord.join_retries");
+    const existing = this.joinTimers.get(userId);
+    if (existing) clearTimeout(existing);
+    const delay = Math.min(30000, this.joinRetryBaseMs * 2 ** Math.min(attempt - 1, 5));
+    const timer = setTimeout(() => {
+      this.joinTimers.delete(userId);
+      if (!this.started || !this.discordHumans.get(channelId)?.has(userId)) return;
+      const previous = this.chains.get(userId) ?? Promise.resolve();
+      this.chains.set(userId, previous.then(() => this.joinHuman(userId, channelId)).catch((error: unknown) => {
+        this.logger.error("voice bot join failed", { humanUserId: userId, message: error instanceof Error ? error.message : String(error) });
+        this.scheduleJoinRetry(userId, channelId);
+      }));
+    }, delay);
+    timer.unref();
+    this.joinTimers.set(userId, timer);
+  }
+
+  private cancelJoinRetry(userId: string): void {
+    const timer = this.joinTimers.get(userId);
+    if (timer) clearTimeout(timer);
+    this.joinTimers.delete(userId);
+    this.joinAttempts.delete(userId);
   }
 
   private async holdDiscordHuman(userId: string, channelId: string): Promise<void> {
     await this.releaseDiscordHuman(userId);
     const set = this.discordHumans.get(channelId) ?? new Set<string>();
     set.add(userId);
+    if (!this.discordPool.identityIn(channelId) && !this.pendingSince.has(channelId)) this.pendingSince.set(channelId, Date.now());
     this.discordHumans.set(channelId, set);
     const name = this.channelName(channelId);
     if (name) {
@@ -153,10 +195,12 @@ export class VoiceReflection {
   }
 
   private async releaseDiscordHuman(userId: string): Promise<void> {
+    this.cancelJoinRetry(userId);
     for (const [channelId, set] of [...this.discordHumans.entries()]) {
       if (!set.delete(userId)) continue;
       if (set.size === 0) {
         this.discordHumans.delete(channelId);
+        this.pendingSince.delete(channelId);
         const name = this.channelName(channelId);
         if (name) await this.zellousBridge.leave(name);
         if (this.bridgeChannelId === channelId) this.bridgeChannelId = null;
@@ -172,7 +216,14 @@ export class VoiceReflection {
 
   activity(): VoiceActivity {
     const readiness = voiceReadiness(this.config, this.proof, this.discordPool.usableCount());
-    return classifyVoice({ poolState: readiness.voicePoolState, sessions: this.discordPool.boundIdentities().map((session) => ({ connection: session.connection, humanCount: session.humanUserIds.length })), bridgeConnected: this.zellousBridge.state().connected, samples: this.activitySamples, now: Date.now() });
+    let pendingHumans = 0;
+    let pendingForMs = 0;
+    for (const [channelId, humans] of this.discordHumans) {
+      if (this.discordPool.identityIn(channelId)) continue;
+      pendingHumans += humans.size;
+      pendingForMs = Math.max(pendingForMs, Date.now() - (this.pendingSince.get(channelId) ?? Date.now()));
+    }
+    return classifyVoice({ pendingHumans, pendingForMs, joinGraceMs: this.joinGraceMs, poolState: readiness.voicePoolState, sessions: this.discordPool.boundIdentities().map((session) => ({ connection: session.connection, humanCount: session.humanUserIds.length })), bridgeConnected: this.zellousBridge.state().connected, samples: this.activitySamples, now: Date.now() });
   }
 
   metricSamples(): MetricSample[] {
@@ -351,6 +402,8 @@ export class VoiceReflection {
     this.persistEvidence();
     for (const timer of this.timers) clearInterval(timer);
     this.timers.length = 0;
+    for (const timer of this.joinTimers.values()) clearTimeout(timer);
+    this.joinTimers.clear();
     this.tone?.stop();
     this.toZellousMixer.stop();
     this.toDiscordMixer.stop();

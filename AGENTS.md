@@ -50,3 +50,5 @@ Operations: /health status is ok, degraded-idle (only voice is degraded and nobo
 Backups: npm run backup writes a checksummed, optionally encrypted copy of the identity seed, ledger and peer state to backups/ (git-ignored, mode 700); never .env. docs/RUNBOOK.md section 8 has the restore procedure; run npm run backup before any restart that changes the ledger or the relay set.
 
 Relay publishing goes through one token bucket (src/publish-gate.ts, RELAY_PUBLISH_BURST plus RELAY_PUBLISH_PER_MINUTE at most 120) in front of both relay pools; docs/RUNBOOK.md section 10 has the behaviour and the witness (npm run publish:probe).
+
+Connectivity: /health reports gateway and relays; discord-gateway and relays-below-quorum are degraded features; the bridge pool does not rotate relays; failed Discord voice joins are retried. docs/RUNBOOK.md section 11 and npm run chaos:probe are the evidence.

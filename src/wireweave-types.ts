@@ -27,6 +27,9 @@ export interface WireEventTarget<D = WireDetail> {
 
 export interface WirePool {
   budget?: unknown;
+  autoRotate?: boolean;
+  urls?: string[];
+  relays?: Map<string, { ws?: { readyState: number } | null }>;
   addEventListener(name: string, listener: (event: { detail?: unknown }) => void): void;
   removeEventListener(name: string, listener: (event: { detail?: unknown }) => void): void;
   publish(event: Event): unknown;
