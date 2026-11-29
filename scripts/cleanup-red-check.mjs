@@ -38,7 +38,8 @@ async function main() {
   assert.ok(health.status === "ok" || health.status === "degraded", "health status missing");
   assert.equal(health.ownerHex, owner, "health owner mismatch");
   assert.equal(health.serverId, serverId, "health server id mismatch");
-  assert.ok(Array.isArray(health.degradedFeatures) && health.degradedFeatures.length > 0, "degraded features hidden");
+  assert.ok(Array.isArray(health.degradedFeatures), "degraded features missing");
+  assert.equal(health.degradedFeatures.length > 0, health.status === "degraded", "degraded features hidden or status inconsistent with them");
   const text = JSON.stringify({ health });
   assert.equal(findSecretPattern(text), null, "token or private key value in output");
   const after = await cleanupState(config, serverId);
