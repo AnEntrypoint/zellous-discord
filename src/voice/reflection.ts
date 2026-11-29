@@ -40,7 +40,7 @@ export class VoiceReflection {
   private bridgeChannelId: string | null = null;
   private readonly tone: ToneInjector | null;
 
-  constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null) {
+  constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null) {
     this.discordPool = new DiscordVoicePool(config);
     this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
     this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz);
@@ -62,6 +62,13 @@ export class VoiceReflection {
       const probed = await this.discordPool.probe();
       this.logger.info("voice token probe", { usable: probed.usable, invalid: probed.invalid, duplicate: probed.duplicate });
     } catch (error) { this.logger.warn("voice token probe failed", { message: error instanceof Error ? error.message : String(error) }); }
+    await this.park();
+  }
+
+  private async park(): Promise<void> {
+    if (!this.started || !this.config.voiceJoins || this.discordHumans.size > 0) return;
+    const name = this.parkName();
+    if (name && this.zellousBridge.state().channel === null) await this.zellousBridge.join(name);
   }
 
   async ingest(event: CanonicalEvent): Promise<void> {
@@ -87,14 +94,14 @@ export class VoiceReflection {
         const identity = this.discordPool.leave(userId);
         if (identity) this.logger.info("voice bot left channel", { identity, humanUserId: userId });
         this.refreshIdentityCount();
-        if (event.source === "discord") await this.releaseDiscordHuman(userId);
+        await this.releaseDiscordHuman(userId);
         return;
       }
       if (!/^[0-9]{17,20}$/.test(voice.channelId)) {
         this.logger.warn("voice channel is not a Discord snowflake", { channelId: voice.channelId, humanUserId: userId });
         return;
       }
-      if (event.source === "discord") await this.holdDiscordHuman(userId, voice.channelId);
+      await this.holdDiscordHuman(userId, voice.channelId);
       const joined = await this.discordPool.join(this.config.discordGuildId, voice.channelId, userId, (identity, frame) => this.acceptDiscordFrame(identity, frame));
       if (!joined) {
         this.logger.warn("voice pool has no free identity", { humanUserId: userId, capacity: this.discordPool.capacity() });
@@ -116,6 +123,8 @@ export class VoiceReflection {
     this.discordHumans.set(channelId, set);
     const name = this.channelName(channelId);
     if (name) {
+      const current = this.zellousBridge.state().channel;
+      if (current && current !== name && !this.bridgeChannelId) await this.zellousBridge.leave(current);
       await this.zellousBridge.join(name);
       if (this.zellousBridge.state().channel === name) this.bridgeChannelId = channelId;
     }
@@ -131,6 +140,7 @@ export class VoiceReflection {
         if (this.bridgeChannelId === channelId) this.bridgeChannelId = null;
       }
     }
+    await this.park();
   }
 
   zellousVoice() {
