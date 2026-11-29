@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const nl = String.fromCharCode(10);
-const livePin = "bc1755613b87b7741b6bc44e2b0769bee434b027";
-const previousLivePin = "0c9387536695cf4740925badc321280ea0b3026d";
+const livePin = "5a0e181bc5d5cb6e36e090e479512ce68b55a0bb";
+const previousLivePin = "bc1755613b87b7741b6bc44e2b0769bee434b027";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
 const liveRelays = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nos.lol", "wss://relay.snort.social"];
 const liveRelayText = liveRelays.join(",");
@@ -11,7 +11,7 @@ const pagesIndex = "https://anentrypoint.github.io/zellous/nostr-chat/index.html
 const pagesBridge = "https://anentrypoint.github.io/zellous/js/wireweave-bridge.js";
 const changedFiles = ["src/hub-liveness.js","src/lane-analyser.js","src/lane-host.js","src/lane-worker.js","src/modules/voice-thread.js","src/servers.js","src/unread.js","src/vad/clip-filter.js","src/vad/detector.js","src/vad/index.js","src/vad/rnnoise-loader.js","src/vad/stream-tap.js","src/voice-thread-audio.js","src/voice.js"];
 const allowedDevPinFiles = new Set(["AGENTS.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", "docs/LIVE_PIN_DIFF.md", "docs/SPEC_ALIGNMENT.md", "src/config.ts", "scripts/live-alignment.mjs", "scripts/spec-alignment.mjs", "test/unit/live-alignment.test.ts"]);
-const allowedPreviousPinFiles = new Set(["AGENTS.md", "README.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", "docs/LIVE_PIN_DIFF.md", "docs/RELEASE_NOTES.md", "docs/SPEC_ALIGNMENT.md", "docs/PENDING_VALIDATION.md", "scripts/live-alignment.mjs", "scripts/spec-alignment.mjs", "docs/CLIENT_PATCH.md"]);
+const allowedPreviousPinFiles = new Set(["AGENTS.md", "README.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", "docs/LIVE_PIN_DIFF.md", "docs/RELEASE_NOTES.md", "docs/SPEC_ALIGNMENT.md", "docs/PENDING_VALIDATION.md", "scripts/live-alignment.mjs", "scripts/spec-alignment.mjs", "docs/CLIENT_PATCH.md", "docs/DONE_CHECK.md"]);
 const requiredVoiceFields = ["relay", "streamId", "src", "muteMs", "unmuteMs", "fragment", "clipSpliced", "relayed", "remoteKeys", "hb", "relays", "hub", "uplinkClass", "presenceLiveMs", "hubLiveness", "linkAlive", "hbAt", "netAt", "jitter", "suspect", "seen", "routeTimer", "routeFor", "myClass", "calmAt", "claim", "cls", "relayMap", "relayTxs"];
 
 function assert(condition, message) {
