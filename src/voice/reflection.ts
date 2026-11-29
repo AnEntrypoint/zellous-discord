@@ -11,12 +11,25 @@ import { chmodSync } from "node:fs";
 import { OpusMixer } from "./mixer.js";
 import { ZellousVoiceBridge } from "./zellous.js";
 import { ToneInjector } from "./tone.js";
+import { FrameClock, ssrcFor } from "./frame-clock.js";
+
+const clocks = new Map<string, FrameClock>();
+
+function clockFor(voiceId: string): FrameClock {
+  let clock = clocks.get(voiceId);
+  if (!clock) {
+    if (clocks.size >= 256) clocks.clear();
+    clock = new FrameClock(ssrcFor(voiceId));
+    clocks.set(voiceId, clock);
+  }
+  return clock;
+}
 
 function frameFromVoiceEvent(event: CanonicalEvent): VoiceFrame | null {
   const voice = event.payload.voice as { opusPayload?: string; identity?: string; userId?: string; direction?: string } | undefined;
   if (!voice?.opusPayload) return null;
   const direction = voice.direction === "zellous-to-discord" ? "zellous-to-discord" : "discord-to-zellous";
-  return { voiceId: String(voice.userId ?? voice.identity ?? event.sourceId), direction, opusPayload: voice.opusPayload, ssrc: 0, sequence: 0, timestamp: event.occurredAt, sampleRate: 48000, channels: 2, codec: "opus", marker: false };
+  return { voiceId: String(voice.userId ?? voice.identity ?? event.sourceId), direction, opusPayload: voice.opusPayload, ...clockFor(String(voice.userId ?? voice.identity ?? event.sourceId)).next(), sampleRate: 48000, channels: 2, codec: "opus", marker: false };
 }
 
 export class VoiceReflection {
@@ -36,6 +49,7 @@ export class VoiceReflection {
   private bridgeChannelId: string | null = null;
   private readonly tone: ToneInjector | null;
   private readonly timers: NodeJS.Timeout[] = [];
+  private readonly mixClock = new FrameClock(ssrcFor("zellous-mix"));
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null) {
     this.discordPool = new DiscordVoicePool(config);
@@ -180,7 +194,7 @@ export class VoiceReflection {
     if (!this.bridgeChannelId) return;
     const identity = this.discordPool.identityIn(this.bridgeChannelId);
     if (!identity) return;
-    const written = this.discordPool.send(identity, { voiceId: "zellous-mix", direction: "zellous-to-discord", opusPayload: opus.toString("base64"), ssrc: 0, sequence: 0, timestamp: Date.now(), sampleRate: 48000, channels: 2, codec: "opus", marker: false });
+    const written = this.discordPool.send(identity, { voiceId: "zellous-mix", direction: "zellous-to-discord", opusPayload: opus.toString("base64"), ...this.mixClock.next(), sampleRate: 48000, channels: 2, codec: "opus", marker: false });
     if (!written) return;
     this.syncAudible();
     this.proof = { ...this.proof, frameCount: this.proof.frameCount + 1, zellousToDiscordFrames: this.proof.zellousToDiscordFrames + 1 };
