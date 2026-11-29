@@ -11,6 +11,8 @@ import { chmodSync } from "node:fs";
 import { OpusMixer } from "./mixer.js";
 import { ZellousVoiceBridge } from "./zellous.js";
 import { ToneInjector } from "./tone.js";
+import { Metrics, type MetricSample } from "../observability.js";
+import { playbackCounters } from "./discord.js";
 import { FrameClock, ssrcFor } from "./frame-clock.js";
 
 const clocks = new Map<string, FrameClock>();
@@ -51,9 +53,14 @@ export class VoiceReflection {
   private readonly timers: NodeJS.Timeout[] = [];
   private readonly mixClock = new FrameClock(ssrcFor("zellous-mix"));
 
-  constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null) {
+  constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null, private readonly metrics: Metrics = new Metrics()) {
     this.discordPool = new DiscordVoicePool(config);
-    this.discordPool.onEvent = (event, detail) => { if (event === "voice reconnect failed") this.logger.warn(event, detail); else this.logger.info(event, detail); };
+    this.discordPool.onEvent = (event, detail) => {
+      if (event === "voice reconnect failed") { this.metrics.increment("voice.discord.reconnect_failures"); this.logger.warn(event, detail); return; }
+      if (event === "voice connection lost") this.metrics.increment("voice.discord.connection_lost");
+      if (event === "voice connection restored") this.metrics.increment("voice.discord.reconnects");
+      this.logger.info(event, detail);
+    };
     this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
     this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz);
     this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus), 20, config.voiceProbeHz);
@@ -153,6 +160,23 @@ export class VoiceReflection {
       }
     }
     await this.park();
+  }
+
+  metricSamples(): MetricSample[] {
+    const live = this.liveProofState();
+    const media = this.zellousBridge.mediaCounters();
+    return [
+      { name: "voice.frames.discord_to_zellous", value: live.discordToZellousFrames, kind: "counter" },
+      { name: "voice.frames.zellous_to_discord", value: live.zellousToDiscordFrames, kind: "counter" },
+      { name: "voice.audible_frames.discord_to_zellous", value: live.discordToZellousAudible, kind: "counter" },
+      { name: "voice.audible_frames.zellous_to_discord", value: live.zellousToDiscordAudible, kind: "counter" },
+      { name: "voice.rtp.sent", value: media.sent, kind: "counter" },
+      { name: "voice.rtp.received", value: media.received, kind: "counter" },
+      { name: "voice.rtp.sequence_gaps", value: media.sequenceGaps, kind: "counter" },
+      { name: "voice.decode_errors", value: playbackCounters.decodeErrors, kind: "counter" },
+      { name: "voice.discord.sessions_ready", value: this.discordPool.readyCount(), kind: "gauge" },
+      { name: "voice.zellous.peers", value: this.zellousBridge.state().peers.length, kind: "gauge" }
+    ];
   }
 
   zellousVoice() {

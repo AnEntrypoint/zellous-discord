@@ -1,0 +1,100 @@
+# RUNBOOK.md
+
+Operating the live bridge. AGENTS.md holds the rules; docs/OPERATOR_RUNBOOK.md holds credential and proof procedures; this file is what to do and what to read when something happens. Every command below is an npm script in this repository and every field named is one that /health or /metrics really returns.
+
+## 1. What the service exposes
+
+The health server binds HEALTH_HOST (default 127.0.0.1, port HEALTH_PORT, default 8789). Nothing leaves the host unless HEALTH_HOST is changed.
+
+| Path | Answer |
+|---|---|
+| GET /ready | 200 once the sync engine runs, 503 while starting or stopping; the container HEALTHCHECK uses it |
+| GET /health | JSON snapshot: status ok, degraded or stopping (503 only while stopping), degradedFeatures, voice* fields, voiceSessions, zellousVoiceBridge, rooms, messages |
+| GET /metrics | Prometheus text, one `# TYPE` and one sample per series, names prefixed zdb_; loopback peers only unless HEALTH_AUTH_TOKEN is set, then the bearer token is required |
+| GET /metrics.json | the plain counter map (same access rule) |
+| POST /voice-proof | accepted voice proof; bearer token when HEALTH_AUTH_TOKEN is set, loopback peers otherwise |
+
+Counters (names end _total) and gauges worth alerting on:
+
+| Series | Meaning |
+|---|---|
+| zdb_bridge_restarts_total | process starts recorded in data/restart-count.json (probe instances do not count) |
+| zdb_bridge_uptime_seconds | seconds since this process started |
+| zdb_log_info_total, zdb_log_warn_total, zdb_log_error_total | log lines by level; a rising error counter is the first signal |
+| zdb_relay_publish_sent_total, zdb_relay_publish_failed_total, zdb_relay_publish_relay_failures_total, zdb_relay_publish_rate_limited_total | wireweave relay pool publish outcomes: sent on at least one relay, failed on every relay, failures counted per relay, and budget rate limits |
+| zdb_voice_frames_discord_to_zellous_total, zdb_voice_frames_zellous_to_discord_total | frames mixed and written in each direction since start |
+| zdb_voice_audible_frames_discord_to_zellous_total, zdb_voice_audible_frames_zellous_to_discord_total | frames whose decoded energy cleared the audibility threshold (RMS 200) |
+| zdb_voice_rtp_sent_total, zdb_voice_rtp_received_total, zdb_voice_rtp_sequence_gaps_total | Zellous voice bridge media counters |
+| zdb_voice_discord_connection_lost_total, zdb_voice_discord_reconnects_total, zdb_voice_discord_reconnect_failures_total | Discord voice connection recovery |
+| zdb_voice_decode_errors_total | Opus frames the playback meter could not decode |
+| zdb_voice_discord_sessions_ready, zdb_voice_zellous_peers | gauges: Ready Discord voice sessions and Zellous peers connected to the bridge |
+| zdb_ledger_rooms, zdb_ledger_messages | gauges from the ledger state |
+
+Logs are one JSON object per line on stdout: time, level (debug, info, warn, error), optional component (voice, discord, zellous, forum), message and meta. Secrets are redacted before writing. Level is LOG_LEVEL. The live service writes to /config/workspace/tmp/zellous-discord/live-service-current.log (override with HYPERAGENT_SCRATCH). Useful filters: `grep '"level":"error"'`, `grep '"component":"voice"'`.
+
+## 2. Restart
+
+Rules (AGENTS.md): one live service; never restart inside a witness window; restart before the window and let the witness run on the process it started with.
+
+1. Make sure the tree is pushed and window A is green: `npm run window:a`.
+2. `npm run build` then `npm run live:restart`. It stops the single service (SIGTERM, then SIGKILL after 15 seconds), starts a new one from dist and waits for /health. Expect about 12 seconds to ready.
+3. Record the stop time, the ready time and the new pid in docs/DONE_CHECK.md.
+4. Confirm: `curl -s localhost:8789/ready` is 200; `npm run health` shows status, messages and rooms equal to before; zdb_bridge_restarts_total went up by one; the log has no new error lines; `npm run voice:rail-witness` passes; `npm run profile:witness` and `npm run attribution:witness` pass.
+5. Voice health reads degraded (VOICE_FRAMES_UNPROVEN) after a restart until a human speaks, and persisted voice evidence counts for 30 minutes. That is expected and not a defect.
+6. Rollback: `git checkout <previous good commit>`, `npm ci --ignore-scripts`, `npm run build`, `npm run live:restart`, then return the branch to main.
+
+## 3. Ledger compaction
+
+The ledger (data/bridge-ledger.jsonl) replays at every start. Compaction keeps the newest full record of every room, message, presence, profile, voice, worker, identity, suppression and checkpoint and turns older payloads into stubs that keep their idempotency keys, so replayed events are still recognised as seen.
+
+1. Stop the service (`kill -TERM <pid>`, or the stop half of `npm run live:restart`). `npm run ledger:compact` refuses to run while /health answers.
+2. `npm run ledger:compact`. It copies the ledger to data/bridge-ledger.jsonl.pre-compact (mode 600), writes the compacted file next to it and renames it into place, then prints record, stub and byte counts.
+3. `npm run live:restart` and compare rooms and messages in /health with the numbers from before.
+4. Undo: stop the service, `mv data/bridge-ledger.jsonl.pre-compact data/bridge-ledger.jsonl`, start.
+5. A torn last line after a crash is repaired at start (the fragment goes to bridge-ledger.jsonl.torn, mode 600); a corrupt line anywhere else stops the start with its line number: restore the pre-compact copy or the last backup rather than editing the file.
+
+On 2026-11-29 a compaction took the live ledger from 37,717,455 to 31,102,049 bytes with identical state. The gain is bounded because stubs keep the idempotency keys.
+
+## 4. Owner key rotation procedure (not executed)
+
+Background: the owner nsec appeared in chat before this work, so anyone holding it can sign as the Zellous server owner. It has not been rotated. Do not rotate it casually: rotation is a migration, not a key swap.
+
+Why. The owner pubkey is the server's identity. The Zellous server id is `<owner hex>:discord-367741339393327104`, channel root hashes are derived from it, wireweave treats the signer of the kind 34550 server event as the owner and has no ownership transfer, and the bridge refuses to sign unless the key matches ZELLOUS_SERVER_OWNER_HEX (`requireOwnerKey`). A new key therefore means a new server identity: members must join it again, the old Discover listing and old channel roots are orphaned, and the old key stays valid on the relays for anything it already published.
+
+Procedure, to run only on the owner's explicit go-ahead:
+
+1. Freeze. Note the current state: `npm run health`, `npm run discover:query`, a copy of data/ (`cp -a data data.rotation-backup`, mode 700) and the commit.
+2. Generate the new keypair on the bridge host, offline, with no echo to a terminal log or chat: `node -e "const {generateSecretKey,getPublicKey}=require('nostr-tools/pure');const k=generateSecretKey();require('fs').writeFileSync('new-owner.key',Buffer.from(k).toString('hex'),{mode:0o600});console.log(getPublicKey(k))"` prints only the public key. The file is ignored by git (*.key); delete it after step 4.
+3. Last signature with the old key. While the old BRIDGE_PRIVATE_KEY_HEX is still in .env, sign kind 5 deletion requests for the old owner's replaceable events (the kind 34550 server event and the kind 30078 listing, roles and channel snapshot, found with `npm run discover:query`) using nostr-tools finalizeEvent in a one-off script; no npm script does this today (cleanup only deletes duplicate snapshot events). Relays may ignore deletions, so also tell users in the Discord channel which server to join. This is the only time the old key is used again.
+4. Switch identity. In the ignored .env set BRIDGE_PRIVATE_KEY_HEX to the new key and ZELLOUS_SERVER_OWNER_HEX to the new public key; shred new-owner.key. In the repository change OWNER_HEX and REQUIRED_SERVER_ID in src/config.ts and every assertion of the old hex (scripts/config-check.mjs, test/unit/owner-identity.test.ts, test/integration/chat-mapping.test.ts, scripts/channel-root-red-check.mjs expectations, AGENTS.md, docs). `npm run window:a` must pass on the new identity.
+5. Bring the new server up read-only first: `LIVE_INVENTORY_MODE=read-only` and ZDBRIDGE_READ_ONLY=1 are the defaults. The ledger still holds rooms mapped under the old server id, and an empty mapping plus two populated inventories once created 174 duplicate Discord channels, so do not enable reconcile until `npm run live:inventory` and `npm run cleanup:red-check` show no duplicate would be created.
+6. Publish the owner bundle for the new identity: `npm run discover:publish`, then `npm run discover:query` (quorum of at least two relays), `npm run snapshot:reconcile` only with the owner's approval, then `npm run live:restart`.
+7. Verify on the live client with a fresh visitor: `npm run source:truth` (server name 247420, logo, Discover card, forums), `npm run attribution:witness`, `npm run profile:witness`, `npm run ui:marker`.
+8. Retire the old key: remove it from .env, shell history and any backup outside data.rotation-backup, then delete data.rotation-backup when the owner is satisfied. Record the dates in docs/DONE_CHECK.md and remove the open note in AGENTS.md.
+
+If the owner prefers to keep the server identity, the only mitigation is to treat the old key as public: keep it out of every new log, and accept that its exposure stays an open operational risk.
+
+## 5. Diagnosing silent voice
+
+Silence has three layers. Read /health (`npm run health` or curl) and answer them in order.
+
+1. Is anyone supposed to be heard?
+   - voiceSessions is empty: no Discord human is in a bridged voice channel (the bot only joins for humans, Discord or Zellous). That is idle, not broken.
+   - voiceSessions[].discordHumanCount is 0 and zellousHumanCount is above 0: Zellous to Discord can flow, nothing can flow Discord to Zellous until a Discord human joins and speaks.
+   - voiceSessions[].connection is not ready, or zdb_voice_discord_connection_lost_total rises while reconnects does not: the Discord voice connection is down; look at the voice component log lines "voice connection lost" and "voice reconnect failed" and at voiceIdentityCount.
+2. Is audio crossing, and in which direction?
+   - voiceDiscordToZellousFrames and voiceZellousToDiscordFrames (or the zdb_voice_frames_* counters) rising means frames are written; flat means the source side is not delivering.
+   - voiceDiscordToZellousAudible and voiceZellousToDiscordAudible (zdb_voice_audible_frames_*) rising means decoded energy is real. Frames rising with audible flat means the sender is silent (muted microphone, a hub forwarding silence, an RMS under 200); voiceReadinessReason then reads VOICE_AUDIO_SILENT_DISCORD_TO_ZELLOUS or VOICE_AUDIO_SILENT_ZELLOUS_TO_DISCORD and names the direction.
+   - voiceAudio.discordToZellous and voiceAudio.zellousToDiscord show packetsIn, framesOut, sources, audiblePacketsIn, peakRmsOut and perSource energy for each speaker; voiceAudio.playerStatus and voiceAudio.discordPlayed show whether the Discord audio player is playing and what it consumed (peakRms, dominantHz, probeRatio at VOICE_PROBE_HZ). A player stuck idle with frames counted is a Discord-side playback problem; check zdb_voice_decode_errors_total.
+3. Is the Zellous side connected?
+   - zellousVoiceBridge.channel is null: the bridge peer is in no voice room (it parks in the first mapped voice room when idle); `npm run voice:rail-witness` fails in that state.
+   - zellousVoiceBridge.hub and hubIsBridge: the bridge should be the hub (stableRelay). A different hub that sends nothing starves the bridge: media.received flat while Zellous humans speak, or media.sequenceGaps rising.
+   - zellousVoiceBridge.peers[].connection should read connected; media.sent should rise while the Discord side speaks (media.keepalive rises on silence by design).
+
+Isolating a layer without a second human:
+
+- Synthetic Discord to Zellous source: start the service with VOICE_TEST_TONE_HZ=600 (bursts at most 5 seconds, interval at least 5 seconds) and read voiceAudio.discordToZellous.output.probeRatio; synthetic frames never count toward the proof.
+- Zellous to Discord: a Zellous peer playing a tone at VOICE_PROBE_HZ (659) should show voiceAudio.discordPlayed.<identity>.probeRatio near 1.
+- `npm run voice:witness` (watches both directions for a window), `npm run voice:rail-witness` (bridge visible in the live rail) and `npm run voice:proof` with VOICE_PROOF_WAIT_MS (waits for a speaking Discord human).
+
+Health reading degraded with VOICE_FRAMES_UNPROVEN right after a restart, with nobody speaking, is not silence: persisted evidence lasts 30 minutes and live counters start at zero.

@@ -6,6 +6,7 @@ export interface HealthOptions {
   host?: string;
   authToken?: string | null;
   ready?: () => { ready: boolean; reason?: string };
+  metricsText?: () => string;
 }
 
 function loopback(address: string | undefined): boolean {
@@ -57,7 +58,17 @@ export class HealthServer {
         response.end(JSON.stringify(state));
         return;
       }
-      if (path === "/metrics") {
+      if (path === "/metrics" || path === "/metrics.json") {
+        if (!authorized(request, this.options.authToken ?? null)) {
+          response.writeHead(401, { "content-type": "application/json" });
+          response.end(JSON.stringify({ error: "UNAUTHORIZED" }));
+          return;
+        }
+        if (path === "/metrics" && this.options.metricsText) {
+          response.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
+          response.end(this.options.metricsText());
+          return;
+        }
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify(this.metrics.snapshot()));
         return;

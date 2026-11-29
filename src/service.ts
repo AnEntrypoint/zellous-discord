@@ -1,3 +1,4 @@
+import { recordStart } from "./restarts.js";
 import { join } from "node:path";
 import { loadConfigFromEnvFile } from "./config.js";
 import { Logger } from "./logger.js";
@@ -7,7 +8,7 @@ import { SyncEngine } from "./sync/engine.js";
 import { MockAdapter } from "./adapters/mock.js";
 import { degradedFeatures, DiscordAdapter, gatewayIntents } from "./adapters/discord.js";
 import { HealthServer } from "./health.js";
-import { Metrics } from "./observability.js";
+import { Metrics, renderPrometheus, type MetricSample } from "./observability.js";
 import { ownerHex, resolveServerId } from "./identity.js";
 import { BridgeEchoStore } from "./sync/echo.js";
 import { ForumBridge } from "./forum/bridge.js";
@@ -38,7 +39,8 @@ export class BridgeService {
     const config = loadConfigFromEnvFile();
     this.config = config;
     if (!process.env.ZDBRIDGE_READ_ONLY) process.env.ZDBRIDGE_READ_ONLY = config.liveInventoryMode === "reconcile" ? "0" : "1";
-    this.logger = new Logger(config.logLevel);
+    this.logger = new Logger(config.logLevel, undefined, (level) => this.metrics.increment("log." + level));
+    if (process.env.ZDBRIDGE_PROBE !== "1") this.metrics.setCounter("bridge.restarts", recordStart(config.bridgeStateDir).count);
     const owner = ownerHex(config);
     const serverId = resolveServerId(config, owner);
     const resolvedConfig = { ...config, zellousServerId: serverId };
@@ -47,21 +49,23 @@ export class BridgeService {
     this.echo = new BridgeEchoStore(config.bridgeStateDir);
     const startedAt = Date.now();
     const phase = (step: string) => this.logger?.info("bridge service start step", { step, sinceStartMs: Date.now() - startedAt });
-    this.voice = new VoiceReflection(resolvedConfig, serverId, this.logger, (discordId: string) => mapping.allRooms().find((room) => room.discordId === discordId && room.type === "voice")?.name ?? null, () => mapping.allRooms().find((room) => room.type === "voice")?.name ?? null);
+    this.voice = new VoiceReflection(resolvedConfig, serverId, this.logger.child("voice"), (discordId: string) => mapping.allRooms().find((room) => room.discordId === discordId && room.type === "voice")?.name ?? null, () => mapping.allRooms().find((room) => room.type === "voice")?.name ?? null, this.metrics);
     void this.voice.start();
     phase("voice constructed");
     if (process.env.ZDBRIDGE_MOCK === "1") {
       this.discord = new MockAdapter("discord", serverId, config.discordGuildId);
       this.zellous = new MockAdapter("zellous", serverId, config.discordGuildId);
     } else {
-      this.discord = new DiscordAdapter(resolvedConfig, this.logger, mapping, this.echo!);
-      this.zellous = new NostrAdapter(resolvedConfig, serverId, this.logger, mapping, this.echo!);
+      this.discord = new DiscordAdapter(resolvedConfig, this.logger.child("discord"), mapping, this.echo!);
+      const nostr = new NostrAdapter(resolvedConfig, serverId, this.logger.child("zellous"), mapping, this.echo!);
+      nostr.metrics = this.metrics;
+      this.zellous = nostr;
     }
     this.engine = new SyncEngine(this.discord, this.zellous, this.ledger, mapping, this.logger, this.voice!);
     await this.engine.start();
     phase("engine started");
     if (this.zellous instanceof NostrAdapter) {
-      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger, this.zellous.pool, () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir));
+      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), this.zellous.pool, () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir));
       this.forum.start();
     }
     this.metrics.set("service.started", 1);
@@ -69,7 +73,7 @@ export class BridgeService {
       if (!this.voice) return { status: 503, body: { accepted: false, reason: "VOICE_NOT_STARTED" } };
       const snapshot = this.snapshot();
       return this.voice.acceptProof(body, snapshot.degradedFeatures as string[], String(snapshot.status));
-    }, { host: config.healthHost, authToken: config.healthAuthToken?.reveal() ?? null, ready: () => this.readyState() });
+    }, { host: config.healthHost, authToken: config.healthAuthToken?.reveal() ?? null, ready: () => this.readyState(), metricsText: () => this.metricsText() });
     await this.health.start();
     phase("health listening");
     const shutdown = () => { void this.stop().finally(() => setTimeout(() => process.exit(0), 100)); };
@@ -104,6 +108,18 @@ export class BridgeService {
     await this.stop();
     this.stopping = false;
     await this.start();
+  }
+
+  metricsText(): string {
+    const state = this.ledger?.getState();
+    const samples: MetricSample[] = [
+      ...this.metrics.samples(),
+      ...(this.voice ? this.voice.metricSamples() : []),
+      { name: "bridge.uptime_seconds", value: Math.floor(process.uptime()), kind: "gauge" },
+      { name: "ledger.rooms", value: state?.rooms.size ?? 0, kind: "gauge" },
+      { name: "ledger.messages", value: state?.messages.size ?? 0, kind: "gauge" }
+    ];
+    return renderPrometheus(samples);
   }
 
   readyState(): { ready: boolean; reason?: string } {

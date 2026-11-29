@@ -9,3 +9,4 @@ coverage/
 .agentplug*
 *.log
 .DS_Store
+*.key
