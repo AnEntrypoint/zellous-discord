@@ -8,9 +8,9 @@ DISCORD_TOKEN is the single control-plane bot token. DISCORD_VOICE_TOKENS is a s
 
 DISCORD_VOICE_TOKENS=bot-token-1,bot-token-2,bot-token-N
 
-Use no spaces, no quotes, no trailing comma and no numbered DISCORD_VOICE_TOKEN_1 variables. Each entry must be one token for one distinct Discord application and bot user. At least two entries are required for the live voice smoke because the witness proves two distinct simultaneous Discord voice identities. N entries provide N simultaneous identities. The service binds one Discord voice connection per token and queues excess speakers when the pool is exhausted.
+Use no spaces, no quotes, no trailing comma and no numbered DISCORD_VOICE_TOKEN_1 variables. Each entry must be one token for one distinct Discord application and bot user. One entry is enough for the live voice path; N entries let N voice channels be bridged at once. The service binds one Discord voice connection per token, shares it between every human in that channel and queues a further channel when the pool is exhausted.
 
-One bot token authenticates one bot user. A standard guild voice state is singular for guild_id and user_id. Gateway Opcode 4 has no user_id, so a second join in the same guild moves the same user and invalidates the previous voice session. Therefore N distinct simultaneous Discord voice participants require N distinct Discord user IDs and credentials. Mixed audio is never a substitute for per-user voice reflection.
+One bot token authenticates one bot user, and a guild voice state is singular per user, so one bot user can sit in only one voice channel of the guild. The bot carries a mix of everyone in its channel; that is the design (AGENTS.md).
 
 ## 2. Per-bot permissions
 
@@ -34,23 +34,17 @@ The owner edits /config/workspace/zellous-discord/.env directly and keeps it at 
 
 .env is ignored and excluded from every commit. Secret values are wrapped in SecretString, redacted by the structured logger, scanned in the worktree and git history by scripts/secret-scan.mjs, and omitted from .env.example. The scanner self-test injects a token-like temporary fixture and must fail that scan. A real token-like string appearing in a committed file is a publication-stopping defect.
 
-## 6. Why voice acceptance is held
+## 6. Voice acceptance status
 
-The final gated witness window zellous-discord-final-3 ended with ZDBRIDGE_DONE 1. Local witnesses passed, historical live reconciliation was accepted by four of six development relays, and live inventory reported discordCount 21, zellousCount 21, no missing rooms and no mismatches. The window stopped at npm run live:voice with VOICE_POOL_INSUFFICIENT because DISCORD_VOICE_TOKENS has no entries in the owner .env. Stage 5 later replaced the development pin and six-relay default with the live Pages pin and four-relay default.
+The pool is installed and voice reflects through one bot identity per occupied channel. What is still open is evidence, not credentials: the persisted real-human proof (see the last section), the owner's ear confirmation and the final witness windows. docs/DONE_CHECK.md holds the dated reads; AGENTS.md holds the rules (restart rule, proof sources, evidence freshness). Do not poll for credentials.
 
-The historical voice smoke failure is superseded by credential-ready voice wiring and an honest degraded witness. The only held item is the owner-installed two-token DISCORD_VOICE_TOKENS pool. Portal intent approval and relay-set confirmation are not held. Text reflection works with privileged intents off through Gateway IDs plus REST content fetch. Owner-signed Discover publication and two-way text markers are already witnessed.
+## 7. Current run status
 
-## 7. Dispatcher handoff
+Working: control-plane Gateway login, text and forum reflection with per-server names and avatars, live Pages pin and four-relay runtime source, read-only live inventory, /health, /ready, structured degraded status, token redaction, Discord voice join on presence from either side, and the Zellous voice bridge peer. Explicitly degraded when the switch is off: message-content, presence and member-list enrichment. Voice health reads degraded until a human has spoken within the evidence window (30 minutes for persisted evidence).
 
-After the owner supplies the two-token DISCORD_VOICE_TOKENS pool and installs both bots, the dispatcher resumes this peer. No portal intent approval and no relay-set confirmation are needed. Rerun the final gated witness window on the new tree, fix only failures shown by that window, then push origin main once and quote the push output and git ls-remote origin main. Report DONE only when every done-section condition holds.
+## 8. Restart procedure
 
-## 8. Current Stage 6 run status
-
-What works now: control-plane Gateway login with the existing token, non-privileged guild/channel/message/reaction/typing/voice-state events, live Pages pin and four-relay runtime source, read-only live inventory, /health, structured degraded status and token redaction.
-
-What is explicitly degraded: message-content enrichment, presence enrichment, member-list enrichment and per-user voice reflection. The first three remain opt-in and are not held for text reflection; Discord-origin text reflection works with privileged intents off through Gateway IDs plus REST content fetch. Per-user voice reflection requires at least two distinct DISCORD_VOICE_TOKENS bot tokens and real frames in both directions; no mixed-voice fallback is accepted.
-
-What remains open: only the owner-installed two-token DISCORD_VOICE_TOKENS pool, the final gated live window after those credentials exist, and DONE. Portal intent approval, relay-set confirmation and owner key placement are not held. Do not poll for the held credentials; the dispatcher resumes when the owner-supplied fact changes.
+Restart only outside a witness window: npm run live:restart stops the single live service, starts a new one from dist and waits for /health. Record stop and ready times in docs/DONE_CHECK.md. After a restart voice health stays degraded until a human speaks.
 
 ## 9. Reversible new-snapshot reconciliation
 
@@ -58,11 +52,11 @@ The 174 extra Discord channels from the earlier live-serve probe are historical.
 
 ## 10. Stage 7 owner key decision
 
-Owner-signed metadata, Discover listing, roles, channel snapshot and kind 42 chat use BRIDGE_PRIVATE_KEY_HEX from .env. The owner placed the matching 64-hex key there; do not paste it into chat again. Because an nsec appeared in chat, key rotation remains an open note. Tests use a throwaway key. discover:publish and owner-signed live interaction are ready for the final witness window.
+Owner-signed metadata, Discover listing, roles, channel snapshot and kind 42 chat use BRIDGE_PRIVATE_KEY_HEX from .env. The owner placed the matching 64-hex key there; do not paste it into chat again. Tests use a throwaway key. discover:publish and owner-signed live interaction are ready for the final witness window.
 
 After the owner key is present: npm run discover:publish, npm run discover:query, npm run snapshot:reconcile, npm run snapshot:red-check and npm run serve:check prove owner-signed relays, exact counts, read-only startup and health. A browser/Discover DOM assertion must show the server card, joined channels and kind 42 chat before publication.
 
-Open note: chat-exposed owner key rotation risk remains. The supplied 64-hex private key was used without echoing it; rotate later by replacing BRIDGE_PRIVATE_KEY_HEX and republishing the owner bundle.
+Key rotation status lives in AGENTS.md only.
 ## 11. Owner-authorized duplicate cleanup
 
 Run npm run cleanup once. It preserves 21 canonical Discord channel IDs, deletes 481 bridge-created duplicate IDs, publishes a deduped owner-author kind 30078 channel snapshot, publishes owner-signed kind 5 deletion requests for duplicate relay snapshot events and writes cleanup-backup.json at mode 600. The command reports exact before/after Discord counts and IDs and relay event IDs. npm run cleanup:rollback restores the previous snapshot and recreates the deleted channels with new Discord IDs. npm run cleanup:red-check proves no canonical channel is deleted and no new duplicate appears after read-only startup. destructive cleanup is limited to bridge-created duplicates.
