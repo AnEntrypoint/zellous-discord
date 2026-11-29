@@ -5,6 +5,7 @@ import { AudioPlayerStatus, EndBehaviorType, NoSubscriberBehavior, StreamType, V
 import { Client, GatewayIntentBits } from "discord.js";
 import type { Config } from "../config.js";
 import { discordFetch } from "../discord-rest.js";
+import { FrameClock, ssrcFor } from "./frame-clock.js";
 import type { VoiceFrame } from "../types.js";
 
 interface DiscordVoiceSession {
@@ -299,14 +300,13 @@ export class DiscordVoicePool {
     session.subscriptions.get(userId)?.stream.destroy();
     const opus = session.connection.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.Manual } });
     session.subscriptions.set(userId, { stream: opus, onFrame });
+    const clock = new FrameClock(ssrcFor(userId));
     opus.on("data", (packet: Buffer) => {
       onFrame({
         voiceId: userId,
         direction: "discord-to-zellous",
         opusPayload: packet.toString("base64"),
-        ssrc: 0,
-        sequence: 0,
-        timestamp: Date.now(),
+        ...clock.next(),
         sampleRate: 48000,
         channels: 2,
         codec: "opus",
