@@ -46,6 +46,18 @@ export function assertVoiceProof(before, after, tone) {
   return { source, realHumanProven: source === "real-human" };
 }
 
+async function waitSelfTest() {
+  const speaking = [0, 0, 0, 5, 12].map(function(audible, index) { return { voiceSessions: [{ discordHumanCount: index >= 2 ? 1 : 0 }], voiceDiscordToZellousAudible: audible }; });
+  let index = 0;
+  const found = await waitForSpeakingHuman(async function() { return speaking[Math.min(index++, speaking.length - 1)]; }, async function() {}, 5000, 1);
+  assert.ok(found && found.voiceDiscordToZellousAudible === 5, "a speaking Discord human was not detected");
+  index = 0;
+  const silent = await waitForSpeakingHuman(async function() { index += 1; return { voiceSessions: [{ discordHumanCount: 1 }], voiceDiscordToZellousAudible: 4 }; }, async function() {}, 30, 5);
+  assert.equal(silent, null, "a silent Discord human was reported as speaking");
+  const absent = await waitForSpeakingHuman(async function() { return { voiceSessions: [{ discordHumanCount: 0 }], voiceDiscordToZellousAudible: Date.now() }; }, async function() {}, 30, 5);
+  assert.equal(absent, null, "audio with no Discord human was reported as a speaking human");
+}
+
 function selfTest() {
   const session = { discordHumanCount: 1, zellousHumanCount: 1 };
   const player = { bot: { audible: 90, probeRatio: 0.9 } };
@@ -77,11 +89,30 @@ function selfTest() {
   console.log("VOICE_PROOF_SELF_TEST_PASS cases=" + String(cases.length + 2));
 }
 
+export async function waitForSpeakingHuman(readHealth, pause, waitMs, pollMs) {
+  const deadline = Date.now() + waitMs;
+  let previous = null;
+  while (Date.now() < deadline) {
+    const current = await readHealth();
+    const human = (current.voiceSessions ?? []).some(function(session) { return session.discordHumanCount > 0; });
+    if (previous && human && current.voiceDiscordToZellousAudible - previous.voiceDiscordToZellousAudible >= 3) return current;
+    previous = current;
+    await pause(pollMs);
+  }
+  return null;
+}
+
 async function health() {
   return await (await fetch(base + "/health", { signal: AbortSignal.timeout(10000) })).json();
 }
 
 async function live() {
+  const waitMs = Number(process.env.VOICE_PROOF_WAIT_MS ?? 0);
+  if (waitMs > 0) {
+    const heard = await waitForSpeakingHuman(health, function(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); }, waitMs, 2000);
+    assert.ok(heard, "no speaking Discord human appeared within " + String(waitMs) + " ms");
+    console.log("VOICE_PROOF_HUMAN_HEARD discordToZellousAudible=" + String(heard.voiceDiscordToZellousAudible));
+  }
   const before = await health();
   await new Promise(function(resolve) { setTimeout(resolve, windowMs); });
   const after = await health();
@@ -103,5 +134,5 @@ async function live() {
   console.log("VOICE_PROOF_PASS marker=" + marker + " d2zAudible=" + String(result.discordToZellousAudibleGrowth) + " z2dAudible=" + String(result.zellousToDiscordAudibleGrowth) + " playedAudible=" + String(result.playedAudible) + " probeRatio=" + String(probeRatio) + " hubIsBridge=" + String(result.hubIsBridge) + " discordSource=" + verdict.source + " realHumanProven=" + String(result.realHuman.proven));
 }
 
-if (process.argv.includes("--self-test")) selfTest();
+if (process.argv.includes("--self-test")) { selfTest(); await waitSelfTest(); console.log("VOICE_PROOF_WAIT_SELF_TEST_PASS cases=3"); }
 else await live();

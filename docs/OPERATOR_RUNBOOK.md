@@ -66,3 +66,15 @@ Open note: chat-exposed owner key rotation risk remains. The supplied 64-hex pri
 ## 11. Owner-authorized duplicate cleanup
 
 Run npm run cleanup once. It preserves 21 canonical Discord channel IDs, deletes 481 bridge-created duplicate IDs, publishes a deduped owner-author kind 30078 channel snapshot, publishes owner-signed kind 5 deletion requests for duplicate relay snapshot events and writes cleanup-backup.json at mode 600. The command reports exact before/after Discord counts and IDs and relay event IDs. npm run cleanup:rollback restores the previous snapshot and recreates the deleted channels with new Discord IDs. npm run cleanup:red-check proves no canonical channel is deleted and no new duplicate appears after read-only startup. destructive cleanup is limited to bridge-created duplicates.
+
+## Proving a real Discord human (realHuman.proven)
+
+The persisted voice proof (data/voice-proof.json) records discordSource. A proof made with the 600 Hz test tone injector leaves realHuman.proven false. To make it true, a speaking Discord human must be audible in a live proof window:
+
+1. Join the Discord voice channel the-room-inside-the-room-inside (channel id 1070605940530880562) in guild 367741339393327104 on a Discord client, unmuted and undeafened, with a working microphone (open mic or hold push-to-talk). The bridge bot joins the same channel by itself when you join; do not move or disconnect it.
+2. Keep a Zellous human in the matching Zellous voice room the-room-inside-the-room-inside (a browser or headless identity that joined it), so the bot has a Zellous side and health shows discordHumanCount 1 and zellousHumanCount of at least 1 in voiceSessions.
+3. Speak continuously at normal speaking volume for about 60 seconds (counting aloud works). Decoded audio must reach RMS 200 of 32768 for the audio to count, so a muted or very quiet microphone does not count.
+4. While you speak, run on the bridge host: VOICE_PROOF_WAIT_MS=300000 VOICE_PROOF_TONE_HZ=659 npm run voice:proof (the 659 Hz tone must be playing from the zellous side and the service started with VOICE_PROBE_HZ=659; omit VOICE_PROOF_TONE_HZ when no tone plays). The script waits for a speaking Discord human, then watches a 30 second window, and posts the proof; then npm run voice:proof-red-check. A proof counts as real-human only when the service sees live (not persisted) Discord to Zellous audio in the window and a Discord human in the session; then data/voice-proof.json shows realHuman.proven true and discordSource real-human.
+5. For the owner's ear confirmation, also listen on the Zellous side for the Discord speech and on Discord for the Zellous tone or voice and record what was heard in docs/DONE_CHECK.md condition 4.
+
+The service must have been restarted after 3a2f8b7 for the stricter real-human rule (a synthetic-injector proof can no longer report realHuman.proven true).
