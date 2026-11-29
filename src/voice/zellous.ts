@@ -2,7 +2,8 @@ import type { Config } from "../config.js";
 import { deriveSecretKey, loadOrCreateSeed, publicKeyHex } from "../identity.js";
 import type { Logger } from "../logger.js";
 import { RtpHeader, RtpPacket } from "werift";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { appendBounded, writeFileAtomic } from "../state-files.js";
 import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
 
@@ -11,6 +12,9 @@ const PRESENCE_BURST_MS = [1000, 2000, 3000, 4500, 6500];
 const SILENCE_FRAME = Buffer.from([0xf8, 0xff, 0xfe]);
 
 const keyCache = new Map<string, Uint8Array>();
+
+const MAX_KEY_GRIND = 2000000;
+const DIAG_MAX_BYTES = 2 * 1024 * 1024;
 
 export function voiceBridgeKey(config: Config): Uint8Array {
   const prefix = config.voiceBridgeOffererPrefix;
@@ -27,14 +31,15 @@ export function voiceBridgeKey(config: Config): Uint8Array {
     keyCache.set(cacheKey, stored);
     return stored;
   }
-  for (index = 0; ; index += 1) {
+  for (index = 0; index < MAX_KEY_GRIND; index += 1) {
     const candidate = deriveSecretKey(seed, "zellous-voice-bridge:" + String(index));
     if (publicKeyHex(candidate).startsWith(prefix)) {
-      writeFileSync(path, JSON.stringify({ prefix, index }), { mode: 0o600 });
+      writeFileAtomic(path, JSON.stringify({ prefix, index }));
       keyCache.set(cacheKey, candidate);
       return candidate;
     }
   }
+  throw new Error("voice bridge key prefix " + prefix + " not found in " + String(MAX_KEY_GRIND) + " candidates");
 }
 
 export function voiceBridgePubkey(config: Config): string {
@@ -132,7 +137,7 @@ export class ZellousVoiceBridge {
 
   private diag(entry: Record<string, unknown>): void {
     if (!this.config.voiceDiag) return;
-    try { appendFileSync(join(this.config.bridgeStateDir, "voice-diag.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n"); } catch {}
+    try { appendBounded(join(this.config.bridgeStateDir, "voice-diag.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n", DIAG_MAX_BYTES); } catch {}
   }
 
   private async collectStats(voice: any): Promise<void> {
