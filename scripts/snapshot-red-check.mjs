@@ -47,7 +47,9 @@ async function main() {
     env: { ...process.env, HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
     stdio: ["ignore", "pipe", "pipe"]
   });
-  let output = "";
+  process.on("exit", function() { try { if (child.exitCode === null) child.kill("SIGKILL"); } catch {} });
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, function() { try { child.kill("SIGKILL"); } catch {} process.exit(130); });
+let output = "";
   child.stdout.on("data", function(chunk) { output += chunk.toString(); });
   child.stderr.on("data", function(chunk) { output += chunk.toString(); });
   let response = null;
