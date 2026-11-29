@@ -1,3 +1,4 @@
+import { discordRequestWithToken } from "../discord-rest.js";
 import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import type { Config } from "../config.js";
@@ -44,12 +45,7 @@ export function compareInventories(discordRooms: RoomRecord[], zellousRooms: Roo
 }
 
 export async function discordInventory(config: Config): Promise<RoomRecord[]> {
-  const response = await fetch("https://discord.com/api/v10/guilds/" + config.discordGuildId + "/channels", {
-    headers: { Authorization: "Bot " + config.discordToken.reveal() },
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!response.ok) throw new Error("Discord inventory failed with status " + String(response.status));
-  const channels = await response.json() as DiscordChannelLike[];
+  const channels = await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId + "/channels") as DiscordChannelLike[];
   return channels.map((channel) => mapDiscordChannelToRoom(channel, config.zellousServerId, config.discordGuildId));
 }
 

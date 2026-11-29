@@ -1,3 +1,4 @@
+import { discordRequestWithToken } from "../discord-rest.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nip19 } from "nostr-tools";
@@ -106,9 +107,7 @@ export function discordProfileEvent(secretKey: Uint8Array, username: string, ava
 }
 
 async function liveGuild(config: Config): Promise<{ name: string; icon: string }> {
-  const response = await fetch("https://discord.com/api/v10/guilds/" + config.discordGuildId, { headers: { Authorization: "Bot " + config.discordToken.reveal() }, signal: AbortSignal.timeout(10000) });
-  if (!response.ok) throw new Error("Discord guild request failed with status " + String(response.status));
-  const body = await response.json() as { name?: string; icon?: string | null };
+  const body = await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId) as { name?: string; icon?: string | null };
   const name = String(body.name ?? "");
   const icon = String(body.icon ?? "");
   if (!name) throw new Error("Discord guild name missing");

@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   }
   if (command === "health") {
     const { config } = resolvedIdentity();
-    const response = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health");
+    const response = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(10000) });
     console.log(JSON.stringify(await response.json()));
     return;
   }

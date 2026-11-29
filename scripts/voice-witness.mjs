@@ -78,7 +78,7 @@ function selfTest() {
 }
 
 async function health() {
-  return await (await fetch(base + "/health")).json();
+  return await (await fetch(base + "/health", { signal: AbortSignal.timeout(10000) })).json();
 }
 
 async function live() {

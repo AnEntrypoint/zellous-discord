@@ -207,7 +207,7 @@ async function main() {
   assert.equal(unknownPosts, 0, "unknown root posted to Discord");
   const after = await discordRequest("GET", "/guilds/" + config.discordGuildId + "/channels");
   assert.equal(before.length, after.length, "channel count changed");
-  const response = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health");
+  const response = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(10000) });
   const health = await response.json();
   if (health.voiceReflectionComplete) assert.ok(health.voiceTokenCount >= 1 && health.voiceFrameCount > 0, "degraded voice reflection falsely marked complete");
   const fresh = distFresh();

@@ -4,6 +4,7 @@ import { EnergyMeter, type EnergySnapshot } from "./energy.js";
 import { AudioPlayerStatus, EndBehaviorType, NoSubscriberBehavior, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel } from "@discordjs/voice";
 import { Client, GatewayIntentBits } from "discord.js";
 import type { Config } from "../config.js";
+import { discordFetch } from "../discord-rest.js";
 import type { VoiceFrame } from "../types.js";
 
 interface DiscordVoiceSession {
@@ -71,6 +72,7 @@ export class DiscordVoicePool {
   private unverified = 0;
   private reprobeTimer: NodeJS.Timeout | null = null;
   reprobeMs = 5 * 60 * 1000;
+  probeBackoffMs = 500;
   private invalidIndexes: number[] = [];
   private duplicateIndexes: number[] = [];
 
@@ -164,7 +166,7 @@ export class DiscordVoicePool {
     let unverified = 0;
     for (let index = 0; index < this.config.voiceTokens.length; index += 1) {
       try {
-        const response = await fetch("https://discord.com/api/v10/users/@me", { headers: { Authorization: "Bot " + this.config.voiceTokens[index].reveal() }, signal: AbortSignal.timeout(10000) });
+        const response = await discordFetch(this.config.voiceTokens[index].reveal(), "GET", "/users/@me", undefined, { attempts: 3, backoffMs: this.probeBackoffMs });
         if (response.status === 401 || response.status === 403) { invalid.push(index); continue; }
         if (!response.ok) { usable.push(index); unverified += 1; continue; }
         const body = await response.json() as { id?: string };

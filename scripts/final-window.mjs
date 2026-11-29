@@ -44,7 +44,7 @@ try {
   }
   for (const [command, args] of commands) {
     console.log("WITNESS " + command + " " + args.join(" "));
-    execFileSync(command, args, { stdio: "inherit" });
+    execFileSync(command, args, { stdio: "inherit", timeout: 1200000 });
     if (args.includes("source:truth")) checkEvidence();
   }
 } catch (error) {

@@ -30,7 +30,7 @@ async function main() {
   const beforeIds = new Set(before.channels.map(function(channel) { return channel.id; }));
   const pids = servicePids();
   assert.equal(pids.length, 1, "expected exactly one live service");
-  const healthResponse = await fetch("http://127.0.0.1:" + String(port) + "/health");
+  const healthResponse = await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(10000) });
   assert.equal(healthResponse.status, 200, "health endpoint unavailable");
   const health = await healthResponse.json();
   assert.ok(health.status === "ok" || health.status === "degraded", "health status missing");
