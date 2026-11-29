@@ -19,7 +19,7 @@ function assert(condition, message) {
 }
 
 async function fetchText(url) {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
   if (!response.ok) throw new Error("fetch failed " + String(response.status) + " " + url);
   return response.text();
 }

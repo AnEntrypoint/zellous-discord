@@ -40,7 +40,7 @@ async function main() {
   const second = ["wait=1000", probe].join(nl);
   const browser = await playwriter(first, second);
   const value = JSON.parse(browser.secondEvalValues[0]);
-  const health = await (await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health")).json();
+  const health = await (await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(10000) })).json();
   value.bridgeConnected = health.zellousVoiceBridge?.connected === true;
   value.bridgeChannel = health.zellousVoiceBridge?.channel ?? null;
   writeFileSync(join(scratch, "voice-rail-result.json"), JSON.stringify(value), { mode: 0o600 });

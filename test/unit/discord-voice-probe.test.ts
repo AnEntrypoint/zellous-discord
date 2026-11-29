@@ -7,8 +7,9 @@ test("a probe that hits a server error keeps the token usable but unverified and
   const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: "token-a" });
   const pool = new DiscordVoicePool(config);
   pool.reprobeMs = 20;
+  pool.probeBackoffMs = 1;
   const original = globalThis.fetch;
-  const statuses = [503, 200];
+  const statuses = [503, 503, 503, 503, 200];
   let calls = 0;
   globalThis.fetch = (async () => { calls += 1; const status = statuses.shift() ?? 200; return new Response(JSON.stringify({ id: "42" }), { status }); }) as typeof fetch;
   try {

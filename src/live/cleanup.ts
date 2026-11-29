@@ -1,3 +1,4 @@
+import { discordFetch } from "../discord-rest.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SimplePool } from "nostr-tools";
@@ -105,22 +106,12 @@ export function assertBridgeDuplicates(canonical: DiscordChannelLike[], duplicat
 }
 
 async function discordRequest(config: Config, method: string, path: string, body?: unknown): Promise<any> {
-  const response = await fetch("https://discord.com/api/v10" + path, {
-    method,
-    headers: { Authorization: "Bot " + config.discordToken.reveal(), "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(10000)
-  });
-  if (response.status === 429) {
-    await sleep(1000);
-    return discordRequest(config, method, path, body);
-  }
-  if (response.status === 204) return {};
-  if (!response.ok && response.status !== 404) {
+  const response = await discordFetch(config.discordToken.reveal(), method, path, body);
+  if (response.status === 204 || response.status === 404) return {};
+  if (!response.ok) {
     const text = await response.text();
     throw new Error("discord request failed status=" + String(response.status) + " " + text);
   }
-  if (response.status === 404) return {};
   return await response.json();
 }
 
