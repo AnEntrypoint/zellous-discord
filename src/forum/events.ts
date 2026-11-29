@@ -1,5 +1,5 @@
 import { finalizeEvent } from "nostr-tools/pure";
-import { attributionTag, BRIDGE_TAG, channelRoot } from "../live/source.js";
+import { attributionTag, BRIDGE_TAG, channelRoot, identityTags } from "../live/source.js";
 
 export const FORUM_TAG_PREFIX = "zellous-forum:";
 export const DISCORD_EPOCH_MS = 1420070400000;
@@ -12,13 +12,13 @@ export function forumAddress(serverId: string, discordForumId: string): string {
   return FORUM_TAG_PREFIX + serverId + ":room-" + discordForumId;
 }
 
-export function buildForumPost(secretKey: Uint8Array, serverId: string, discordForumId: string, title: string, content: string, username: string, createdAtSec: number): any {
-  const tags = [["e", channelRoot(serverId, discordForumId), "", "root"], ["a", forumAddress(serverId, discordForumId)], ["t", "zellous"], ["title", title.trim() || "(untitled)"], ["t", BRIDGE_TAG], attributionTag(username)];
+export function buildForumPost(secretKey: Uint8Array, serverId: string, discordForumId: string, title: string, content: string, username: string, createdAtSec: number, avatarUrl: string | null = null): any {
+  const tags = [["e", channelRoot(serverId, discordForumId), "", "root"], ["a", forumAddress(serverId, discordForumId)], ["t", "zellous"], ["title", title.trim() || "(untitled)"], ["t", BRIDGE_TAG], attributionTag(username), ...identityTags(username, avatarUrl)];
   return finalizeEvent({ kind: 11, created_at: createdAtSec, tags, content: content.trim() }, secretKey);
 }
 
-export function buildForumReply(secretKey: Uint8Array, postId: string, postAuthorPubkey: string, content: string, username: string, createdAtSec: number): any {
-  const tags = [["E", postId], ["K", "11"], ["P", postAuthorPubkey], ["e", postId], ["k", "11"], ["t", BRIDGE_TAG], attributionTag(username)];
+export function buildForumReply(secretKey: Uint8Array, postId: string, postAuthorPubkey: string, content: string, username: string, createdAtSec: number, avatarUrl: string | null = null): any {
+  const tags = [["E", postId], ["K", "11"], ["P", postAuthorPubkey], ["e", postId], ["k", "11"], ["t", BRIDGE_TAG], attributionTag(username), ...identityTags(username, avatarUrl)];
   return finalizeEvent({ kind: 1111, created_at: createdAtSec, tags, content: content.trim() }, secretKey);
 }
 

@@ -11,7 +11,7 @@ import { createNodeWireweave } from "../wireweave-node.js";
 import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomRecord, Source } from "../types.js";
 import { voiceBridgePubkey } from "../voice/zellous.js";
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
-import { attributionTag, BRIDGE_TAG, channelRoot, discordMessageKey, discordProfileEvent, resolveZellousMessage, rootChannelMap } from "../live/source.js";
+import { bridgedMessageEvent, BRIDGE_TAG, channelRoot, discordMessageKey, discordProfileEvent, resolveZellousMessage, rootChannelMap } from "../live/source.js";
 
 export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
@@ -247,9 +247,7 @@ export class NostrAdapter implements BridgeAdapter {
     const username = message.author.displayName || message.author.sourceUserId;
     const secretKey = discordMessageKey(this.config, message.author.sourceUserId || username);
     const profile = this.profileIfChanged(message.author.sourceUserId || username, secretKey, username, message.author.avatarUrl);
-    const tags: string[][] = [["e", root, "", "root"], ["t", BRIDGE_TAG], attributionTag(username)];
-    if (message.author.bridgePubkey) tags.push(["p", message.author.bridgePubkey]);
-    const signed = finalizeEvent({ kind: 42, created_at: Math.floor(Date.now() / 1000), tags, content: message.content }, secretKey);
+    const signed = bridgedMessageEvent(secretKey, root, message.content, username, message.author.avatarUrl, message.author.bridgePubkey ? [["p", message.author.bridgePubkey]] : []);
     this.echo.rememberZellous(String(signed.id));
     await Promise.all([profile ? this.ww.pool.publish(profile) : Promise.resolve(), this.ww.pool.publish(signed)]);
   }

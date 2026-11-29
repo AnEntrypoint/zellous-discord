@@ -68,6 +68,9 @@ export class DiscordVoicePool {
   private readonly clients = new Map<number, Client>();
 
   private usableIndexes: number[] | null = null;
+  private unverified = 0;
+  private reprobeTimer: NodeJS.Timeout | null = null;
+  reprobeMs = 5 * 60 * 1000;
   private invalidIndexes: number[] = [];
   private duplicateIndexes: number[] = [];
 
@@ -158,22 +161,36 @@ export class DiscordVoicePool {
     const usable: number[] = [];
     const invalid: number[] = [];
     const duplicate: number[] = [];
+    let unverified = 0;
     for (let index = 0; index < this.config.voiceTokens.length; index += 1) {
       try {
         const response = await fetch("https://discord.com/api/v10/users/@me", { headers: { Authorization: "Bot " + this.config.voiceTokens[index].reveal() }, signal: AbortSignal.timeout(10000) });
         if (response.status === 401 || response.status === 403) { invalid.push(index); continue; }
-        if (!response.ok) { usable.push(index); continue; }
+        if (!response.ok) { usable.push(index); unverified += 1; continue; }
         const body = await response.json() as { id?: string };
         const id = String(body.id ?? "");
         if (id && seen.has(id)) { duplicate.push(index); continue; }
         if (id) seen.add(id);
         usable.push(index);
-      } catch { usable.push(index); }
+      } catch { usable.push(index); unverified += 1; }
     }
+    this.unverified = unverified;
+    this.scheduleReprobe();
     this.usableIndexes = usable;
     this.invalidIndexes = invalid;
     this.duplicateIndexes = duplicate;
     return { usable: usable.length, invalid: invalid.length, duplicate: duplicate.length };
+  }
+
+  private scheduleReprobe(): void {
+    if (this.reprobeTimer) { clearTimeout(this.reprobeTimer); this.reprobeTimer = null; }
+    if (this.unverified === 0) return;
+    this.reprobeTimer = setTimeout(() => { this.reprobeTimer = null; void this.probe().catch(() => undefined); }, this.reprobeMs);
+    this.reprobeTimer.unref();
+  }
+
+  unverifiedCount(): number {
+    return this.unverified;
   }
 
   usableCount(): number | null {
@@ -340,6 +357,8 @@ export class DiscordVoicePool {
   }
 
   async close(): Promise<void> {
+    if (this.reprobeTimer) { clearTimeout(this.reprobeTimer); this.reprobeTimer = null; }
+    this.unverified = 0;
     for (const session of [...this.sessions.values()]) this.closeSession(session);
     this.sessions.clear();
     for (const client of this.clients.values()) client.destroy();

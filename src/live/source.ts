@@ -42,6 +42,17 @@ export function attributionTag(username: string): string[] {
   return ["t", ATTRIBUTION_PREFIX + encodeURIComponent(username)];
 }
 
+export function identityTags(name: string, avatarUrl: string | null = null): string[][] {
+  const tags: string[][] = [["zdb-name", name.slice(0, 64)]];
+  if (avatarUrl && avatarUrl.startsWith("https://")) tags.push(["zdb-avatar", avatarUrl]);
+  return tags;
+}
+
+export function bridgedMessageEvent(secretKey: Uint8Array, root: string, content: string, name: string, avatarUrl: string | null, extraTags: string[][] = [], createdAt: number = Math.floor(Date.now() / 1000)): any {
+  const tags: string[][] = [["e", root, "", "root"], ["t", BRIDGE_TAG], attributionTag(name), ...identityTags(name, avatarUrl), ...extraTags];
+  return finalizeEvent({ kind: 42, created_at: createdAt, tags, content }, secretKey);
+}
+
 export function parseAttribution(tags: string[][]): string | null {
   const found = tags.filter(function(tag) { return tag[0] === "t" && typeof tag[1] === "string" && tag[1].startsWith(ATTRIBUTION_PREFIX); }).map(function(tag) { return decodeURIComponent(tag[1].slice(ATTRIBUTION_PREFIX.length)); });
   const unique = [...new Set(found)];

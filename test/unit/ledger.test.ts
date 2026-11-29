@@ -91,3 +91,31 @@ test("duplicate canonical events create no second room or message and replay per
   assert.equal(reopened.hasIdempotencyKey(firstRoom.eventId), false);
   rmSync(dir, { recursive: true, force: true });
 });
+test("a torn last ledger line is cut off, kept aside and the ledger stays appendable", async () => {
+  const dir = join(scratchRoot, "torn-" + randomUUID());
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "ledger.jsonl");
+  const first = new Ledger(path);
+  first.createCheckpoint("discord", 1);
+  const good = (await import("node:fs")).readFileSync(path, "utf8");
+  (await import("node:fs")).appendFileSync(path, '{"idempotencyKey":"torn","eventI');
+  const reopened = new Ledger(path);
+  assert.equal(reopened.getState().checkpoints.get("discord"), 1);
+  assert.equal((await import("node:fs")).readFileSync(path, "utf8"), good);
+  assert.ok((await import("node:fs")).existsSync(path + ".torn"));
+  reopened.createCheckpoint("discord", 2);
+  assert.equal(new Ledger(path).getState().checkpoints.get("discord"), 2);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a corrupt line in the middle of the ledger refuses to start", async () => {
+  const dir = join(scratchRoot, "corrupt-" + randomUUID());
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "ledger.jsonl");
+  const first = new Ledger(path);
+  first.createCheckpoint("discord", 1);
+  (await import("node:fs")).appendFileSync(path, "not json\n");
+  first.createCheckpoint("discord", 2);
+  assert.throws(() => new Ledger(path), /corrupt/);
+  rmSync(dir, { recursive: true, force: true });
+});
