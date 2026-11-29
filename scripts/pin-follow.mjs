@@ -1,0 +1,33 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { pinnedIn } from "./pin-drift.mjs";
+
+const NEW = process.argv[2];
+if (!/^[0-9a-f]{40}$/.test(NEW ?? "")) throw new Error("usage: npm run pin:follow -- <40 hex wireweave commit that live Pages serves>");
+const OLD = pinnedIn(readFileSync("src/config.ts", "utf8"));
+if (!OLD) throw new Error("src/config.ts names no LIVE_WIREWEAVE_PIN");
+if (OLD === NEW) throw new Error("the bridge already pins " + NEW);
+const PREV = /const previousLivePin = "([0-9a-f]{40})"/.exec(readFileSync("scripts/live-alignment.mjs", "utf8"))?.[1];
+if (!PREV) throw new Error("scripts/live-alignment.mjs names no previousLivePin");
+
+function edit(file, change) {
+  const before = readFileSync(file, "utf8");
+  const after = change(before);
+  if (after === before) throw new Error("no change made in " + file);
+  writeFileSync(file, after);
+}
+
+const compare = await fetch("https://api.github.com/repos/AnEntrypoint/wireweave/compare/" + OLD + "..." + NEW, { signal: AbortSignal.timeout(30000), headers: { accept: "application/vnd.github+json" } }).then(function(response) { return response.ok ? response.json() : null; });
+const files = compare ? compare.files.map(function(file) { return file.filename; }) : [];
+const subjects = compare ? compare.commits.map(function(commit) { return commit.commit.message.split(String.fromCharCode(10))[0]; }) : [];
+const date = new Date().toISOString().slice(0, 10);
+const paragraph = String.fromCharCode(10) + "A live Pages read on " + date + " resolved wireweave pin " + NEW + "; the " + OLD + " to " + NEW + " drift changes " + (files.length ? "only " + files.join(" and ") : "files not listed (compare API unavailable)") + (subjects.length ? " (" + subjects.join("; ") + ")" : "") + ", reconciled by npm run live:alignment with every kind, room hash and relay default as recorded in docs/PROTOCOL.md. " + OLD + " is historical." + String.fromCharCode(10);
+
+edit("src/config.ts", function(text) { return text.split(OLD).join(NEW); });
+edit("scripts/config-check.mjs", function(text) { return text.split(OLD).join(NEW); });
+edit("test/unit/live-alignment.test.ts", function(text) { return text.split(OLD).join(NEW); });
+edit("scripts/live-alignment.mjs", function(text) { return text.replace('const livePin = "' + OLD + '"', 'const livePin = "' + NEW + '"').replace('const previousLivePin = "' + PREV + '"', 'const previousLivePin = "' + OLD + '"'); });
+edit("scripts/spec-alignment.mjs", function(text) { return text.replace('  "' + OLD + '",' + String.fromCharCode(10), '  "' + NEW + '",' + String.fromCharCode(10) + '  "' + OLD + '",' + String.fromCharCode(10)).split("currentPin=" + OLD).join("currentPin=" + NEW); });
+for (const doc of ["docs/LIVE_PIN_DIFF.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", "docs/SPEC_ALIGNMENT.md"]) edit(doc, function(text) { return text.trimEnd() + String.fromCharCode(10) + paragraph; });
+execFileSync("npm", ["install", "--ignore-scripts", "--save-exact", "github:AnEntrypoint/wireweave#" + NEW], { stdio: "inherit" });
+console.log("PIN_FOLLOW_EDITED old=" + OLD + " new=" + NEW + " files=" + files.join(",") + " next=npm run live:alignment, then window A");

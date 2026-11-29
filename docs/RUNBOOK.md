@@ -101,7 +101,7 @@ Health reading degraded with VOICE_FRAMES_UNPROVEN right after a restart, with n
 
 ## 6. Bridged message tags the client reads
 
-The tag names are defined by wireweave, not by this repository: commit 9608f42 (src/chat.js, `_noteBridgeIdentity`) introduced zdb-name and zdb-avatar next to the older zdb-bridge and zdb-user: tags, and they are unchanged at the pinned live commit 5a0e181 (verified by reading chat.js and account.js at that commit). The zellous client renders them since its commit 31e2072. A bridged kind 42 must carry:
+The tag names are defined by wireweave, not by this repository: commit 9608f42 (src/chat.js, `_noteBridgeIdentity`) introduced zdb-name and zdb-avatar next to the older zdb-bridge and zdb-user: tags, and they are unchanged at the pinned live commit (LIVE_WIREWEAVE_PIN in src/config.ts; tag:witness reads chat.js and account.js at that commit on every run). The zellous client renders them since its commit 31e2072. A bridged kind 42 must carry:
 
 | Tag | Value | Client rule |
 |---|---|---|

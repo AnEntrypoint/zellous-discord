@@ -1,0 +1,27 @@
+name: pin-drift
+on:
+  schedule:
+    - cron: "17 */4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: check
+        run: node scripts/pin-drift.mjs | tee drift.txt
+      - if: failure() && steps.check.conclusion == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          existing=$(gh issue list --state open --label pin-drift --json number --jq length)
+          if [ "$existing" = "0" ]; then
+            gh label create pin-drift --color B60205 --description "live Pages left the wireweave pin" 2>/dev/null || true
+            gh issue create --label pin-drift --title "Live Pages left the wireweave pin" --body "$(cat drift.txt)"
+          fi

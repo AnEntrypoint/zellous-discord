@@ -48,6 +48,8 @@
     "voice:red-check": "node scripts/voice-red-check.mjs",
     "relay:heal": "node scripts/relay-heal.mjs",
     "tag:witness": "node scripts/tag-witness.mjs",
+    "pin:drift": "node scripts/pin-drift.mjs",
+    "pin:follow": "node scripts/pin-follow.mjs",
     "profile:witness": "node scripts/profile-witness.mjs",
     "attribution:witness": "node scripts/attribution-witness.mjs",
     "forum:witness": "node scripts/forum-witness.mjs",
@@ -82,7 +84,7 @@
     "nostr-tools": "2.26.1",
     "opusscript": "0.0.8",
     "werift": "0.28.0",
-    "wireweave": "github:AnEntrypoint/wireweave#5a0e181bc5d5cb6e36e090e479512ce68b55a0bb",
+    "wireweave": "github:AnEntrypoint/wireweave#37418739a320537d26bb9908dba372691d22f2a2",
     "ws": "8.23.0",
     "xstate": "5.33.4",
     "zod": "4.6.7"
