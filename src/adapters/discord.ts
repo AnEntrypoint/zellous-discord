@@ -1,3 +1,4 @@
+import type { GatewayState } from "../connectivity.js";
 import { Client, Events, GatewayIntentBits, type Channel, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
 import { createHash } from "node:crypto";
 import { createCanonicalEvent } from "../canonical.js";
@@ -45,6 +46,27 @@ export class DiscordAdapter implements BridgeAdapter {
   readonly source: Source = "discord";
   private client: Client | null = null;
   readonly profiles: ProfileResolver;
+  private gatewayDisconnects = 0;
+  private gatewayReconnecting = 0;
+  private gatewayResumes = 0;
+  private lastReadyAt: number | null = null;
+  private handler: ((event: CanonicalEvent) => Promise<void>) | null = null;
+  private recoveringSince: number | null = null;
+  private rebuilding = false;
+  private rebuilds = 0;
+  private rebuildBackoffMs = 0;
+  private watchdog: NodeJS.Timeout | null = null;
+  private readonly recoveryGraceMs = Number(process.env.GATEWAY_RECOVERY_GRACE_MS ?? 30000);
+
+  gatewayState(): GatewayState {
+    const client = this.client;
+    const ready = client !== null && client.isReady() && this.recoveringSince === null;
+    return { ready, status: client ? Number(client.ws.status) : -1, pingMs: client ? Math.round(client.ws.ping) : -1, disconnects: this.gatewayDisconnects, reconnecting: this.gatewayReconnecting, resumes: this.gatewayResumes, recovering: this.recoveringSince !== null, rebuilds: this.rebuilds, lastReadyAt: this.lastReadyAt === null ? null : new Date(this.lastReadyAt).toISOString() };
+  }
+
+  get gatewayClient(): Client | null {
+    return this.client;
+  }
 
   constructor(private readonly config: Config, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore) {
     this.profiles = new ProfileResolver(config, async (userId) => {
@@ -92,6 +114,21 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   async subscribe(handler: (event: CanonicalEvent) => Promise<void>): Promise<() => Promise<void>> {
+    this.handler = handler;
+    await this.startClient();
+    this.watchdog = setInterval(() => { void this.watch(); }, 2000);
+    this.watchdog.unref();
+    return async () => {
+      if (this.watchdog) { clearInterval(this.watchdog); this.watchdog = null; }
+      this.handler = null;
+      await this.client?.destroy();
+      this.client = null;
+    };
+  }
+
+  private async startClient(): Promise<void> {
+    const handler = this.handler;
+    if (!handler) return;
     const client = new Client({ intents: gatewayIntents(this.config) });
     this.client = client;
     let ready = false;
@@ -99,7 +136,10 @@ export class DiscordAdapter implements BridgeAdapter {
       if (!ready) return;
       try { await handler(event); } catch (error) { this.logger.error("discord event degraded", { operation: event.operation, message: error instanceof Error ? error.message : String(error) }); }
     };
-    client.on(Events.ClientReady, () => { ready = true; });
+    client.on(Events.ClientReady, () => { ready = true; this.lastReadyAt = Date.now(); this.recoveringSince = null; });
+    client.on(Events.ShardDisconnect, () => { this.gatewayDisconnects += 1; this.recoveringSince ??= Date.now(); });
+    client.on(Events.ShardReconnecting, () => { this.gatewayReconnecting += 1; this.recoveringSince ??= Date.now(); });
+    client.on(Events.ShardResume, () => { this.gatewayResumes += 1; this.recoveringSince = null; });
     client.on(Events.ChannelCreate, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.create")); });
     client.on(Events.ChannelUpdate, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.rename")); });
     client.on(Events.ChannelDelete, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.delete")); });
@@ -123,13 +163,36 @@ export class DiscordAdapter implements BridgeAdapter {
     client.on(Events.Error, async (error: Error) => { this.logger.error("discord gateway error", { message: error.message }); });
     await client.login(this.config.discordToken.reveal());
     for (let attempt = 0; attempt < 40 && !(client.isReady() && client.guilds.cache.get(this.config.discordGuildId)); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 500));
-    if (client.isReady()) ready = true;
+    if (client.isReady()) { ready = true; this.recoveringSince = null; }
     const guild = client.guilds.cache.get(this.config.discordGuildId);
     for (const state of guild?.voiceStates.cache.values() ?? []) if (state.channelId && !state.member?.user?.bot) await publish(this.voiceEvent(state));
-    return async () => { client.destroy(); this.client = null; };
+  }
+
+  private async watch(): Promise<void> {
+    if (this.rebuilding || this.recoveringSince === null || !this.handler) return;
+    if (Date.now() - this.recoveringSince < Math.max(this.recoveryGraceMs, this.rebuildBackoffMs)) return;
+    this.rebuilding = true;
+    try {
+      this.logger.warn("discord gateway did not recover, rebuilding the client", { recoveringMs: Date.now() - this.recoveringSince, rebuilds: this.rebuilds });
+      const old = this.client;
+      this.client = null;
+      try { await old?.destroy(); } catch (error) { this.logger.warn("discord client destroy failed", { message: error instanceof Error ? error.message : String(error) }); }
+      this.rebuilds += 1;
+      await this.startClient();
+      this.rebuildBackoffMs = 0;
+      this.logger.info("discord gateway client rebuilt", { rebuilds: this.rebuilds });
+    } catch (error) {
+      this.rebuildBackoffMs = Math.min(60000, Math.max(5000, this.rebuildBackoffMs * 2));
+      this.recoveringSince = Date.now();
+      this.logger.error("discord gateway rebuild failed", { message: error instanceof Error ? error.message : String(error), nextAttemptMs: this.rebuildBackoffMs });
+    } finally {
+      this.rebuilding = false;
+    }
   }
 
   async close(): Promise<void> {
+    if (this.watchdog) { clearInterval(this.watchdog); this.watchdog = null; }
+    this.handler = null;
     this.client?.destroy();
     this.client = null;
   }

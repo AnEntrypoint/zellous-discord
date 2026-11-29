@@ -9,7 +9,7 @@ The health server binds HEALTH_HOST (default 127.0.0.1, port HEALTH_PORT, defaul
 | Path | Answer |
 |---|---|
 | GET /ready | 200 once the sync engine runs, 503 while starting or stopping; the container HEALTHCHECK uses it |
-| GET /health | JSON snapshot: status ok, degraded-idle, degraded or stopping (503 only while stopping), degradedFeatures, alerts, voiceActivity, voice* fields, voiceSessions, zellousVoiceBridge, rooms, messages |
+| GET /health | JSON snapshot: status ok, degraded-idle, degraded or stopping (503 only while stopping), degradedFeatures, alerts, voiceActivity, gateway (Discord gateway: ready, recovering, resumes, disconnects, rebuilds), relays (configured, connected, down, quorum), voice* fields, voiceSessions, zellousVoiceBridge, rooms, messages |
 | GET /metrics | Prometheus text, one `# TYPE` and one sample per series, names prefixed zdb_; loopback peers only unless HEALTH_AUTH_TOKEN is set, then the bearer token is required |
 | GET /metrics.json | the plain counter map (same access rule) |
 | POST /voice-proof | accepted voice proof; bearer token when HEALTH_AUTH_TOKEN is set, loopback peers otherwise |
@@ -29,6 +29,9 @@ Counters (names end _total) and gauges worth alerting on:
 | zdb_voice_decode_errors_total | Opus frames the playback meter could not decode |
 | zdb_voice_discord_sessions_ready, zdb_voice_zellous_peers | gauges: Ready Discord voice sessions and Zellous peers connected to the bridge |
 | zdb_ledger_rooms, zdb_ledger_messages | gauges from the ledger state |
+| zdb_discord_gateway_ready, _down, _recovering, _ping_ms and the counters _disconnects_total, _reconnecting_total, _resumes_total, _rebuilds_total | the Discord gateway as the bridge sees it (see section 11) |
+| zdb_relays_configured, zdb_relays_connected, zdb_relays_below_quorum | open relay sockets against the configured set |
+| zdb_voice_discord_join_retries_total | Discord voice joins retried after a failure |
 | zdb_publish_queue_depth, zdb_publish_tokens, zdb_publish_max_wait_ms | the relay publish gate: events waiting, tokens left in the bucket and the longest wait of an event sent so far |
 | zdb_publish_sent_total, zdb_publish_queued_total, zdb_publish_coalesced_total, zdb_publish_dropped_total (_overflow, _stale) | events sent through the gate, events that had to wait, replaceable events merged into a newer one while queued, and events dropped |
 | zdb_backup_age_seconds, zdb_backup_last_ok | seconds since the last backup run (-1 none) and 1 when that run succeeded |
@@ -52,9 +55,9 @@ voiceActivity.state, decided from the Discord voice sessions, the Zellous bridge
 
 | state | reason | Meaning |
 |---|---|---|
-| idle | NO_HUMANS, NO_SPEECH, OBSERVING | nobody to carry, nobody speaking, or less than 10 seconds of history |
+| idle | NO_HUMANS, NO_SPEECH, OBSERVING, JOINING | nobody to carry, nobody speaking, or less than 10 seconds of history |
 | active | FRAMES_FLOWING | packets arrive and frames leave |
-| broken | DISCORD_CONNECTION_DOWN, ZELLOUS_BRIDGE_ABSENT, DISCORD_TO_ZELLOUS_STALLED, ZELLOUS_TO_DISCORD_STALLED | humans are present and the path is down, the bridge peer is in no room, or at least 50 packets arrived in the window while fewer than a quarter as many frames left |
+| broken | DISCORD_CONNECTION_DOWN, DISCORD_JOIN_STALLED, ZELLOUS_BRIDGE_ABSENT, DISCORD_TO_ZELLOUS_STALLED, ZELLOUS_TO_DISCORD_STALLED | humans are present and the path is down, a human has waited more than 20 seconds for the bot to join, the bridge peer is in no room, or at least 50 packets arrived in the window while fewer than a quarter as many frames left |
 | unavailable | VOICE_POOL_ABSENT, VOICE_TOKENS_UNUSABLE | no usable voice token |
 
 ## Alerts
@@ -64,6 +67,8 @@ The service evaluates rules every 30 seconds over the last 15 minutes of its own
 | Alert | Fires when |
 |---|---|
 | log_errors | an error line was logged in the last 5 minutes |
+| discord_gateway_down | the Discord gateway has been recovering or down for a full minute |
+| relays_below_quorum | fewer relays are connected than the quorum (3) for a full minute |
 | backup_stale (warn) | no successful backup in 36 hours, none recorded, or the last run failed |
 | relay_publish_failed | a publish failed on every relay in the last 10 minutes |
 | voice_reconnect_failed | a Discord voice reconnect attempt failed in the last 10 minutes |
@@ -227,3 +232,15 @@ Why: relay.nostr.net refuses more than 120 events per 60 seconds per IP ("rate-l
 Behaviour: an event goes out at once when the bucket has a token and nothing is waiting; otherwise it queues in order. A queued replaceable event (kind 0, 3, 10000 to 19999, and 30000 to 39999 with the same d tag, such as the voice presence heartbeat) is replaced by a newer one for the same key instead of queuing twice (counted as coalesced). A queued ephemeral event (20000 to 29999, such as typing) older than 5 seconds is dropped as stale, a regular event older than 10 minutes likewise, and a queue longer than 1000 drops the oldest ephemeral event first and then the oldest event (counted as dropped, warn line "publish queue dropped events", and the publish_dropped alert). Nothing is dropped for ordinary traffic: the baseline is about 32 events per minute.
 
 Witness: npm run publish:probe starts a fake relay that enforces a limit like nostr.net's (70 per 60 seconds) and two probe instances (bucket 10 plus 54 per minute) that fire the same burst of 60 distinct replaceable events, 20 events with one key and 10 ephemeral events. With the gate off (control) the relay rejected 20 events; with the gate on it rejected 0, received at most 62 events in any minute (bound 64), queued up to 61, delivered all 60 distinct events and only the newest of the same-key events (content 19), delivered no stale ephemeral event, counted 25 coalesced and 10 dropped stale, and the publish_dropped alert opened. Its self-test runs in the offline window, the full run in window A.
+
+## 11. Connectivity truth, self-healing and the chaos pass
+
+What health says. /health carries gateway and relays, and two more degraded features: discord-gateway (the gateway is recovering or not ready) and relays-below-quorum (fewer open relay sockets than the quorum of 3 out of the configured set), both of which make the status degraded (not degraded-idle). One relay down is reported in relays.down but keeps the status, because the quorum holds. A voice human whose bot has not joined reads idle JOINING for 20 seconds and then broken DISCORD_JOIN_STALLED.
+
+Three things the chaos pass found and fixed (2026-11-29):
+
+1. discord.js reports ready when it is not. After client.ws is destroyed the library emits one ShardReconnecting, never resumes, and client.isReady() and client.ws.status stay Ready for as long as you look. gateway.ready is therefore isReady() and not recovering, where recovering starts at the first ShardDisconnect or ShardReconnecting and ends at ShardResume or ClientReady. A watchdog (checked every 2 seconds) rebuilds the Discord client (a new Client, new login, the same handlers) when recovering lasts longer than GATEWAY_RECOVERY_GRACE_MS (30 seconds by default), with a backoff up to 60 seconds when the login itself fails (the gateway rebuild failed error line raises log_errors). A short drop is resumed by the library in about 100 milliseconds and shows only in the resumes counter.
+2. wireweave's relay pool rotates a failing relay out for one of its own fallback relays (offchain.pub, nostr.wine and others, which the probe showed refuse writes), which would silently change the quorum set. The bridge pool now has autoRotate switched off, so the relay set is the configured BRIDGE_RELAYS and relays.configured equals relays.connected plus relays.down.
+3. A failed Discord voice join was logged and never retried: the human stayed unserved until they left and rejoined. A failed join, or a pool with no free identity, is now retried with a backoff of 2 seconds doubling to 30 seconds while the human is still in the channel, counted in zdb_voice_discord_join_retries_total, and cancelled when the human leaves.
+
+The pass itself: npm run chaos:probe (window "chaos", not part of window A because it takes about two minutes and uses the real Discord gateway) starts a probe instance on a copy of the identity seed and ledger in a temp directory, with four fake local relays and GATEWAY_RECOVERY_GRACE_MS 6 seconds, and checks /health the whole time. Phases: one relay dropped and restored (status unchanged, relay named, healed), two relays dropped (below quorum, degraded, alert after a minute, healed, alert resolved), the gateway socket killed every 300 ms for 4 seconds (counters move, ready again), the gateway manager destroyed (health reads degraded with discord-gateway within a second, the client is rebuilt, the status returns), and after the flap and after the kill a Discord message posted by REST must arrive at the relays as a kind 42 event. The voice join delay and retry are covered by test/integration/chaos-voice.test.ts (a fake connection that lands 600 ms late, one that fails twice, one that fails until the human leaves) because a real second voice join would collide with the live bot.
