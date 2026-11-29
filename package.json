@@ -36,6 +36,8 @@
     "snapshot:reconcile": "node dist/cli.js snapshot-reconcile",
     "publish:probe": "node scripts/publish-burst-probe.mjs",
     "chaos:probe": "node scripts/chaos-probe.mjs",
+    "watchdog": "node scripts/watchdog.mjs",
+    "watchdog:probe": "node scripts/watchdog-probe.mjs",
     "alert:probe": "node scripts/alert-probe.mjs",
     "backup": "node dist/cli.js backup",
     "backup:run": "node dist/cli.js backup-run",

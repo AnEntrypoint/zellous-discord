@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
 import { connectivityFeatures } from "./connectivity.js";
 import { flapGateway, injectPublishBurst, killGateway, startChaosControl } from "./probe-faults.js";
@@ -131,7 +132,9 @@ export class BridgeService {
     const backup: MetricSample[] = [];
     if (this.config && process.env.ZDBRIDGE_PROBE !== "1") {
       const status = backupStatus(process.env.BACKUP_DIR ?? join(dirname(this.config.bridgeStateDir), "backups"));
-      backup.push({ name: "backup.age_seconds", value: status.ageSeconds, kind: "gauge" }, { name: "backup.last_ok", value: status.ok ? 1 : 0, kind: "gauge" });
+      let restartsLastHour = 0;
+      try { restartsLastHour = (JSON.parse(readFileSync(join(this.config.bridgeStateDir, "watchdog.json"), "utf8")) as { restarts?: number[] }).restarts?.filter((at) => Date.now() - at < 3600000).length ?? 0; } catch (error) { if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      backup.push({ name: "watchdog.restarts_last_hour", value: restartsLastHour, kind: "gauge" }, { name: "backup.age_seconds", value: status.ageSeconds, kind: "gauge" }, { name: "backup.last_ok", value: status.ok ? 1 : 0, kind: "gauge" });
     }
     return [
       ...this.metrics.samples(),

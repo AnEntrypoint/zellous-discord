@@ -43,6 +43,8 @@ const entries = [
   { name: "publish:probe",windows: ["a"] },
   { name: "chaos:probe", args: ["--self-test"], windows: ["offline"] },
   { name: "chaos:probe",windows: ["chaos"], live: true },
+  { name: "watchdog", args: ["--self-test"], windows: ["offline"] },
+  { name: "watchdog:probe",windows: ["a"] },
   { name: "alert:probe",windows: ["a"] },
   { name: "backup:check",windows: ["a"] },
   { name: "git check-ignore -v .env",command: "git",commandArgs: ["check-ignore", "-v", ".env"],windows: ["a"] },
