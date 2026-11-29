@@ -39,6 +39,8 @@ const entries = [
   { name: "npm audit --omit=dev --audit-level=high",command: "npm",commandArgs: ["audit", "--omit=dev", "--audit-level=high"],windows: ["offline"] },
   { name: "voice:red-check",windows: ["a"] },
   { name: "serve:check",windows: ["a"] },
+  { name: "publish:probe", args: ["--self-test"], windows: ["offline"] },
+  { name: "publish:probe",windows: ["a"] },
   { name: "alert:probe",windows: ["a"] },
   { name: "backup:check",windows: ["a"] },
   { name: "git check-ignore -v .env",command: "git",commandArgs: ["check-ignore", "-v", ".env"],windows: ["a"] },

@@ -37,6 +37,7 @@ export const ALERT_RULES: AlertRule[] = [
   { name: "voice_reconnect_failed", severity: "error", describe: "a Discord voice reconnect attempt failed in the last 10 minutes", firing: (history, now) => delta(history, now, "voice.discord.reconnect_failures", 10 * MINUTE) >= 1 },
   { name: "voice_broken", severity: "error", describe: "humans are present and voice has been broken for a minute (see voiceActivity.reason)", firing: (history, now) => steady(history, now, "voice.broken", MINUTE) },
   { name: "backup_stale", severity: "warn", describe: "no successful backup in the last 36 hours (or the last run failed)", firing: (history) => { const age = latest(history, "backup.age_seconds"); const ok = latest(history, "backup.last_ok"); return age !== undefined && (age < 0 || age > BACKUP_STALE_SECONDS || ok === 0); } },
+  { name: "publish_dropped", severity: "error", describe: "the relay publish queue dropped events (overflow or stale) in the last 10 minutes", firing: (history, now) => delta(history, now, "publish.dropped", 10 * MINUTE) >= 1 },
   { name: "voice_decode_errors", severity: "warn", describe: "100 or more Opus decode errors in the last 5 minutes", firing: (history, now) => delta(history, now, "voice.decode_errors", 5 * MINUTE) >= 100 }
 ];
 

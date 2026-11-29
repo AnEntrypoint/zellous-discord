@@ -1,4 +1,6 @@
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
+import { injectPublishBurst } from "./probe-faults.js";
+import { publishGate } from "./publish-gate.js";
 import { backupStatus } from "./backup.js";
 import { healthStatus, type VoiceActivity } from "./voice/activity.js";
 import { recordStart } from "./restarts.js";
@@ -39,6 +41,7 @@ export class BridgeService {
   private stopping = false;
   private readonly alerts = new AlertEngine();
   private alertTimer: NodeJS.Timeout | null = null;
+  private droppedSeen = 0;
 
   async start(): Promise<void> {
     const config = loadConfigFromEnvFile();
@@ -81,6 +84,7 @@ export class BridgeService {
     }, { host: config.healthHost, authToken: config.healthAuthToken?.reveal() ?? null, ready: () => this.readyState(), metricsText: () => this.metricsText() });
     await this.health.start();
     this.alertTimer = setInterval(() => this.alertTick(), Number(process.env.ALERT_TICK_MS ?? 30000));
+    if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "publish-burst" && this.zellous instanceof NostrAdapter) setTimeout(() => injectPublishBurst((this.zellous as NostrAdapter).pool), Number(process.env.PROBE_BURST_DELAY_MS ?? 4000)).unref();
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "error-log") setTimeout(() => this.logger?.error("probe fault injected", { fault: "error-log" }), 2000).unref();
     this.alertTimer.unref();
     phase("health listening");
@@ -131,6 +135,7 @@ export class BridgeService {
       ...this.metrics.samples(),
       ...backup,
       ...(this.voice ? this.voice.metricSamples() : []),
+      ...publishGate.samples(),
       ...alertSamples,
       { name: "alerts.firing", value: this.alerts.firing().length, kind: "gauge" },
       { name: "bridge.uptime_seconds", value: Math.floor(process.uptime()), kind: "gauge" },
@@ -143,6 +148,9 @@ export class BridgeService {
     const values: Record<string, number> = {};
     for (const sample of this.metricValues()) values[sample.name] = sample.value;
     this.alerts.record({ at: Date.now(), values });
+    const droppedNow = (values["publish.dropped"] ?? 0);
+    if (droppedNow > this.droppedSeen) this.logger?.warn("publish queue dropped events", { dropped: droppedNow - this.droppedSeen, total: droppedNow, overflow: values["publish.dropped_overflow"] ?? 0, stale: values["publish.dropped_stale"] ?? 0 });
+    this.droppedSeen = droppedNow;
     const transition = this.alerts.evaluate(Date.now());
     for (const name of transition.opened) this.logger?.warn("alert firing", { alert: name, severity: this.alerts.rule(name)?.severity, describe: this.alerts.rule(name)?.describe });
     for (const name of transition.resolved) this.logger?.info("alert resolved", { alert: name });
