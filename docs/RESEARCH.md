@@ -70,3 +70,5 @@ The live wireweave Discover module at pin 5d451241587181e471e263f44db993ba8e2d57
 ## Duplicate cleanup research on 2026-11-26
 
 The live Discord inventory contains 502 channels: 21 canonical channels created before 2026-11-01 and 481 bridge-created duplicates created on 2026-11-26. The owner authorized cleanup on both sides and required a backup, rollback, preserved canonical channels and exact before/after counts and IDs. The cleanup contract uses owner-signed kind 5 deletion requests for duplicate relay snapshots and one deduped owner-author kind 30078 channel snapshot. cleanup:red-check starts the service read-only and verifies no canonical ID disappears and no duplicate key reappears.
+
+A live Pages read on 2026-11-29 resolved wireweave pin bc1755613b87b7741b6bc44e2b0769bee434b027; the 0c9387536695cf4740925badc321280ea0b3026d to bc1755613b87b7741b6bc44e2b0769bee434b027 drift changes only src/relay-pool.js and src/voice.js (voice signalling failures are logged through dbg and the relay pool reports a message it could not handle), with every kind, tag, room hash and relay default unchanged. 0c9387536695cf4740925badc321280ea0b3026d is historical.
