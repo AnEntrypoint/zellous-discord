@@ -29,6 +29,7 @@ Counters (names end _total) and gauges worth alerting on:
 | zdb_voice_decode_errors_total | Opus frames the playback meter could not decode |
 | zdb_voice_discord_sessions_ready, zdb_voice_zellous_peers | gauges: Ready Discord voice sessions and Zellous peers connected to the bridge |
 | zdb_ledger_rooms, zdb_ledger_messages | gauges from the ledger state |
+| zdb_backup_age_seconds, zdb_backup_last_ok | seconds since the last backup run (-1 none) and 1 when that run succeeded |
 | zdb_voice_idle, zdb_voice_active, zdb_voice_broken, zdb_voice_unavailable, zdb_voice_humans | gauges for voiceActivity (exactly one of the four states is 1) and the humans in bridged voice channels |
 | zdb_alert_<name>, zdb_alerts_firing | 1 while the named alert fires; the count of firing alerts |
 
@@ -61,6 +62,7 @@ The service evaluates rules every 30 seconds over the last 15 minutes of its own
 | Alert | Fires when |
 |---|---|
 | log_errors | an error line was logged in the last 5 minutes |
+| backup_stale (warn) | no successful backup in 36 hours, none recorded, or the last run failed |
 | relay_publish_failed | a publish failed on every relay in the last 10 minutes |
 | voice_reconnect_failed | a Discord voice reconnect attempt failed in the last 10 minutes |
 | voice_broken | voiceActivity.state has been broken for a full minute |
@@ -179,17 +181,38 @@ Quorum 3 of 4 survives the loss of any one relay. Replacing a relay: probe it (t
 
 What is lost without a backup. data/bridge-seed.json (78 bytes) is the only source of every derived key: each Discord author's Zellous pubkey (discordMessageKey), the voice bridge key and the echo identities. Lose it and every bridged author gets a new identity on Zellous, so history stays attributed to pubkeys the bridge can no longer sign as. The ledger (data/bridge-ledger.jsonl) holds the room mapping and the idempotency keys; without it a start against two populated inventories can create duplicate Discord channels (the 174 channel incident). Before 2026-11-29 there was one copy of each and no procedure.
 
-What the backup holds (src/backup.ts, BACKUP_FILES and voice-bridge/): bridge-seed.json, bridge-ledger.jsonl, bridge-echoes.json, forum-map.json, voice-bridge-key.json, wireweave-storage.json, voice-evidence.json, voice-proof.json, discover-events.json, restart-count.json, relay-heal.json, snapshot-backup.json, cleanup-backup.json and the voice-bridge peer storage. It never holds .env (the Discord tokens and the owner key stay with the owner), logs (voice-diag.jsonl, tone-bursts.jsonl), compaction leftovers (*.pre-compact) or temp files. Each file is gzipped, checksummed (sha256 of the plain bytes in MANIFEST.json), written at mode 600 inside a mode 700 directory backups/<UTC timestamp>/ (ignored by git). Set BACKUP_PASSPHRASE to also encrypt every file with AES-256-GCM (scrypt key); the passphrase is read from the environment only and never logged. BACKUP_DIR (default ./backups next to data) and BACKUP_KEEP (default 7) tune the location and retention.
+What the backup holds (src/backup.ts, BACKUP_FILES and voice-bridge/): bridge-seed.json, bridge-ledger.jsonl, bridge-echoes.json, forum-map.json, voice-bridge-key.json, wireweave-storage.json, voice-evidence.json, voice-proof.json, discover-events.json, restart-count.json, relay-heal.json, snapshot-backup.json, cleanup-backup.json and the voice-bridge peer storage. It never holds .env (the Discord tokens and the owner key stay with the owner), logs (voice-diag.jsonl, tone-bursts.jsonl), compaction leftovers (*.pre-compact) or temp files. Each file is gzipped, checksummed (sha256 of the plain bytes in MANIFEST.json), written at mode 600 inside a mode 700 directory backups/<UTC timestamp>/ (ignored by git). Set BACKUP_PASSPHRASE to also encrypt every file with AES-256-GCM (scrypt key); the passphrase is read from the environment only and never logged. BACKUP_DIR (default ./backups next to data) and BACKUP_KEEP (default 14) tune the location and retention.
 
 | Command | What it does |
 |---|---|
-| npm run backup | writes the newest backup, prunes to BACKUP_KEEP, refuses to run without bridge-seed.json |
+| npm run backup | writes the newest backup, prunes to BACKUP_KEEP (14), refuses to run without bridge-seed.json |
 | npm run backup:verify [-- <name or latest>] | decrypts, checks every checksum, parses every JSON file, loads the ledger in a scratch directory (record, room and message counts) and says whether the seed equals the live seed |
 | npm run backup:restore -- <name or latest> <new directory> | restores into a new or empty directory only; it never overwrites data/ |
+| npm run backup:run | the scheduled cycle: backup, verify, scratch restore with a seed comparison, prune, last-run.json |
 | npm run backup:check | a throwaway backup of the live data plus verify, in window A |
 
 Restore procedure (disaster, or moving hosts): stop the service (kill -TERM or the stop half of `npm run live:restart`); `npm run backup:verify -- <name>`; `npm run backup:restore -- <name> /path/to/new-data`; move the damaged data aside (`mv data data.damaged`), move the restored directory to data (mode 700), put the owner's .env back, `npm run live:restart`; then confirm /health rooms and messages equal the verify output, `npm run profile:witness` and `npm run discover:query`. Do not edit the restored files.
 
-Schedule. The repository cannot install a timer for you: deploy/zdb-backup.service and deploy/zdb-backup.timer (daily 04:15, backup then verify) are templates for systemd (adjust WorkingDirectory; copy to /etc/systemd/system; `systemctl enable --now zdb-backup.timer`), or use cron: `15 4 * * * cd /opt/zellous-discord && node dist/cli.js backup && node dist/cli.js backup-verify latest`. A backup on the same disk does not survive the disk: copy backups/ off the host (encrypted, with BACKUP_PASSPHRASE kept by the owner somewhere other than that host) at least weekly.
+Schedule, installed 2026-11-29 22:06Z on this host. systemd user units are not available here (the container runs s6 and has no user bus), so the schedule is a cron entry in the user crontab file that the host re-reads (/config/crontab, loaded by cron every 30 seconds). The block between the BEGIN and END markers is exactly:
+
+```
+# BEGIN zellous-discord-backup (installed 2026-11-29 by the bridge; delete everything from BEGIN to END to revert)
+15 4 * * * cd /config/workspace/zellous-discord && BACKUP_KEEP=14 /config/nvm/versions/node/v24.20.0/bin/node dist/cli.js backup-run >> /config/logs/zdb-backup.log 2>&1
+# off-host copy: uncomment and set the destination once one exists (one line)
+# 45 4 * * * rsync -a --delete-after /config/workspace/zellous-discord/backups/ USER@HOST:/PATH/zdb-backups/ >> /config/logs/zdb-backup.log 2>&1
+# END zellous-discord-backup
+```
+
+Each daily run (04:15 UTC) is `backup-run`: create the backup, verify it (checksums, JSON, ledger load, seed equals the live seed), restore it into a scratch directory and compare the restored seed byte for byte with the live one, prune to the newest 14, then write backups/last-run.json (mode 600, ok or the error). One log line (JSON) per run goes to /config/logs/zdb-backup.log; a failed run exits 1 and records ok=false. The service reads last-run.json at every scrape: zdb_backup_age_seconds (-1 when there is none) and zdb_backup_last_ok, and the backup_stale alert (warn) fires when the age passes 36 hours, no run is recorded or the last run failed. It was witnessed on 2026-11-29: a temporary every-minute entry with the same command fired under cron's own environment at 22:07:02Z and wrote ok=true with restoredFiles 14 and seedIdentical true, then was removed. Limits: the entry pins the node binary (v24.20.0 under /config/nvm) and the repository path; if either moves, backup_stale is the signal. The backups sit on the same disk as data/.
+
+Revert: delete the block from /config/crontab (the previous file is saved byte for byte at /config/tmp/claude-1000/-config-workspace-zellous-discord/25d8e700-40f9-495c-b2d0-05fbf26571ac/scratchpad/crontab.before for this session, and the block is the only change); optionally delete backups/ and /config/logs/zdb-backup.log. Nothing else on the host was changed.
+
+Off-host copy: there is no destination yet, so the rsync line stays commented. When a destination exists, replace USER@HOST:/PATH and remove the leading "# " from that one line in /config/crontab (backups are plain gzip files unless BACKUP_PASSPHRASE is set in the cron environment; for an untrusted destination add BACKUP_PASSPHRASE to the cron line so the files are encrypted before they leave). deploy/zdb-backup.service and deploy/zdb-backup.timer remain as systemd templates for hosts that have systemd.
 
 Measured on the live data at 21:59Z on 2026-11-29: 14 files, 33.4 MB plain, 6.9 MB stored, verify read 74,741 ledger keys, 526 rooms, 415 messages and the seed matched; a restore to a scratch directory reproduced a byte-identical bridge-seed.json.
+
+## 9. Pin follow pull requests
+
+When live Pages starts serving a different wireweave commit than LIVE_WIREWEAVE_PIN, two scheduled workflows react (every 4 hours): pin-drift fails and opens an issue, and pin-follow (.github/workflows/pin-follow.yml, scripts/pin-follow-pr.mjs) opens a pull request that does the edits: scripts/pin-follow.mjs moves the pin everywhere it is recorded (package.json, lock file, src/config.ts, the alignment scripts, the tests and the four drift documents), then the job runs npm run build, npm run window:offline and npm run live:alignment (online) on the branch pin-follow/<short sha>, commits, pushes and opens the pull request with the compare link, the files wireweave changed and a gate table. A failed gate opens a draft titled "[needs work]" with the output tail; a green gate opens a normal pull request. It never merges. It does not open a second pull request while one is open for the same commit. Hosted CI does not start on pull requests created with the Actions token, so the gate in the job is the check that ran. After a human merges: npm run backup:run, npm run live:restart (outside a witness window), then npm run window:b.
+
+Dry run: gh workflow run pin-follow.yml -f dry_run=true -f simulate_sha=<any wireweave commit> opens a draft "DRY RUN" pull request on pin-follow-dry-run/<sha> with the label pin-follow-dry-run; close it and delete the branch afterwards (gh pr close <n> --delete-branch).

@@ -30,6 +30,7 @@ const entries = [
   { name: "profile:witness",args: ["--self-test"],windows: ["offline"] },
   { name: "tag:witness",args: ["--self-test"],windows: ["offline"] },
   { name: "pin:drift",args: ["--self-test"],windows: ["offline"] },
+  { name: "pin:follow-pr", args: ["--self-test"], windows: ["offline"] },
   { name: "forum:witness",args: ["--self-test"],windows: ["offline"] },
   { name: "relay:heal",args: ["--self-test"],windows: ["offline"] },
   { name: "discover:query",args: ["--self-test"],windows: ["offline"] },

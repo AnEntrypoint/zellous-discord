@@ -25,11 +25,18 @@ function steady(history: AlertSample[], now: number, key: string, forMs: number)
   return recent.every((sample) => sample.values[key] === 1);
 }
 
+function latest(history: AlertSample[], key: string): number | undefined {
+  return history.length === 0 ? undefined : history[history.length - 1].values[key];
+}
+
+export const BACKUP_STALE_SECONDS = 36 * 3600;
+
 export const ALERT_RULES: AlertRule[] = [
   { name: "log_errors", severity: "error", describe: "an error line was logged in the last 5 minutes", firing: (history, now) => delta(history, now, "log.error", 5 * MINUTE) >= 1 },
   { name: "relay_publish_failed", severity: "error", describe: "a publish failed on every relay in the last 10 minutes", firing: (history, now) => delta(history, now, "relay.publish.failed", 10 * MINUTE) >= 1 },
   { name: "voice_reconnect_failed", severity: "error", describe: "a Discord voice reconnect attempt failed in the last 10 minutes", firing: (history, now) => delta(history, now, "voice.discord.reconnect_failures", 10 * MINUTE) >= 1 },
   { name: "voice_broken", severity: "error", describe: "humans are present and voice has been broken for a minute (see voiceActivity.reason)", firing: (history, now) => steady(history, now, "voice.broken", MINUTE) },
+  { name: "backup_stale", severity: "warn", describe: "no successful backup in the last 36 hours (or the last run failed)", firing: (history) => { const age = latest(history, "backup.age_seconds"); const ok = latest(history, "backup.last_ok"); return age !== undefined && (age < 0 || age > BACKUP_STALE_SECONDS || ok === 0); } },
   { name: "voice_decode_errors", severity: "warn", describe: "100 or more Opus decode errors in the last 5 minutes", firing: (history, now) => delta(history, now, "voice.decode_errors", 5 * MINUTE) >= 100 }
 ];
 
