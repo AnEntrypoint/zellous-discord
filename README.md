@@ -38,3 +38,5 @@ Stage 2 maps Discord Gateway messages and wireweave per-message events into cano
 With one or more DISCORD_VOICE_TOKENS entries health and witnesses report voicePoolState=ready; zero entries report VOICE_POOL_ABSENT. Until real frames flow in both directions the reason is VOICE_FRAMES_UNPROVEN and voiceReflectionComplete stays false. Voice is not DONE until that proof passes.
 
 Final acceptance runs npm run voice:proof and npm run voice:proof-red-check with at least one installed bot identity and real Opus frames in both directions; one bot identity reflects a mix of the humans in its channel. Health becomes ok only after the proof is accepted.
+
+A live Pages read on 2026-11-29 resolved wireweave pin bc1755613b87b7741b6bc44e2b0769bee434b027; the 0c9387536695cf4740925badc321280ea0b3026d to bc1755613b87b7741b6bc44e2b0769bee434b027 drift changes only src/relay-pool.js and src/voice.js (voice signalling failures are logged through dbg and the relay pool reports a message it could not handle), with every kind, tag, room hash and relay default unchanged. 0c9387536695cf4740925badc321280ea0b3026d is historical.

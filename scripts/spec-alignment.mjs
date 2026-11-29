@@ -5,6 +5,7 @@ const docs = ["docs/SPEC_ALIGNMENT.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", 
 const texts = new Map(docs.map(function(file) { return [file, readFileSync(file, "utf8")]; }));
 const all = [...texts.values()].join(String.fromCharCode(10));
 const needles = [
+  "bc1755613b87b7741b6bc44e2b0769bee434b027",
   "0c9387536695cf4740925badc321280ea0b3026d",
   "94cf9e01edc041ca4cbf3819f604d4cb989174f3",
   "38628828a322093ac082794a1c0d980bdfd6c36b",
@@ -88,5 +89,5 @@ function selfTest() {
 if (process.argv.includes("--self-test")) selfTest();
 else {
   assertAlignment(all);
-  console.log("SPEC_ALIGNMENT_PASS docs=" + String(docs.length) + " currentPin=0c9387536695cf4740925badc321280ea0b3026d");
+  console.log("SPEC_ALIGNMENT_PASS docs=" + String(docs.length) + " currentPin=bc1755613b87b7741b6bc44e2b0769bee434b027");
 }
