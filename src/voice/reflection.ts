@@ -214,7 +214,7 @@ export class VoiceReflection {
     if (toneHz > 0 && (this.config.voiceProbeHz !== toneHz || playedProbe < 0.2)) refusals.push("ZELLOUS_TONE_NOT_AT_DISCORD_PLAYER");
     if (refusals.length > 0) return { status: 409, body: { accepted: false, reason: refusals } };
     const acceptedAt = new Date().toISOString();
-    const realHumanProven = this.proof.discordToZellousAudible > 0 && humans;
+    const realHumanProven = discordSource === "real-human" && this.proof.discordToZellousAudible > 0 && humans;
     const record = { ...this.effectiveProof(), marker, acceptedAt, windowMs: Number(request.windowMs ?? 0), toneHz, probeRatio: playedProbe, discordSource, realHuman: { proven: realHumanProven, note: realHumanProven ? "a Discord human was audible in the live proof window" : "UNPROVEN: no speaking Discord human; awaiting a speaking Discord human or the owner's ear" }, synthetic: discordSource === "synthetic-injector" ? { hz: this.config.voiceTestToneHz, frames: this.tone?.state().frames ?? 0, outputProbeRatio: injector.output.probeRatio } : null, evidenceSource: evidence.source, hubIsBridge: this.zellousBridge.state().hubIsBridge };
     const path = this.proofPath;
     writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
