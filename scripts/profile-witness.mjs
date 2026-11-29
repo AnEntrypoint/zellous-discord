@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { loadConfigFromEnvFile } from "../dist/config.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { LIVE_WIREWEAVE_PIN, loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent } from "nostr-tools/pure";
-import { hintFromMember, profileFromParts } from "../dist/live/profile.js";
+import { discordRequestWithToken } from "../dist/discord-rest.js";
+import { hintFromMember, ProfileResolver, profileFromParts } from "../dist/live/profile.js";
 import { bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent } from "../dist/live/source.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
+import { scratchRoot } from "./lib/env.mjs";
 import { playwriter } from "./playwriter.mjs";
 import { probeStep } from "./profile-probe.mjs";
 
@@ -48,18 +52,72 @@ function selfTest() {
     try { assertProfileRow(row, nick, marker); } catch { threw = true; }
     assert.ok(threw, label + " did not fail");
   }
-  const picked = pickMembers([{ nick: null, avatar: null, user: { id: "1" } }, { nick: "A", avatar: null, user: { id: "2" } }, { nick: "B", avatar: "g", user: { id: "3" } }, { nick: "C", avatar: "g", user: { id: "4", bot: true } }]);
-  assert.equal(picked.nickAvatar.user.id, "3");
-  assert.equal(picked.plain.user.id, "1");
-  console.log("PROFILE_WITNESS_SELF_TEST_PASS cases=" + String(cases.length + 1));
+  const roster = [
+    { nick: null, avatar: null, user: { id: "1", global_name: "G1", avatar: "u" } },
+    { nick: "A", avatar: null, user: { id: "2", global_name: "G2", avatar: "u" } },
+    { nick: "B", avatar: "g", user: { id: "3", global_name: "G3", avatar: "u" } },
+    { nick: null, avatar: "g", user: { id: "4", global_name: "G4", avatar: "u" } },
+    { nick: null, avatar: null, user: { id: "5", global_name: null, username: "name5", avatar: "u" } },
+    { nick: null, avatar: null, user: { id: "6", global_name: "G6", avatar: null } },
+    { nick: "C", avatar: "g", user: { id: "7", bot: true } }
+  ];
+  const picked = pickMembers(roster);
+  assert.equal(picked["nickname-and-guild-avatar"].user.id, "3");
+  assert.equal(picked["nickname-only"].user.id, "2");
+  assert.equal(picked["guild-avatar-only"].user.id, "4");
+  assert.equal(picked["no-nickname-no-guild-avatar"].user.id, "1");
+  assert.equal(picked["username-only"].user.id, "5");
+  assert.equal(picked["default-avatar"].user.id, "6");
+  for (const item of CASES) {
+    const member = picked[item.label];
+    assertCaseShape(item.label, member, expectedProfile(config, member.user.id, member), config.discordGuildId);
+  }
+  const wrong = [
+    ["nickname-only", roster[1], { name: "G2", avatarUrl: expectedProfile(config, "2", roster[1]).avatarUrl }],
+    ["guild-avatar-only", roster[3], expectedProfile(config, "4", { ...roster[3], avatar: null })],
+    ["username-only", roster[4], { name: "G5", avatarUrl: expectedProfile(config, "5", roster[4]).avatarUrl }],
+    ["default-avatar", roster[5], { name: "G6", avatarUrl: "https://cdn.discordapp.com/avatars/6/x.png?size=128" }]
+  ];
+  for (const [label, member, expected] of wrong) {
+    let threw = false;
+    try { assertCaseShape(label, member, expected, config.discordGuildId); } catch { threw = true; }
+    assert.ok(threw, label + " wrong shape did not fail");
+  }
+  console.log("PROFILE_WITNESS_SELF_TEST_PASS cases=" + String(cases.length + 1 + CASES.length + wrong.length));
 }
+
+export const CASES = [
+  { label: "nickname-and-guild-avatar", match: function(member) { return Boolean(member.nick) && Boolean(member.avatar); } },
+  { label: "nickname-only", match: function(member) { return Boolean(member.nick) && !member.avatar; } },
+  { label: "guild-avatar-only", match: function(member) { return !member.nick && Boolean(member.avatar); } },
+  { label: "no-nickname-no-guild-avatar", match: function(member) { return !member.nick && !member.avatar && Boolean(member.user.global_name) && Boolean(member.user.avatar); } },
+  { label: "username-only", match: function(member) { return !member.nick && !member.avatar && !member.user.global_name; } },
+  { label: "default-avatar", match: function(member) { return !member.nick && !member.avatar && !member.user.avatar; } }
+];
 
 export function pickMembers(members) {
   const real = members.filter(function(member) { return member.user && !member.user.bot; });
-  const nickAvatar = real.find(function(member) { return member.nick && member.avatar; });
-  const nick = real.find(function(member) { return member.nick && !member.avatar; }) ?? real.find(function(member) { return member.nick; });
-  const plain = real.find(function(member) { return !member.nick && !member.avatar; });
-  return { nickAvatar: nickAvatar ?? null, nick: nickAvatar ? null : nick ?? null, plain: plain ?? null };
+  const used = new Set();
+  const picked = {};
+  for (const item of CASES) {
+    const found = real.find(function(member) { return !used.has(member.user.id) && item.match(member); }) ?? null;
+    if (found) used.add(found.user.id);
+    picked[item.label] = found;
+  }
+  return picked;
+}
+
+export function assertCaseShape(label, member, expected, guildId) {
+  const id = String(member.user.id);
+  const guildPath = "/guilds/" + guildId + "/users/" + id + "/avatars/";
+  const userPath = "/avatars/" + id + "/";
+  if (label === "bot") return;
+  if (member.nick) assert.equal(expected.name, member.nick, label + ": the name is not the server nickname");
+  else if (member.user.global_name) assert.equal(expected.name, member.user.global_name, label + ": the name is not the global display name");
+  else assert.equal(expected.name, member.user.username, label + ": the name is not the username");
+  if (member.avatar) assert.ok(expected.avatarUrl.includes(guildPath + member.avatar), label + ": the avatar is not the guild avatar");
+  else if (member.user.avatar) assert.ok(expected.avatarUrl.includes(userPath + member.user.avatar), label + ": the avatar is not the user avatar");
+  else assert.match(expected.avatarUrl, /\/embed\/avatars\/[0-5]\.png$/, label + ": the avatar is not a Discord default");
 }
 
 async function publish(config, events) {
@@ -82,34 +140,44 @@ async function main() {
   const botMember = await rest("GET", "/guilds/" + config.discordGuildId + "/members/" + String(created.author.id));
   cases.push({ label: "bot", marker: botMarker, expected: expectedProfile(config, String(created.author.id), botMember) });
   const members = await rest("GET", "/guilds/" + config.discordGuildId + "/members?limit=1000");
+  const resolver = new ProfileResolver(config, async function(userId) { return await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId + "/members/" + userId); });
   const picked = pickMembers(members);
   const keys = [];
   const events = [];
-  for (const [label, member] of [["nickname-and-guild-avatar", picked.nickAvatar], ["nickname", picked.nick], ["no-nickname-no-guild-avatar", picked.plain]]) {
-    if (!member) { console.log("PROFILE_WITNESS_NOTE case " + label + " has no member in this guild"); continue; }
+  for (const item of CASES) {
+    const member = picked[item.label];
+    if (!member) { console.log("PROFILE_WITNESS_NOTE case " + item.label + " has no member in this guild"); continue; }
     const userId = String(member.user.id);
     const expected = expectedProfile(config, userId, member);
+    assertCaseShape(item.label, member, expected, config.discordGuildId);
+    const resolved = await resolver.resolve(userId, { username: member.user.username, globalName: member.user.global_name, userAvatar: member.user.avatar, memberKnown: false });
+    assert.deepEqual(resolved, expected, item.label + ": the production profile resolver disagrees with Discord REST");
     const marker = "zdb-profile-" + randomUUID();
     const key = discordMessageKey(config, userId);
     keys.push(key);
     events.push(discordProfileEvent(key, expected.name, expected.avatarUrl), bridgedMessageEvent(key, root, marker, expected.name, expected.avatarUrl));
-    cases.push({ label, marker, expected });
+    cases.push({ label: item.label, marker, expected, userId, rest: { nick: Boolean(member.nick), guildAvatar: Boolean(member.avatar), globalName: Boolean(member.user.global_name), userAvatar: Boolean(member.user.avatar) } });
   }
-  assert.ok(cases.some(function(item) { return item.label.startsWith("nickname"); }), "no member with a server nickname in this guild to witness");
+  for (const required of ["nickname-and-guild-avatar", "no-nickname-no-guild-avatar"]) assert.ok(cases.some(function(item) { return item.label === required; }), "no member for the required case " + required);
   assert.ok(await publish(config, events) > 0, "no relay accepted the member witness events");
   try {
     await sleep(8000);
-    const join = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
+    const joinStep = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const open = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')==='warez-and-wonders'});if(!a)return 'missing channel';a.click();return 'clicked'})()";
-    const result = await playwriter(["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", join, "wait=6000", open, "wait=9000"].join(nl), ["wait=500", ...cases.map(function(item) { return probeStep(item.marker); })].join(nl));
+    const result = await playwriter(["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", joinStep, "wait=6000", open, "wait=9000"].join(nl), ["wait=500", ...cases.map(function(item) { return probeStep(item.marker); })].join(nl));
     const rows = result.secondEvalValues.slice(-cases.length).map(function(value) { return JSON.parse(value); });
     const failures = [];
+    const evidence = [];
     cases.forEach(function(item, index) {
-      try { assertProfileRow(rows[index], item.expected, item.marker); console.log("PROFILE_WITNESS_CASE_PASS " + item.label + " name=" + item.expected.name + " avatar=" + item.expected.avatarUrl); }
+      try { assertProfileRow(rows[index], item.expected, item.marker); console.log("PROFILE_WITNESS_CASE_PASS " + item.label + " name=" + item.expected.name + " avatar=" + item.expected.avatarUrl); evidence.push({ label: item.label, discordUserId: item.userId, restFields: item.rest, expectedName: item.expected.name, expectedAvatar: item.expected.avatarUrl, domRowText: String(rows[index].text).slice(0, 160), domAvatarMatched: rows[index].images.includes(item.expected.avatarUrl), productionResolverMatched: true, eventMarker: item.marker }); }
       catch (error) { failures.push(item.label + ": " + error.message + " row=" + JSON.stringify(rows[index])); }
     });
     assert.equal(findSecretPattern(JSON.stringify({ cases, rows })), null, "secret value in output");
     assert.equal(failures.length, 0, failures.join(" || "));
+    const evidencePath = join(scratchRoot(), "zellous-discord", "profile-witness-evidence.json");
+    mkdirSync(dirname(evidencePath), { recursive: true });
+    writeFileSync(evidencePath, JSON.stringify({ at: new Date().toISOString(), guildId: config.discordGuildId, pin: LIVE_WIREWEAVE_PIN, cases: evidence }, null, 2), { mode: 0o600 });
+    console.log("PROFILE_WITNESS_EVIDENCE " + evidencePath + " cases=" + String(evidence.length));
     console.log("PROFILE_WITNESS_PASS cases=" + String(cases.length));
   } finally {
     await rest("DELETE", "/channels/" + channelId + "/messages/" + created.id).catch(function() {});
