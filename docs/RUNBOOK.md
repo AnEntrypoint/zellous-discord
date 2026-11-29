@@ -163,7 +163,7 @@ Evidence (probe from this host at 21:25Z, a throwaway key, one connection per re
 | Relay | Connect | Kinds 34550, 30078, 42 accepted and read back | Verdict |
 |---|---|---|---|
 | relay.snort.social | 131 to 389 ms | 3 of 3 rounds | keep |
-| relay.nostr.net | 149 to 357 ms | 3 of 3 rounds | add |
+| relay.nostr.net | 149 to 357 ms | 3 of 3 rounds | add; limits publishing to 120 events per 60 seconds per IP ("rate-limited: too many events from your IP"), seen as 30 warn lines in window B on 2026-11-29 22:20Z, no event lost |
 | nostr.sathoarder.com | 74 to 108 ms | 3 of 3 rounds | add |
 | relay.primal.net | 485 ms, then timed out in rounds 2 and 3 | accepted when it connected | keep (asked), the least reliable from this host: it explains the occasional missed discover:query, which now retries once |
 | nostr-01.yakihonne.com | 528 to 595 ms | 3 of 3 rounds | reserve |
