@@ -29,6 +29,8 @@ Counters (names end _total) and gauges worth alerting on:
 | zdb_voice_decode_errors_total | Opus frames the playback meter could not decode |
 | zdb_voice_discord_sessions_ready, zdb_voice_zellous_peers | gauges: Ready Discord voice sessions and Zellous peers connected to the bridge |
 | zdb_ledger_rooms, zdb_ledger_messages | gauges from the ledger state |
+| zdb_publish_queue_depth, zdb_publish_tokens, zdb_publish_max_wait_ms | the relay publish gate: events waiting, tokens left in the bucket and the longest wait of an event sent so far |
+| zdb_publish_sent_total, zdb_publish_queued_total, zdb_publish_coalesced_total, zdb_publish_dropped_total (_overflow, _stale) | events sent through the gate, events that had to wait, replaceable events merged into a newer one while queued, and events dropped |
 | zdb_backup_age_seconds, zdb_backup_last_ok | seconds since the last backup run (-1 none) and 1 when that run succeeded |
 | zdb_voice_idle, zdb_voice_active, zdb_voice_broken, zdb_voice_unavailable, zdb_voice_humans | gauges for voiceActivity (exactly one of the four states is 1) and the humans in bridged voice channels |
 | zdb_alert_<name>, zdb_alerts_firing | 1 while the named alert fires; the count of firing alerts |
@@ -66,6 +68,7 @@ The service evaluates rules every 30 seconds over the last 15 minutes of its own
 | relay_publish_failed | a publish failed on every relay in the last 10 minutes |
 | voice_reconnect_failed | a Discord voice reconnect attempt failed in the last 10 minutes |
 | voice_broken | voiceActivity.state has been broken for a full minute |
+| publish_dropped | the publish gate dropped events (queue overflow, or an ephemeral event that waited more than 5 seconds) in the last 10 minutes |
 | voice_decode_errors (warn) | 100 or more Opus decode errors in 5 minutes |
 
 ### Witness manifest
@@ -216,3 +219,11 @@ Measured on the live data at 21:59Z on 2026-11-29: 14 files, 33.4 MB plain, 6.9 
 When live Pages starts serving a different wireweave commit than LIVE_WIREWEAVE_PIN, two scheduled workflows react (every 4 hours): pin-drift fails and opens an issue, and pin-follow (.github/workflows/pin-follow.yml, scripts/pin-follow-pr.mjs) opens a pull request that does the edits: scripts/pin-follow.mjs moves the pin everywhere it is recorded (package.json, lock file, src/config.ts, the alignment scripts, the tests and the four drift documents), then the job runs npm run build, npm run window:offline and npm run live:alignment (online) on the branch pin-follow/<short sha>, commits, pushes and opens the pull request with the compare link, the files wireweave changed and a gate table. A failed gate opens a draft titled "[needs work]" with the output tail; a green gate opens a normal pull request. It never merges. It does not open a second pull request while one is open for the same commit. Hosted CI does not start on pull requests created with the Actions token, so the gate in the job is the check that ran. After a human merges: npm run backup:run, npm run live:restart (outside a witness window), then npm run window:b.
 
 Dry run: gh workflow run pin-follow.yml -f dry_run=true -f simulate_sha=<any wireweave commit> opens a draft "DRY RUN" pull request on pin-follow-dry-run/<sha> with the label pin-follow-dry-run; close it and delete the branch afterwards (gh pr close <n> --delete-branch).
+
+## 10. Relay publish gate
+
+Why: relay.nostr.net refuses more than 120 events per 60 seconds per IP ("rate-limited: too many events from your IP"), the bridge talks to every relay from one IP through two relay pools (sync and the voice bridge peer), and wireweave's own per-pool budget (burst 30, 3 per second) allowed 180 events per minute per pool. src/publish-gate.ts is one process-wide token bucket in front of both pools (attached in createNodeWireweave; the pool's own budget is switched off). RELAY_PUBLISH_BURST (default 30) and RELAY_PUBLISH_PER_MINUTE (default 84) set it, and the configuration refuses a pair whose sum exceeds 120, so in any 60 seconds the bridge sends at most 114 events to each relay.
+
+Behaviour: an event goes out at once when the bucket has a token and nothing is waiting; otherwise it queues in order. A queued replaceable event (kind 0, 3, 10000 to 19999, and 30000 to 39999 with the same d tag, such as the voice presence heartbeat) is replaced by a newer one for the same key instead of queuing twice (counted as coalesced). A queued ephemeral event (20000 to 29999, such as typing) older than 5 seconds is dropped as stale, a regular event older than 10 minutes likewise, and a queue longer than 1000 drops the oldest ephemeral event first and then the oldest event (counted as dropped, warn line "publish queue dropped events", and the publish_dropped alert). Nothing is dropped for ordinary traffic: the baseline is about 32 events per minute.
+
+Witness: npm run publish:probe starts a fake relay that enforces a limit like nostr.net's (70 per 60 seconds) and two probe instances (bucket 10 plus 54 per minute) that fire the same burst of 60 distinct replaceable events, 20 events with one key and 10 ephemeral events. With the gate off (control) the relay rejected 20 events; with the gate on it rejected 0, received at most 62 events in any minute (bound 64), queued up to 61, delivered all 60 distinct events and only the newest of the same-key events (content 19), delivered no stale ephemeral event, counted 25 coalesced and 10 dropped stale, and the publish_dropped alert opened. Its self-test runs in the offline window, the full run in window A.

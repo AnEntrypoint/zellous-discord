@@ -21,6 +21,7 @@ export const BRIDGE_RELAYS = [
   "wss://nostr.sathoarder.com"
 ];
 export const BRIDGE_RELAY_QUORUM = 3;
+export const RELAY_LIMIT_PER_MINUTE = 120;
 export const DEFAULT_RELAYS = BRIDGE_RELAYS;
 
 export class SecretString {
@@ -69,6 +70,8 @@ export interface Config {
   logLevel: LogLevel;
   healthPort: number;
   healthHost: string;
+  relayPublishBurst: number;
+  relayPublishPerMinute: number;
   healthAuthToken: SecretString | null;
   reconcileIntervalMs: number;
   heartbeatMs: number;
@@ -100,6 +103,8 @@ const schema = z.object({
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   HEALTH_PORT: z.coerce.number().int().min(0).max(65535).default(8789),
   HEALTH_HOST: z.string().min(1).default("127.0.0.1"),
+  RELAY_PUBLISH_BURST: z.coerce.number().int().min(1).max(120).default(30),
+  RELAY_PUBLISH_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(84),
   HEALTH_AUTH_TOKEN: z.string().default(""),
   RECONCILE_INTERVAL_MS: z.coerce.number().int().min(1000).default(60000),
   HEARTBEAT_MS: z.coerce.number().int().min(1000).default(15000),
@@ -128,7 +133,8 @@ function isPlaceholder(value: string): boolean {
 
 function parseRelays(value: string): string[] {
   const relays = value.split(",").map((item) => item.trim()).filter(Boolean);
-  if (relays.length === 0 || relays.some((relay) => !relay.startsWith("wss://"))) throw new Error("Relay override must be comma-separated wss URLs");
+  const probe = process.env.ZDBRIDGE_PROBE === "1";
+  if (relays.length === 0 || relays.some((relay) => !(relay.startsWith("wss://") || (probe && relay.startsWith("ws://127.0.0.1:"))))) throw new Error("Relay override must be comma-separated wss URLs");
   return relays;
 }
 
@@ -157,6 +163,7 @@ export function loadConfig(environment: Record<string, string>): Config {
   const voiceTokens = parseVoiceTokens(parsed.DISCORD_VOICE_TOKENS, environment);
   const relays = selectedRelays(parsed);
   if (isPlaceholder(parsed.DISCORD_TOKEN)) throw new Error("DISCORD_TOKEN must not be a placeholder");
+  if (parsed.RELAY_PUBLISH_BURST + parsed.RELAY_PUBLISH_PER_MINUTE > RELAY_LIMIT_PER_MINUTE) throw new Error("RELAY_PUBLISH_BURST plus RELAY_PUBLISH_PER_MINUTE must not exceed " + String(RELAY_LIMIT_PER_MINUTE) + ", the per-minute limit of the strictest relay");
   if (parsed.BRIDGE_PRIVATE_KEY_HEX && !/^[0-9a-fA-F]{64}$/.test(parsed.BRIDGE_PRIVATE_KEY_HEX)) throw new Error("BRIDGE_PRIVATE_KEY_HEX must be 64 hex characters");
   return {
     discordToken: new SecretString(parsed.DISCORD_TOKEN),
@@ -184,6 +191,8 @@ export function loadConfig(environment: Record<string, string>): Config {
     logLevel: parsed.LOG_LEVEL,
     healthPort: parsed.HEALTH_PORT,
     healthHost: parsed.HEALTH_HOST,
+    relayPublishBurst: parsed.RELAY_PUBLISH_BURST,
+    relayPublishPerMinute: parsed.RELAY_PUBLISH_PER_MINUTE,
     healthAuthToken: parsed.HEALTH_AUTH_TOKEN ? new SecretString(parsed.HEALTH_AUTH_TOKEN) : null,
     reconcileIntervalMs: parsed.RECONCILE_INTERVAL_MS,
     heartbeatMs: parsed.HEARTBEAT_MS,

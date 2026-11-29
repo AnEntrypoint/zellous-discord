@@ -34,6 +34,7 @@
     "presence:red-check": "node scripts/presence-red-check.mjs",
     "chat:post": "node dist/cli.js chat-post",
     "snapshot:reconcile": "node dist/cli.js snapshot-reconcile",
+    "publish:probe": "node scripts/publish-burst-probe.mjs",
     "alert:probe": "node scripts/alert-probe.mjs",
     "backup": "node dist/cli.js backup",
     "backup:run": "node dist/cli.js backup-run",

@@ -26,6 +26,7 @@ export interface WireEventTarget<D = WireDetail> {
 }
 
 export interface WirePool {
+  budget?: unknown;
   addEventListener(name: string, listener: (event: { detail?: unknown }) => void): void;
   removeEventListener(name: string, listener: (event: { detail?: unknown }) => void): void;
   publish(event: Event): unknown;
