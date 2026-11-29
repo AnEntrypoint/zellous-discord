@@ -47,7 +47,7 @@ export class BridgeService {
     this.echo = new BridgeEchoStore(config.bridgeStateDir);
     const startedAt = Date.now();
     const phase = (step: string) => this.logger?.info("bridge service start step", { step, sinceStartMs: Date.now() - startedAt });
-    this.voice = new VoiceReflection(resolvedConfig, serverId, this.logger, (discordId: string) => mapping.allRooms().find((room) => room.discordId === discordId && room.type === "voice")?.name ?? null);
+    this.voice = new VoiceReflection(resolvedConfig, serverId, this.logger, (discordId: string) => mapping.allRooms().find((room) => room.discordId === discordId && room.type === "voice")?.name ?? null, () => mapping.allRooms().find((room) => room.type === "voice")?.name ?? null);
     void this.voice.start();
     phase("voice constructed");
     if (process.env.ZDBRIDGE_MOCK === "1") {

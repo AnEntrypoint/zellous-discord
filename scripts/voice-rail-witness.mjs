@@ -10,20 +10,21 @@ const nl = String.fromCharCode(10);
 export function judgeRail(probe) {
   assert.ok(probe && probe.railLoaded === true, "the live client rail did not load");
   assert.equal(probe.joinedVoice, false, "the visitor joined voice, so this is not a before-join read");
+  assert.equal(probe.bridgeConnected, true, "the bridge peer is not in any Zellous voice room (health zellousVoiceBridge.connected=" + String(probe.bridgeConnected) + "), so the rail cannot show it: " + JSON.stringify(probe.occupantNames));
   assert.ok(probe.voiceChannelNames.length > 0, "no voice channel in the rail");
   assert.ok((probe.occupantUnderVoiceChannel ?? []).length > 0, "Discord bridge is not listed under a voice channel in the rail: " + JSON.stringify(probe.occupantUnderVoiceChannel));
   assert.ok(probe.occupantNames.some(function(name) { return /Discord bridge$/.test(name); }), "the rail does not show Discord bridge as a voice room occupant before join: " + JSON.stringify(probe.occupantNames));
 }
 
 function selfTest() {
-  const good = { railLoaded: true, joinedVoice: false, voiceChannelNames: ["a"], occupantNames: ["x", "Discord bridge"], occupantUnderVoiceChannel: ["a"] };
+  const good = { bridgeConnected: true, railLoaded: true, joinedVoice: false, voiceChannelNames: ["a"], occupantNames: ["x", "Discord bridge"], occupantUnderVoiceChannel: ["a"] };
   judgeRail(good);
-  for (const [value, label] of [[{ ...good, railLoaded: false }, "an unloaded rail"], [{ ...good, joinedVoice: true }, "a joined visitor"], [{ ...good, voiceChannelNames: [] }, "no voice channel"], [{ ...good, occupantNames: ["x"] }, "a missing bridge occupant"], [{ ...good, occupantUnderVoiceChannel: [] }, "a bridge outside every voice channel"], [null, "no probe"]]) {
+  for (const [value, label] of [[{ ...good, railLoaded: false }, "an unloaded rail"], [{ ...good, joinedVoice: true }, "a joined visitor"], [{ ...good, voiceChannelNames: [] }, "no voice channel"], [{ ...good, occupantNames: ["x"] }, "a missing bridge occupant"], [{ ...good, occupantUnderVoiceChannel: [] }, "a bridge outside every voice channel"], [{ ...good, bridgeConnected: false }, "a bridge peer absent from every voice room"], [null, "no probe"]]) {
     let threw = false;
     try { judgeRail(value); } catch { threw = true; }
     assert.ok(threw, label + " did not fail");
   }
-  console.log("VOICE_RAIL_WITNESS_SELF_TEST_PASS cases=7");
+  console.log("VOICE_RAIL_WITNESS_SELF_TEST_PASS cases=8");
 }
 
 async function main() {
@@ -38,6 +39,9 @@ async function main() {
   const second = ["wait=1000", probe].join(nl);
   const browser = await playwriter(first, second);
   const value = JSON.parse(browser.secondEvalValues[0]);
+  const health = await (await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health")).json();
+  value.bridgeConnected = health.zellousVoiceBridge?.connected === true;
+  value.bridgeChannel = health.zellousVoiceBridge?.channel ?? null;
   writeFileSync(join(scratch, "voice-rail-result.json"), JSON.stringify(value), { mode: 0o600 });
   judgeRail(value);
   console.log("VOICE_RAIL_WITNESS_PASS occupants=" + JSON.stringify(value.occupantNames) + " voiceChannels=" + String(value.voiceChannelNames.length));
