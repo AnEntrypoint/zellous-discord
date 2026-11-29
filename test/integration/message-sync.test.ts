@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -9,7 +10,7 @@ import { MappingStore } from "../../src/mapping.js";
 import { MockAdapter } from "../../src/adapters/mock.js";
 import { SyncEngine } from "../../src/sync/engine.js";
 
-const scratchRoot = "/config/workspace/tmp/zellous-discord/tests";
+const scratchRoot = join(tmpdir(), "zellous-discord-tests");
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test("messages, reactions, attachments, corrections, typing, presence and profiles round-trip without duplicates", async () => {

@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ import { MockAdapter } from "../../src/adapters/mock.js";
 import { SyncEngine } from "../../src/sync/engine.js";
 import type { CanonicalEvent, RoomRecord } from "../../src/types.js";
 
-const scratchRoot = "/config/workspace/tmp/zellous-discord/tests";
+const scratchRoot = join(tmpdir(), "zellous-discord-tests");
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function makeEngine() {

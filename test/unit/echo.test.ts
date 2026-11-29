@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -16,7 +17,7 @@ test("gateway message maps to stable native fields", function() {
 });
 
 test("bridge echo store persists stable native ids", function() {
-  const dir = join("/config/workspace/tmp/zellous-discord/tests", randomUUID());
+  const dir = join(tmpdir(), "zellous-discord-tests", randomUUID());
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const store = new BridgeEchoStore(dir);
   store.rememberDiscord("discord-id");
