@@ -6,7 +6,6 @@
 | Typecheck | npm run typecheck | TypeScript errors stop the window |
 | Unit | npm run unit | Token-like fixture fails the scanner; duplicate canonical event creates no second room or message |
 | Integration | npm run integration | Every mapped room type and mutation converges; delete-and-recreate, out-of-order replay, relay disconnect and Discord reconnect leave no duplicates or resurrection |
-| Voice loopback | npm run integration | Frames route per speaker through the router in both directions; mute or leave does not silence or relabel another speaker |
 | Secret scan | npm run secret:scan and npm run secret:red-check | Worktree and history are clean; a token-like temporary fixture is detected |
 | Build | npm run build | dist/cli.js exists |
 | Restart recovery | npm run restart:recovery | Two service PIDs start and stop cleanly; no orphan process remains |

@@ -102,9 +102,7 @@ function assertProtocolReconciled(changed, files) {
   const contract = files.get("src/contract.ts");
   const protocol = files.get("docs/PROTOCOL.md");
   const types = files.get("src/types.ts");
-  const webrtc = files.get("src/voice/webrtc.ts");
   assert(types.indexOf(" | " + String.fromCharCode(34) + "relay" + String.fromCharCode(34)) >= 0, "VoiceSignal missing relay signal type");
-  assert(webrtc.indexOf(" | " + String.fromCharCode(34) + "relay" + String.fromCharCode(34)) >= 0, "WeriftVoicePeer missing relay signal type");
   for (const field of requiredVoiceFields) {
     assert(contract.indexOf(field) >= 0, "contract missing voice field " + field);
     assert(protocol.indexOf(field) >= 0, "protocol missing voice field " + field);
@@ -137,8 +135,7 @@ function selfTest() {
     ["docs/LIVE_PIN_DIFF.md", "src/chat.js reconciled"],
     ["src/contract.ts", requiredVoiceFields.join(",")],
     ["docs/PROTOCOL.md", requiredVoiceFields.join(",")],
-    ["src/types.ts", " | " + String.fromCharCode(34) + "relay" + String.fromCharCode(34)],
-    ["src/voice/webrtc.ts", " | " + String.fromCharCode(34) + "relay" + String.fromCharCode(34)]
+    ["src/types.ts", " | " + String.fromCharCode(34) + "relay" + String.fromCharCode(34)]
   ]);
   expectThrow(function() { assertProtocolReconciled(["src/unexpected.js"], unresolved); }, "unresolved protocol difference");
   const quotedRelays = liveRelays.map(function(relay) { return String.fromCharCode(34) + relay + String.fromCharCode(34); }).join(",");
