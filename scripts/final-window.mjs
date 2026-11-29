@@ -6,23 +6,25 @@ const scratch = process.env.HYPERAGENT_SCRATCH || "/config/workspace/tmp";
 const evidencePath = join(scratch, "zellous-discord", "discover-evidence.txt");
 const npm = function(...args) { return ["npm", ["run", ...args]]; };
 const windows = {
-  a: [
-    npm("typecheck"), npm("build"), npm("unit"), npm("integration"), npm("config:check"),
+  offline: [
+    npm("typecheck"), npm("build"), npm("unit"), npm("integration"),
     npm("intent:guard"), npm("intent:red-check"), npm("spec:alignment"), npm("spec:red-check"),
     npm("live:alignment", "--", "--offline"), npm("alignment:red-check"), npm("discover:red-check"),
     npm("source:red-check", "--", "--self-test"), npm("presence:red-check", "--", "--self-test"),
     npm("cleanup:red-check", "--", "--self-test"), npm("channel-root:red-check", "--", "--self-test"),
     npm("text:red-check", "--", "--self-test"), npm("voice:red-check", "--", "--self-test"),
     npm("live:restart", "--", "--self-test"), npm("ui:marker-red-check", "--", "--self-test"),
-    npm("voice:red-check"), npm("voice:bridge", "--", "--self-test"), npm("voice:witness", "--", "--self-test"), npm("voice:proof", "--", "--self-test"), npm("voice:rail-witness", "--", "--self-test"), npm("restart:resume", "--", "--self-test"), npm("voice:proof-red-check", "--", "--self-test"), npm("attribution:witness", "--", "--self-test"), npm("profile:witness", "--", "--self-test"), npm("forum:witness", "--", "--self-test"), npm("relay:heal", "--", "--self-test"), npm("discover:query", "--", "--self-test"), npm("secret:scan"), npm("secret:red-check"), npm("serve:check"),
-    ["git", ["check-ignore", "-v", ".env"]]
+    npm("voice:bridge", "--", "--self-test"), npm("voice:witness", "--", "--self-test"), npm("voice:proof", "--", "--self-test"), npm("voice:rail-witness", "--", "--self-test"), npm("restart:resume", "--", "--self-test"), npm("voice:proof-red-check", "--", "--self-test"), npm("attribution:witness", "--", "--self-test"), npm("profile:witness", "--", "--self-test"), npm("forum:witness", "--", "--self-test"), npm("relay:heal", "--", "--self-test"), npm("discover:query", "--", "--self-test"),
+    npm("secret:scan"), npm("secret:red-check"),
+    ["npm", ["audit", "--omit=dev", "--audit-level=high"]]
   ],
   b: [
     npm("discover:query"), npm("live:alignment"), npm("source:truth"), npm("source:red-check"), npm("presence:red-check"),
     npm("snapshot:reconcile"), npm("live:inventory"), npm("snapshot:red-check"), npm("channel-root:red-check"), npm("cleanup:red-check"), npm("attribution:witness"), npm("profile:witness"), npm("forum:witness"), npm("restart:resume"), npm("text:marker"), npm("text:red-check"), npm("ui:marker"), npm("ui:marker-red-check"), npm("serve:check")
   ]
 };
-const part = process.argv.includes("--part=b") ? "b" : "a";
+windows.a = [...windows.offline, npm("config:check"), npm("voice:red-check"), npm("serve:check"), ["git", ["check-ignore", "-v", ".env"]]];
+const part = process.argv.includes("--part=b") ? "b" : process.argv.includes("--part=offline") ? "offline" : "a";
 const commands = windows[part];
 
 function checkEvidence() {
