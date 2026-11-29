@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { LogLevel } from "./logger.js";
 
-export const LIVE_WIREWEAVE_PIN = "38628828a322093ac082794a1c0d980bdfd6c36b";
+export const LIVE_WIREWEAVE_PIN = "94cf9e01edc041ca4cbf3819f604d4cb989174f3";
 export const DEVELOPMENT_WIREWEAVE_PIN = "4508d66ff4cd3fde31959cc8b998810f367be321";
 export const LIVE_PAGES_URL = "https://anentrypoint.github.io/zellous/";
 export const OWNER_NPUB = "npub1nz90wez9p4cj3csw35csqnhmw9lazz4l6709wgjyvkrrmq2xsugsx4cz42";
@@ -48,6 +48,7 @@ export interface Config {
   voiceKeepalive: boolean;
   voiceStableHub: boolean;
   voiceJoins: boolean;
+  voiceBridgeOffererPrefix: string;
   voiceTestToneBurstMs: number;
   voiceTestToneIntervalMs: number;
   nostrRelays: string[];
@@ -70,6 +71,7 @@ const schema = z.object({
   DISCORD_TOKEN: z.string().min(1),
   DISCORD_VOICE_TOKENS: z.string().default(""),
   DISCORD_PRIVILEGED_INTENTS: z.enum(["true", "false", "1", "0"]).default("false"),
+  VOICE_BRIDGE_OFFERER_PREFIX: z.string().regex(/^[0-9a-f]{0,4}$/).default("fff"),
   VOICE_JOINS: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_STABLE_HUB: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_KEEPALIVE: z.enum(["true", "false", "1", "0"]).default("true"),
@@ -159,6 +161,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     voiceKeepalive: parsed.VOICE_KEEPALIVE === "true" || parsed.VOICE_KEEPALIVE === "1",
     voiceStableHub: parsed.VOICE_STABLE_HUB === "true" || parsed.VOICE_STABLE_HUB === "1",
     voiceJoins: parsed.VOICE_JOINS === "true" || parsed.VOICE_JOINS === "1",
+    voiceBridgeOffererPrefix: parsed.VOICE_BRIDGE_OFFERER_PREFIX,
     voiceTestToneBurstMs: parsed.VOICE_TEST_TONE_BURST_MS,
     voiceTestToneIntervalMs: parsed.VOICE_TEST_TONE_INTERVAL_MS,
     nostrRelays: parseRelays(relays.value),

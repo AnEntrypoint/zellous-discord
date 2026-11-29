@@ -18,7 +18,7 @@ const sleep = function(ms) { return new Promise(function(resolve) { setTimeout(r
 
 async function child(role, channel) {
   const base = loadConfigFromEnvFile();
-  const config = { ...base, bridgeStateDir: mkdtempSync(join(process.env.HRC_ROOT ?? tmpdir(), "hrc-" + role + "-")), voiceStableHub: role === "H", voiceKeepalive: false, voiceDiag: false };
+  const config = { ...base, bridgeStateDir: mkdtempSync(join(process.env.HRC_ROOT ?? tmpdir(), "hrc-" + role + "-")), voiceStableHub: role === "H", voiceKeepalive: false, voiceDiag: false, voiceBridgeOffererPrefix: role === "H" ? base.voiceBridgeOffererPrefix : "" };
   const serverId = resolveServerId(config, ownerHex(base));
   const meters = new Map();
   const decoders = new Map();

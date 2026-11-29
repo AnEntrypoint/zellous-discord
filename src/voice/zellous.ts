@@ -2,14 +2,39 @@ import type { Config } from "../config.js";
 import { deriveSecretKey, loadOrCreateSeed, publicKeyHex } from "../identity.js";
 import type { Logger } from "../logger.js";
 import { RtpHeader, RtpPacket } from "werift";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
 
+const PRESENCE_BURST_MS = [1000, 2000, 3000, 4500, 6500];
+
 const SILENCE_FRAME = Buffer.from([0xf8, 0xff, 0xfe]);
 
+const keyCache = new Map<string, Uint8Array>();
+
 export function voiceBridgeKey(config: Config): Uint8Array {
-  return deriveSecretKey(loadOrCreateSeed(config.bridgeStateDir), "zellous-voice-bridge");
+  const prefix = config.voiceBridgeOffererPrefix;
+  const cacheKey = config.bridgeStateDir + "|" + prefix;
+  const cached = keyCache.get(cacheKey);
+  if (cached) return cached;
+  const seed = loadOrCreateSeed(config.bridgeStateDir);
+  if (!prefix) { const plain = deriveSecretKey(seed, "zellous-voice-bridge"); keyCache.set(cacheKey, plain); return plain; }
+  const path = join(config.bridgeStateDir, "voice-bridge-key.json");
+  let index = -1;
+  try { const stored = JSON.parse(readFileSync(path, "utf8")) as { prefix?: string; index?: number }; if (stored.prefix === prefix && Number.isInteger(stored.index)) index = Number(stored.index); } catch { index = -1; }
+  if (index >= 0 && publicKeyHex(deriveSecretKey(seed, "zellous-voice-bridge:" + String(index))).startsWith(prefix)) {
+    const stored = deriveSecretKey(seed, "zellous-voice-bridge:" + String(index));
+    keyCache.set(cacheKey, stored);
+    return stored;
+  }
+  for (index = 0; ; index += 1) {
+    const candidate = deriveSecretKey(seed, "zellous-voice-bridge:" + String(index));
+    if (publicKeyHex(candidate).startsWith(prefix)) {
+      writeFileSync(path, JSON.stringify({ prefix, index }), { mode: 0o600 });
+      keyCache.set(cacheKey, candidate);
+      return candidate;
+    }
+  }
 }
 
 export function voiceBridgePubkey(config: Config): string {
@@ -47,6 +72,17 @@ export class ZellousVoiceBridge {
 
   private keepaliveTimer: NodeJS.Timeout | null = null;
   private keepalive = 0;
+
+  private announcePresenceBurst(channelName: string): void {
+    for (const delay of PRESENCE_BURST_MS) {
+      const timer = setTimeout(() => {
+        if (this.channel !== channelName) return;
+        const voice = this.ww?.voice;
+        if (voice && typeof voice._publishPresence === "function") voice._publishPresence("hub").catch(() => undefined);
+      }, delay);
+      timer.unref();
+    }
+  }
 
   private startKeepalive(): void {
     if (!this.config.voiceKeepalive || this.keepaliveTimer) return;
@@ -180,6 +216,7 @@ export class ZellousVoiceBridge {
       await this.session().connect(channelName, { displayName: "Discord bridge" });
       this.channel = channelName;
       this.startKeepalive();
+      this.announcePresenceBurst(channelName);
       this.logger.info("zellous voice bridge joined", { channel: channelName, pubkey: voiceBridgePubkey(this.config) });
     }).catch((error: unknown) => { this.logger.error("zellous voice bridge join failed", { channel: channelName, message: error instanceof Error ? error.message : String(error) }); });
     return this.chain;
