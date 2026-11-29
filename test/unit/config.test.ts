@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadConfig, LIVE_DEFAULT_RELAYS, parseEnvText, SecretString } from "../../src/config.js";
+import { loadConfig, BRIDGE_RELAYS, parseEnvText, SecretString } from "../../src/config.js";
 
 const nl = String.fromCharCode(10);
 
@@ -12,8 +12,8 @@ test("typed config loads the comma-separated voice token pool", () => {
   });
   assert.equal(config.discordGuildId, "367741339393327104");
   assert.equal(config.voiceIdentityCapacity, 2);
-  assert.deepEqual(config.nostrRelays, LIVE_DEFAULT_RELAYS);
-  assert.equal(config.relaySource, "live-pages-default");
+  assert.deepEqual(config.nostrRelays, BRIDGE_RELAYS);
+  assert.equal(config.relaySource, "bridge-relay-set");
   assert.equal(config.privilegedIntentsEnabled, false);
   assert.equal(String(config.discordToken), "[REDACTED]");
   assert.equal(JSON.stringify({ token: config.discordToken }), JSON.stringify({ token: "[REDACTED]" }));

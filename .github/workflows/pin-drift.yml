@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "17 */4 * * *"
   workflow_dispatch:
+    inputs:
+      simulate:
+        description: "dry run: pretend live Pages drifted and open a throwaway dry-run issue"
+        type: boolean
+        default: false
 permissions:
   contents: read
   issues: write
@@ -15,13 +20,23 @@ jobs:
         with:
           node-version: 24
       - id: check
+        shell: bash
+        env:
+          PIN_DRIFT_SIMULATE: ${{ inputs.simulate && '1' || '' }}
         run: node scripts/pin-drift.mjs | tee drift.txt
       - if: failure() && steps.check.conclusion == 'failure'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SIMULATED: ${{ inputs.simulate && '1' || '' }}
         run: |
-          existing=$(gh issue list --state open --label pin-drift --json number --jq length)
+          label=pin-drift
+          title="Live Pages left the wireweave pin"
+          if [ -n "$SIMULATED" ]; then label=pin-drift-dry-run; title="DRY RUN: live Pages left the wireweave pin (simulated, safe to close)"; fi
+          existing=$(gh issue list --state open --label "$label" --json number --jq length)
           if [ "$existing" = "0" ]; then
-            gh label create pin-drift --color B60205 --description "live Pages left the wireweave pin" 2>/dev/null || true
-            gh issue create --label pin-drift --title "Live Pages left the wireweave pin" --body "$(cat drift.txt)"
+            gh label create "$label" --color B60205 --description "live Pages left the wireweave pin" 2>/dev/null || true
+            gh issue create --label "$label" --title "$title" --body "$(cat drift.txt)"
+          else
+            echo "an open $label issue already exists"
           fi
