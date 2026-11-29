@@ -65,7 +65,6 @@ export interface Config {
   healthAuthToken: SecretString | null;
   reconcileIntervalMs: number;
   heartbeatMs: number;
-  voiceWorkerCount: number;
   liveInventoryMode: "read-only" | "reconcile";
 }
 
@@ -97,7 +96,6 @@ const schema = z.object({
   HEALTH_AUTH_TOKEN: z.string().default(""),
   RECONCILE_INTERVAL_MS: z.coerce.number().int().min(1000).default(60000),
   HEARTBEAT_MS: z.coerce.number().int().min(1000).default(15000),
-  VOICE_WORKER_COUNT: z.coerce.number().int().min(1).max(64).default(4),
   LIVE_INVENTORY_MODE: z.enum(["read-only", "reconcile"]).default("read-only")
 });
 
@@ -182,7 +180,6 @@ export function loadConfig(environment: Record<string, string>): Config {
     healthAuthToken: parsed.HEALTH_AUTH_TOKEN ? new SecretString(parsed.HEALTH_AUTH_TOKEN) : null,
     reconcileIntervalMs: parsed.RECONCILE_INTERVAL_MS,
     heartbeatMs: parsed.HEARTBEAT_MS,
-    voiceWorkerCount: parsed.VOICE_WORKER_COUNT,
     liveInventoryMode: parsed.LIVE_INVENTORY_MODE
   };
 }

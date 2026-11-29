@@ -5,11 +5,9 @@ import type { Logger } from "../logger.js";
 import type { CanonicalEvent, VoiceFrame } from "../types.js";
 import { DiscordVoicePool } from "./discord.js";
 import { VoiceIdentityLedger } from "./identity.js";
-import { VoiceWorkerPool } from "./pool.js";
 import { emptyVoiceProof, mergeVoiceProof, voiceReadiness, type VoiceProof } from "./readiness.js";
 import { loadEvidence, saveEvidence, type VoiceEvidence } from "./evidence.js";
 import { chmodSync } from "node:fs";
-import { WeriftVoicePeer } from "./webrtc.js";
 import { OpusMixer } from "./mixer.js";
 import { ZellousVoiceBridge } from "./zellous.js";
 import { ToneInjector } from "./tone.js";
@@ -23,8 +21,6 @@ function frameFromVoiceEvent(event: CanonicalEvent): VoiceFrame | null {
 
 export class VoiceReflection {
   private readonly discordPool: DiscordVoicePool;
-  private readonly workers = new VoiceWorkerPool();
-  private readonly peers = new Map<string, WeriftVoicePeer>();
   private readonly identities: VoiceIdentityLedger;
   private proof: VoiceProof = emptyVoiceProof();
   private started = false;
@@ -303,9 +299,6 @@ export class VoiceReflection {
     this.toDiscordMixer.stop();
     await this.zellousBridge.close();
     await this.discordPool.close();
-    await this.workers.stopAll();
-    for (const peer of this.peers.values()) peer.close();
-    this.peers.clear();
     this.started = false;
   }
 }
