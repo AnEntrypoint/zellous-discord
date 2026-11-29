@@ -52,3 +52,5 @@ Backups: npm run backup writes a checksummed, optionally encrypted copy of the i
 Relay publishing goes through one token bucket (src/publish-gate.ts, RELAY_PUBLISH_BURST plus RELAY_PUBLISH_PER_MINUTE at most 120) in front of both relay pools; docs/RUNBOOK.md section 10 has the behaviour and the witness (npm run publish:probe).
 
 Connectivity: /health reports gateway and relays; discord-gateway and relays-below-quorum are degraded features; the bridge pool does not rotate relays; failed Discord voice joins are retried. docs/RUNBOOK.md section 11 and npm run chaos:probe are the evidence.
+
+Supervision: scripts/watchdog.mjs (docs/RUNBOOK.md section 12) restarts a dead or hung service after three failed minutes, never inside a witness window (data/window.lock), at most three times an hour; it is not installed in the host crontab until the owner approves.

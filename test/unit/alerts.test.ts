@@ -65,3 +65,13 @@ test("backup_stale fires on a missing, failed or day-and-a-half old backup and c
   feed(none, [[0, { "log.info": 1 }]]);
   assert.deepEqual(none.evaluate(start).firing, []);
 });
+
+test("watchdog_restarted opens when the watchdog restarted the service within the hour and clears when the count ages out", () => {
+  const engine = new AlertEngine();
+  feed(engine, [[0, { "watchdog.restarts_last_hour": 0 }]]);
+  assert.deepEqual(engine.evaluate(start).firing, []);
+  feed(engine, [[30, { "watchdog.restarts_last_hour": 1 }]]);
+  assert.deepEqual(engine.evaluate(start + 30000).opened, ["watchdog_restarted"]);
+  feed(engine, [[60, { "watchdog.restarts_last_hour": 0 }]]);
+  assert.deepEqual(engine.evaluate(start + 60000).resolved, ["watchdog_restarted"]);
+});
