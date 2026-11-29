@@ -67,6 +67,7 @@
     "health": "node dist/cli.js health",
     "serve": "node dist/cli.js serve",
     "voice:witness": "node scripts/voice-witness.mjs",
+    "voice:rail-witness": "node scripts/voice-rail-witness.mjs",
     "hub:relay-check": "node scripts/hub-relay-check.mjs"
   },
   "dependencies": {
@@ -75,7 +76,7 @@
     "nostr-tools": "2.26.1",
     "opusscript": "0.0.8",
     "werift": "0.28.0",
-    "wireweave": "github:AnEntrypoint/wireweave#b75c2bf708da5f19bdbe388a3ff5298af225ba7b",
+    "wireweave": "github:AnEntrypoint/wireweave#38628828a322093ac082794a1c0d980bdfd6c36b",
     "ws": "8.23.0",
     "xstate": "5.33.4",
     "zod": "4.6.7"
