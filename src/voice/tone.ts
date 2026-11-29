@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendBounded } from "../state-files.js";
 import OpusScript from "opusscript";
 import type { OpusMixer } from "./mixer.js";
 
@@ -53,7 +53,7 @@ export class ToneInjector {
       remaining -= 1;
       if (remaining < 0) {
         clearInterval(pacer);
-        if (this.logPath) { try { appendFileSync(this.logPath, JSON.stringify({ burst, hz: this.hz, startMs, startIso: new Date(startMs).toISOString(), endMs: Date.now(), endIso: new Date().toISOString(), start: startSnapshot, end: this.snapshot() }) + "\n"); } catch {} }
+        if (this.logPath) { try { appendBounded(this.logPath, JSON.stringify({ burst, hz: this.hz, startMs, startIso: new Date(startMs).toISOString(), endMs: Date.now(), endIso: new Date().toISOString(), start: startSnapshot, end: this.snapshot() }) + "\n", 1024 * 1024); } catch {} }
         return;
       }
       const pcm = Buffer.alloc(FRAME_SAMPLES * 4);

@@ -1,6 +1,6 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
-import { createCanonicalEvent, recordFromEvent } from "./canonical.js";
+import { createCanonicalEvent, makeIdempotencyKey, recordFromEvent } from "./canonical.js";
 import type { CanonicalEvent, LedgerRecord, LedgerState, MessageRecord, PresenceRecord, ProfileRecord, RoomRecord, Source, VoiceRecord, VoiceWorkerRecord, Operation } from "./types.js";
 
 const nl = String.fromCharCode(10);
@@ -39,6 +39,7 @@ export class Ledger {
   constructor(private readonly path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.stateValue = emptyState();
+    if (existsSync(this.path)) chmodSync(this.path, 0o600);
     this.load();
   }
 
@@ -69,7 +70,7 @@ export class Ledger {
 
   append(record: LedgerRecord): AppendResult {
     if (this.stateValue.seen.has(record.idempotencyKey)) return { duplicate: true, eventId: this.stateValue.seen.get(record.idempotencyKey) ?? record.eventId };
-    const fd = openSync(this.path, "a");
+    const fd = openSync(this.path, "a", 0o600);
     try {
       writeSync(fd, JSON.stringify(record) + nl);
       fsyncSync(fd);
@@ -119,7 +120,9 @@ export class Ledger {
   }
 
   createIdentity(identityKey: string, pubkey: string): AppendResult {
-    const event = this.basicEvent("bridge", identityKey, "suppression", 1, { identityKey, pubkey });
+    const legacy = makeIdempotencyKey("bridge", identityKey, "suppression", 1);
+    if (this.stateValue.seen.has(legacy)) return { duplicate: true, eventId: this.stateValue.seen.get(legacy) ?? identityKey };
+    const event = this.basicEvent("bridge", identityKey, "identity", 1, { identityKey, pubkey });
     return this.appendEvent(event, "identity");
   }
 

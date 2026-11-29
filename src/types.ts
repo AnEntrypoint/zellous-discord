@@ -25,6 +25,7 @@ export type Operation =
   | "voice.worker"
   | "checkpoint"
   | "suppression"
+  | "identity"
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 

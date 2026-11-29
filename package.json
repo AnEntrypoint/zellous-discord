@@ -33,6 +33,7 @@
     "presence:red-check": "node scripts/presence-red-check.mjs",
     "chat:post": "node dist/cli.js chat-post",
     "snapshot:reconcile": "node dist/cli.js snapshot-reconcile",
+    "ledger:compact": "node dist/cli.js ledger-compact",
     "snapshot:rollback": "node dist/cli.js snapshot-rollback",
     "snapshot:red-check": "node scripts/snapshot-red-check.mjs",
     "cleanup": "node --import tsx src/cli.ts cleanup",

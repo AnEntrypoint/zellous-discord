@@ -7,6 +7,8 @@ import { publishChatEvent } from "./live/chat.js";
 import { voiceSmoke } from "./live/voice.js";
 import { cleanupDuplicateChannels, rollbackCleanup } from "./live/cleanup.js";
 import { BridgeService } from "./service.js";
+import { compactLedgerFile } from "./ledger-compact.js";
+import { join } from "node:path";
 
 function resolvedIdentity() {
   const config = loadConfigFromEnvFile();
@@ -32,6 +34,14 @@ async function main(): Promise<void> {
     const result = await publishRoomSnapshot(config, serverId);
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === "ledger-compact") {
+    const { config } = resolvedIdentity();
+    const live = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
+    if (live) throw new Error("the service is running; stop it before compacting the ledger");
+    const result = compactLedgerFile(join(config.bridgeStateDir, "bridge-ledger.jsonl"));
+    console.log(JSON.stringify(result));
     return;
   }
   if (command === "snapshot-rollback") {
