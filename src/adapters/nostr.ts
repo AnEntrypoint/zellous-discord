@@ -74,8 +74,9 @@ export class NostrAdapter implements BridgeAdapter {
       const presence = event.payload.presence as { status?: string; custom?: string } | undefined;
       if (presence?.status) await this.ww.presence.set(presence.status, presence.custom ?? "");
     } else if (event.operation === "profile.update") {
-      const profile = event.payload.profile as { name?: string; avatarUrl?: string } | undefined;
-      if (profile?.name) await this.ww.chat.updateProfile(this.ww.auth.pubkey, { name: profile.name, picture: profile.avatarUrl ?? "" });
+      const profile = event.payload.profile as { name?: string; avatarUrl?: string; discordUserId?: string } | undefined;
+      if (profile?.discordUserId && profile.name) await this.publishDiscordProfile(profile.discordUserId, profile.name, profile.avatarUrl ?? null);
+      else if (profile?.name) await this.ww.chat.updateProfile(this.ww.auth.pubkey, { name: profile.name, picture: profile.avatarUrl ?? "" });
     }
     return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: false };
   }
@@ -245,12 +246,27 @@ export class NostrAdapter implements BridgeAdapter {
     const root = channelRoot(this.serverId, discordId);
     const username = message.author.displayName || message.author.sourceUserId;
     const secretKey = discordMessageKey(this.config, message.author.sourceUserId || username);
-    const profile = discordProfileEvent(secretKey, username);
+    const profile = this.profileIfChanged(message.author.sourceUserId || username, secretKey, username, message.author.avatarUrl);
     const tags: string[][] = [["e", root, "", "root"], ["t", BRIDGE_TAG], attributionTag(username)];
     if (message.author.bridgePubkey) tags.push(["p", message.author.bridgePubkey]);
     const signed = finalizeEvent({ kind: 42, created_at: Math.floor(Date.now() / 1000), tags, content: message.content }, secretKey);
     this.echo.rememberZellous(String(signed.id));
-    await Promise.all([this.ww.pool.publish(profile), this.ww.pool.publish(signed)]);
+    await Promise.all([profile ? this.ww.pool.publish(profile) : Promise.resolve(), this.ww.pool.publish(signed)]);
+  }
+
+  private readonly publishedProfiles = new Map<string, { key: string; at: number }>();
+
+  private profileIfChanged(userId: string, secretKey: Uint8Array, username: string, avatarUrl: string | null): any | null {
+    const key = username + "|" + String(avatarUrl ?? "");
+    const last = this.publishedProfiles.get(userId);
+    if (last && last.key === key && Date.now() - last.at < 30 * 60 * 1000) return null;
+    this.publishedProfiles.set(userId, { key, at: Date.now() });
+    return discordProfileEvent(secretKey, username, avatarUrl);
+  }
+
+  private async publishDiscordProfile(userId: string, username: string, avatarUrl: string | null): Promise<void> {
+    const event = this.profileIfChanged(userId, discordMessageKey(this.config, userId), username, avatarUrl);
+    if (event) await this.ww.pool.publish(event);
   }
 
   private sideEvent(operation: "message.typing" | "presence.update" | "message.reaction", detail: any): CanonicalEvent {
