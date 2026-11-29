@@ -24,6 +24,24 @@ export function resumeFrom(samples, killMs, field = "audible") {
   return null;
 }
 
+export function gapResume(samples, killMs, field = "packets") {
+  const after = samples.filter(function(sample) { return sample.t >= killMs; });
+  let stallStart = null;
+  for (let index = 0; index < after.length && stallStart === null; index += 1) {
+    const base = after[index];
+    const later = after.find(function(sample) { return sample.t >= base.t + 1000; });
+    if (later && later[field] - base[field] < 5) stallStart = base.t;
+  }
+  if (stallStart === null) return { stallStartMs: null, resumeMs: null, gapMs: 0, neverStalled: true };
+  for (let index = 0; index < after.length; index += 1) {
+    const base = after[index];
+    if (base.t < stallStart) continue;
+    const later = after.find(function(sample) { return sample.t >= base.t + 1000; });
+    if (later && later[field] - base[field] >= 25) return { stallStartMs: stallStart - killMs, resumeMs: base.t - killMs, gapMs: base.t - stallStart, neverStalled: false };
+  }
+  return { stallStartMs: stallStart - killMs, resumeMs: null, gapMs: null, neverStalled: false };
+}
+
 export function judgeResume(result, limitMs) {
   assert.ok(result.heardBeforeKill, "the client never heard the bridge before the restart");
   assert.ok(result.resumeMs !== null, "audio never resumed after the restart");
@@ -150,13 +168,23 @@ async function liveRestart() {
   const killMs = Date.now();
   const restart = spawn("npm", ["run", "live:restart"], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
   let restartOutput = "";
+  let restartDone = false;
   restart.stdout.on("data", function(chunk) { restartOutput += chunk; });
+  restart.on("close", function() { restartDone = true; });
   const watchStart = Date.now();
   let resumeMs = null;
-  while (Date.now() - watchStart < 90000) {
-    await sleep(1000);
-    resumeMs = resumeFrom(entry.samples, killMs, "packets");
-    if (resumeMs !== null) break;
+  let gap = null;
+  const processTimeline = [];
+  let lastProcessKey = "";
+  while (Date.now() - watchStart < 120000) {
+    await sleep(500);
+    const pids = (await new Promise(function(resolve) { const ps = spawn("sh", ["-c", "ps -eo pid,args | grep 'dist/cli.js serve' | grep -v grep | awk '{print $1}' | tr '\\n' ,"]); let text = ""; ps.stdout.on("data", function(chunk) { text += chunk; }); ps.on("close", function() { resolve(text); }); }));
+    const health = await fetch("http://127.0.0.1:" + String(process.env.RESUME_HEALTH_PORT ?? 8789) + "/health", { signal: AbortSignal.timeout(1500) }).then(function(response) { return response.status; }).catch(function() { return 0; });
+    const key = pids + "|" + String(health);
+    if (key !== lastProcessKey) { lastProcessKey = key; processTimeline.push({ afterRestartStartMs: Date.now() - killMs, pids, health }); }
+    gap = gapResume(entry.samples, killMs, "packets");
+    resumeMs = gap.resumeMs;
+    if (resumeMs !== null && restartDone) break;
   }
   const timeline = [];
   let lastKey = "";
@@ -165,7 +193,7 @@ async function liveRestart() {
     if (key !== lastKey) { lastKey = key; timeline.push({ afterRestartStartMs: sample.t - killMs, hub: sample.hub, peers: sample.peers }); }
   }
   proc.kill("SIGKILL");
-  console.log("RESTART_RESUME_LIVE " + JSON.stringify({ channel, heardBeforeKill, resumeMs, restartPass: /LIVE_RESTART_PASS/.test(restartOutput), timeline: timeline.slice(0, 16) }));
+  console.log("RESTART_RESUME_LIVE " + JSON.stringify({ channel, heardBeforeKill, gap, restartPass: /LIVE_RESTART_PASS/.test(restartOutput), processTimeline, timeline: timeline.slice(0, 16) }));
   assert.ok(heardBeforeKill, "the client never received RTP from the live bridge before the restart");
   assert.ok(resumeMs !== null, "RTP from the live bridge never resumed after the restart");
   process.exit(0);
