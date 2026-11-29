@@ -57,6 +57,18 @@ async function main() {
         row.owners.push(event.pubkey);
         if (item.kind === 34550) row.names.push(String((event.tags.find(function(tag) { return tag[0] === "name"; }) || [])[1] ?? ""));
       }
+      if (row.relays.length < quorum) {
+        for (const relay of [...row.missing]) {
+          await new Promise(function(resolve) { setTimeout(resolve, 2000); });
+          const again = await newest(pool, relay, owner, item.kind, item.d);
+          if (!again) continue;
+          row.missing = row.missing.filter(function(url) { return url !== relay; });
+          row.relays.push(relay);
+          row.owners.push(again.pubkey);
+          if (item.kind === 34550) row.names.push(String((again.tags.find(function(tag) { return tag[0] === "name"; }) || [])[1] ?? ""));
+          console.log("RELAY_QUERY_RETRY " + item.label + " answered on the second try from " + relay);
+        }
+      }
       rows.push(row);
     }
   } finally { pool.destroy(); }
