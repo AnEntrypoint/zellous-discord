@@ -3,6 +3,7 @@ import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 import { discordMessageKey, discordProfileEvent, liveClientAuthor, parseAttribution, visibleDiscordContent } from "../live/source.js";
 import { publicKeyHex } from "../identity.js";
+import { ProfileResolver, type DiscordMemberBody, type DiscordProfile } from "../live/profile.js";
 import { buildForumPost, buildForumReply, forumRoots, isBridgeEvent, postRootOf, replyTargetOf, snowflakeMs, threadName } from "./events.js";
 import type { ForumStore } from "./store.js";
 
@@ -14,7 +15,7 @@ export interface ForumPool {
 
 export type DiscordCall = (config: Config, method: string, path: string, body?: unknown) => Promise<unknown>;
 
-interface DiscordUser { id: string; username: string; global_name?: string | null; bot?: boolean }
+interface DiscordUser { id: string; username: string; global_name?: string | null; avatar?: string | null; bot?: boolean }
 interface DiscordMessage { id: string; type: number; content: string; author: DiscordUser; attachments?: Array<{ url: string }> }
 interface DiscordThread { id: string; name: string; parent_id: string }
 
@@ -40,6 +41,7 @@ export class ForumBridge {
   private readonly inflight = new Set<string>();
   private readonly waiting = new Map<string, any[]>();
   private readonly subscriptions: string[] = [];
+  private readonly profiles: ProfileResolver;
 
   constructor(
     private readonly config: Config,
@@ -50,7 +52,15 @@ export class ForumBridge {
     private readonly store: ForumStore,
     private readonly call: DiscordCall = discordRequest,
     private readonly pause: (ms: number) => Promise<void> = sleep
-  ) {}
+  ) {
+    this.profiles = new ProfileResolver(config, async (userId) => {
+      try { return await this.call(config, "GET", "/guilds/" + config.discordGuildId + "/members/" + userId) as DiscordMemberBody; } catch { return null; }
+    });
+  }
+
+  private identity(user: DiscordUser): Promise<DiscordProfile> {
+    return this.profiles.resolve(user.id, { username: user.username, globalName: user.global_name, userAvatar: user.avatar });
+  }
 
   start(): void {
     const ids = this.forumIds();
@@ -112,10 +122,11 @@ export class ForumBridge {
     const starter = await this.call(this.config, "GET", "/channels/" + thread.id + "/messages/" + thread.id).catch(() => null) as DiscordMessage | null;
     if (!starter) return null;
     if (this.store.messageMirrored(starter.id)) return null;
-    const username = discordUsername(starter.author);
+    const profile = await this.identity(starter.author);
+    const username = profile.name;
     const key = discordMessageKey(this.config, starter.author.id);
     const event = buildForumPost(key, this.serverId, forumId, thread.name, messageBody(starter) || thread.name, username, Math.floor(snowflakeMs(thread.id) / 1000));
-    await Promise.all([this.pool.publish(discordProfileEvent(key, username)), this.pool.publish(event)]);
+    await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
     const record = { threadId: thread.id, forumId, postId: String(event.id), postPubkey: String(event.pubkey), origin: "discord" as const, lastMessageId: starter.id };
     this.store.rememberThread(record);
     await this.pause(700);
@@ -132,12 +143,13 @@ export class ForumBridge {
     for (const message of ordered) {
       if (mirrored >= budget) break;
       if (message.id !== threadId && (message.type === 0 || message.type === 19) && !this.store.messageMirrored(message.id) && !this.store.replyMirrored(message.id)) {
-        const username = discordUsername(message.author);
+        const profile = await this.identity(message.author);
+        const username = profile.name;
         const key = discordMessageKey(this.config, message.author.id);
         const body = messageBody(message);
         if (body) {
           const event = buildForumReply(key, record.postId, record.postPubkey, body, username, Math.floor(snowflakeMs(message.id) / 1000));
-          await Promise.all([this.pool.publish(discordProfileEvent(key, username)), this.pool.publish(event)]);
+          await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
           this.store.rememberReply(message.id, String(event.id));
           mirrored += 1;
           await this.pause(700);
