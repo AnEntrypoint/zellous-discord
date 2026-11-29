@@ -1,8 +1,9 @@
+import type { DiscordChannelLike } from "../../src/mappers.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assertBridgeDuplicates, bridgeCreatedCutoff, channelCreatePayload, duplicateKeys, splitChannels } from "../../src/live/cleanup.js";
 
-function channel(id: string, name: string, type = 0): any {
+function channel(id: string, name: string, type = 0): DiscordChannelLike {
   return { id, type, name, parent_id: null, position: 0, topic: null, nsfw: false };
 }
 

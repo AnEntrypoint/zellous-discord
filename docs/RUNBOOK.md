@@ -66,6 +66,10 @@ The service evaluates rules every 30 seconds over the last 15 minutes of its own
 | voice_broken | voiceActivity.state has been broken for a full minute |
 | voice_decode_errors (warn) | 100 or more Opus decode errors in 5 minutes |
 
+### Witness manifest
+
+scripts/manifest.mjs is the single list of every witness, red check and gate step, with its window (offline, a, b) and a live flag. final-window.mjs, witness-suite.mjs and `npm run witness` all read it: `npm run witness -- --list`, `npm run witness -- tag:witness`, `npm run witness -- --window=offline`. test/unit/witness-manifest.test.ts fails when a manifest entry has no npm script, an id repeats, the offline window contains a live step, or a script file is not reachable from package.json. Lint (eslint src test scripts) runs in the offline window.
+
 ## 2. Restart
 
 Rules (AGENTS.md): one live service; never restart inside a witness window; restart before the window and let the witness run on the process it started with.

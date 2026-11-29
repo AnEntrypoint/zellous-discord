@@ -13,7 +13,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "lint": "eslint src",
+    "lint": "eslint src test scripts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "unit": "node --import tsx --test test/unit/*.test.ts",
     "integration": "node --import tsx --test test/integration/*.test.ts",
@@ -64,6 +64,7 @@
     "window:b": "node scripts/final-window.mjs --part=b",
     "serve:check": "node scripts/serve-health.mjs",
     "config:check": "node scripts/config-check.mjs",
+    "witness": "node scripts/run-witness.mjs",
     "witness:suite": "node scripts/witness-suite.mjs",
     "witness:live": "node scripts/witness-suite.mjs --live",
     "full:window": "node scripts/full-window.mjs",

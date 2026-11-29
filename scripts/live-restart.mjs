@@ -4,7 +4,7 @@ import { openSync, closeSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { findSecretPattern, redactText } from "../dist/redaction.js";
-import { scratchRoot, serviceLines } from "./lib/env.mjs";
+import { scratchRoot, serviceLines, tolerate } from "./lib/env.mjs";
 
 
 function assertOneService(lines) {
@@ -27,27 +27,23 @@ function assertStopped(state) {
 
 async function stopByPid(pid, port) {
   try { process.kill(pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
-  try { execFileSync("timeout", ["15", "tail", "--pid=" + String(pid), "-f", "/dev/null"], { stdio: "ignore" }); } catch {}
+  tolerate(function() { execFileSync("timeout", ["15", "tail", "--pid=" + String(pid), "-f", "/dev/null"], { stdio: "ignore" }); });
   let state = processState(pid);
-  if (state && state !== "Z") { try { process.kill(pid, "SIGKILL"); } catch {} }
+  if (state && state !== "Z") tolerate(function() { process.kill(pid, "SIGKILL"); });
   for (let attempt = 0; attempt < 10; attempt += 1) {
     state = processState(pid);
     if (!state || state === "Z") break;
     await new Promise(function(resolve) { setTimeout(resolve, 500); });
   }
   assertStopped(processState(pid));
-  try {
-    const response = await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(1000) });
-    assert.notEqual(response.status, 200, "live service health still answers");
-  } catch {}
+  const answered = await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(1000) }).then(function(response) { return response.status; }, function() { return 0; });
+  assert.notEqual(answered, 200, "live service health still answers");
 }
 
 async function healthReady(port, logPath) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
-    try {
-      const response = await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(2000) });
-      if (response.status === 200) return await response.json();
-    } catch {}
+    const response = await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(2000) }).catch(function() { return null; });
+    if (response && response.status === 200) return await response.json();
     await new Promise(function(resolve) { setTimeout(resolve, 500); });
   }
   throw new Error("live service health did not answer; log=" + redactText(readFileSync(logPath, "utf8")).slice(-800));
@@ -78,10 +74,8 @@ else {
     await stopByPid(oldPid, config.healthPort);
   }
   assert.equal(serviceLines().length, 0, "live services did not stop");
-  try {
-    const response = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(1000) });
-    assert.notEqual(response.status, 200, "live service health still answers after stop");
-  } catch {}
+  const answeredAfter = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(1000) }).then(function(response) { return response.status; }, function() { return 0; });
+  assert.notEqual(answeredAfter, 200, "live service health still answers after stop");
   const scratch = scratchRoot();
   const logDir = join(scratch, "zellous-discord");
   mkdirSync(logDir, { recursive: true });

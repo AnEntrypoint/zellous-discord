@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { emptyVoiceProof, mergeVoiceProof, voiceReadiness } from "../dist/voice/readiness.js";
 import { loadEvidence } from "../dist/voice/evidence.js";
+import { tolerate } from "./lib/env.mjs";
 
 function findSecretPatternName(value) {
   return redactText(value);
@@ -18,8 +19,8 @@ const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
   stdio: ["ignore", "pipe", "pipe"]
 });
 
-process.on("exit", function() { try { if (child.exitCode === null) child.kill("SIGKILL"); } catch {} });
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, function() { try { child.kill("SIGKILL"); } catch {} process.exit(130); });
+process.on("exit", function() { tolerate(function() { if (child.exitCode === null) child.kill("SIGKILL"); }); });
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, function() { tolerate(function() { child.kill("SIGKILL"); }); process.exit(130); });
 let output = "";
 child.stdout.on("data", function(chunk) { output += chunk.toString(); });
 child.stderr.on("data", function(chunk) { output += chunk.toString(); });

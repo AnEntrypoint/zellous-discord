@@ -1,3 +1,4 @@
+import type { Event } from "nostr-tools";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -19,15 +20,15 @@ const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "3
 const logger = new Logger("error", function() {});
 
 function harness(startedAt = Date.now()) {
-  const published: any[] = [];
-  const calls: Array<{ method: string; path: string; body?: any }> = [];
-  const pool = { publish: (event: any) => { published.push(event); }, subscribe: () => {}, unsubscribe: () => {} };
+  const published: Event[] = [];
+  const calls: Array<{ method: string; path: string; body?: Body }> = [];
+  const pool = { publish: (event: Event) => { published.push(event); }, subscribe: () => {}, unsubscribe: () => {} };
   const dir = mkdtempSync(join(tmpdir(), "zdb-forum-"));
   const store = new ForumStore(dir, startedAt);
-  const threads: any[] = [];
-  const messages: Record<string, any[]> = {};
+  const threads: Array<{ id: string; name?: string; parent_id: string }> = [];
+  const messages: Record<string, DiscordMsg[]> = {};
   let nextId = 2000000000000000000n;
-  const call = async (_config: unknown, method: string, path: string, body?: any) => {
+  const call = async (_config: unknown, method: string, path: string, body?: Body) => {
     calls.push({ method, path, body });
     if (method === "GET" && path.includes("/threads/active")) return { threads };
     if (method === "GET" && path.includes("/threads/archived/public")) return { threads: [], has_more: false };
@@ -38,15 +39,15 @@ function harness(startedAt = Date.now()) {
     if (method === "POST" && path === "/channels/" + forumId + "/threads") {
       nextId += 1n;
       const id = String(nextId);
-      threads.push({ id, name: body.name, parent_id: forumId });
-      messages[id] = [{ id, type: 0, content: body.message.content, author: { id: "999", username: "ear", bot: true } }];
+      threads.push({ id, name: body?.name, parent_id: forumId });
+      messages[id] = [{ id, type: 0, content: body?.message?.content ?? "", author: { id: "999", username: "ear", bot: true } }];
       return { id };
     }
     const post = path.match(/^\/channels\/(\d+)\/messages$/);
     if (method === "POST" && post) {
       nextId += 1n;
       const id = String(nextId);
-      (messages[post[1]] ??= []).push({ id, type: 0, content: body.content, author: { id: "999", username: "ear", bot: true } });
+      (messages[post[1]] ??= []).push({ id, type: 0, content: body?.content ?? "", author: { id: "999", username: "ear", bot: true } });
       return { id };
     }
     return null;
@@ -55,15 +56,38 @@ function harness(startedAt = Date.now()) {
   return { bridge, published, calls, threads, messages, store };
 }
 
+interface Body {
+  name?: string;
+  content?: string;
+  message?: { content?: string };
+}
+
+interface DiscordMsg {
+  id: string;
+  type: number;
+  content: string;
+  author: { id: string; username: string; bot: boolean; global_name?: string };
+}
+
+function tagOf(event: Event, key: string): string {
+  return event.tags.find((tag) => tag[0] === key)?.[1] ?? "";
+}
+
+interface ForumInternals {
+  _scope(room: string, serverId: string): Promise<void>;
+  _applyPost(room: string, post: Event): void;
+  _applyReply(reply: Event): void;
+}
+
 test("forum events are listed by the wireweave client forum module with the right author", async function() {
   const key = discordMessageKey(config, "111");
   const post = buildForumPost(key, serverId, forumId, "Short post", "hello world", "alice", 1000);
   const reply = buildForumReply(key, post.id, post.pubkey, "first reply", "alice", 1001);
   const { Forum } = await import(pathToFileURL(join(process.cwd(), "node_modules/wireweave/src/forum.js")).href);
   const forum = new Forum({ relayPool: { publish() {}, subscribe() {}, unsubscribe() {} }, auth: { isLoggedIn: () => true } });
-  await (forum as any)._scope("room-" + forumId, serverId);
-  (forum as any)._applyPost("room-" + forumId, post);
-  (forum as any)._applyReply(reply);
+  await (forum as unknown as ForumInternals)._scope("room-" + forumId, serverId);
+  (forum as unknown as ForumInternals)._applyPost("room-" + forumId, post);
+  (forum as unknown as ForumInternals)._applyReply(reply);
   const listed = forum.listFor("room-" + forumId);
   assert.equal(listed.length, 1);
   assert.equal(listed[0].title, "Short post");
@@ -71,7 +95,7 @@ test("forum events are listed by the wireweave client forum module with the righ
   assert.equal(listed[0].replyCount, 1);
   assert.equal(forum.repliesFor(post.id)[0].content, "first reply");
   const stranger = buildForumPost(key, serverId, "1", "Other", "x", "alice", 1000);
-  (forum as any)._applyPost("room-" + forumId, stranger);
+  (forum as unknown as ForumInternals)._applyPost("room-" + forumId, stranger);
   assert.equal(forum.listFor("room-" + forumId).length, 1);
 });
 
@@ -89,11 +113,11 @@ test("a discord forum post and its replies reach zellous once, under the discord
   const replies = h.published.filter((event) => event.kind === 1111);
   assert.equal(posts.length, 1);
   assert.equal(replies.length, 1);
-  assert.equal(posts[0].tags.find((tag: string[]) => tag[0] === "title")[1], "Entropy");
+  assert.equal(tagOf(posts[0], "title"), "Entropy");
   assert.ok(posts[0].tags.some((tag: string[]) => tag[0] === "t" && tag[1] === "zdb-user:" + encodeURIComponent("Alice A")));
   assert.equal(posts[0].pubkey, publicKeyHex(discordMessageKey(config, "111")));
   assert.equal(replies[0].pubkey, publicKeyHex(discordMessageKey(config, "222")));
-  assert.equal(replies[0].tags.find((tag: string[]) => tag[0] === "E")[1], posts[0].id);
+  assert.equal(tagOf(replies[0], "E"), posts[0].id);
   assert.equal(posts[0].created_at, Math.floor(snowflakeMs(threadId) / 1000));
   const profiles = h.published.filter((event) => event.kind === 0).map((event) => JSON.parse(event.content).name).sort();
   assert.deepEqual(profiles, ["Alice A", "bob"]);
@@ -112,15 +136,15 @@ test("a zellous forum post and reply reach discord once with a visible username 
   const created = h.calls.filter((call) => call.method === "POST" && call.path === "/channels/" + forumId + "/threads");
   assert.equal(created.length, 1, "duplicate discord thread");
   const username = liveClientAuthor(publicKeyHex(key));
-  assert.equal(created[0].body.name, "From zellous");
-  assert.equal(created[0].body.message.content, "[" + username + "] zellous body");
+  assert.equal(created[0].body?.name, "From zellous");
+  assert.equal(created[0].body?.message?.content, "[" + username + "] zellous body");
   const reply = { ...buildForumReply(key, plain.id, plain.pubkey, "zellous reply", "x", Math.floor(Date.now() / 1000)) };
   const plainReply = { ...reply, tags: reply.tags.filter((tag: string[]) => !(tag[0] === "t")) };
   await h.bridge.onZellousReply(plainReply);
   await h.bridge.onZellousReply(plainReply);
   const replied = h.calls.filter((call) => call.method === "POST" && /messages$/.test(call.path));
   assert.equal(replied.length, 1, "duplicate discord reply");
-  assert.equal(replied[0].body.content, "[" + username + "] zellous reply");
+  assert.equal(replied[0].body?.content, "[" + username + "] zellous reply");
   await h.bridge.pollDiscord();
   assert.equal(h.published.filter((event) => event.kind === 11 || event.kind === 1111).length, 0, "zellous content echoed back to zellous");
 });
@@ -149,7 +173,7 @@ test("the newest threads of every forum are mirrored first so a backlog cannot s
   const newest = "1600000000000000000";
   h.threads.push({ id: newest, name: "newest in the other forum", parent_id: other });
   h.messages[newest] = [{ id: newest, type: 0, content: "fresh", author: { id: "222", username: "bob", bot: false } }];
-  const bridge = new ForumBridge(config, serverId, logger, { publish: (event: any) => { h.published.push(event); }, subscribe: () => {}, unsubscribe: () => {} }, () => [forumId, other], h.store, async (_c: unknown, method: string, path: string) => {
+  const bridge = new ForumBridge(config, serverId, logger, { publish: (event: Event) => { h.published.push(event); }, subscribe: () => {}, unsubscribe: () => {} }, () => [forumId, other], h.store, async (_c: unknown, method: string, path: string) => {
     if (method === "GET" && path.includes("/threads/active")) return { threads: h.threads };
     if (method === "GET" && path.includes("/threads/archived/public")) return { threads: [], has_more: false };
     const starter = path.match(/\/channels\/(\d+)\/messages\/(\d+)$/);
@@ -157,7 +181,7 @@ test("the newest threads of every forum are mirrored first so a backlog cannot s
     return [];
   }, async () => {});
   await bridge.pollDiscord();
-  const titles = h.published.filter((event) => event.kind === 11).map((event) => event.tags.find((tag: string[]) => tag[0] === "title")[1]);
+  const titles = h.published.filter((event) => event.kind === 11).map((event) => tagOf(event, "title"));
   assert.equal(titles.length, 10);
   assert.equal(titles[0], "newest in the other forum");
   await bridge.pollDiscord();
@@ -178,5 +202,5 @@ test("a zellous reply that arrives before the discord thread exists is mirrored 
   await h.bridge.onZellousReply(plainReply);
   const replied = h.calls.filter((call) => call.method === "POST" && /messages$/.test(call.path));
   assert.equal(replied.length, 1, "queued reply was dropped or duplicated");
-  assert.ok(String(replied[0].body.content).endsWith("early reply"));
+  assert.ok(String(replied[0].body?.content).endsWith("early reply"));
 });
