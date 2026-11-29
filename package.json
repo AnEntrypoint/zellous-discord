@@ -47,6 +47,7 @@
     "text:red-check": "node scripts/text-red-check.mjs",
     "voice:red-check": "node scripts/voice-red-check.mjs",
     "relay:heal": "node scripts/relay-heal.mjs",
+    "tag:witness": "node scripts/tag-witness.mjs",
     "profile:witness": "node scripts/profile-witness.mjs",
     "attribution:witness": "node scripts/attribution-witness.mjs",
     "forum:witness": "node scripts/forum-witness.mjs",
