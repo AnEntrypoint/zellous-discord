@@ -14,7 +14,7 @@ assert.equal(config.privilegedIntentsEnabled, false);
 const live = loadConfigFromEnvFile();
 assert.equal(live.privilegedIntentsEnabled, true);
 assert.equal(live.voiceTokens.length, 2);
-assert.equal(LIVE_WIREWEAVE_PIN, "b75c2bf708da5f19bdbe388a3ff5298af225ba7b");
+assert.equal(LIVE_WIREWEAVE_PIN, "38628828a322093ac082794a1c0d980bdfd6c36b");
 assert.equal(OWNER_HEX, "988af764450d7128e20e8d31004efb717fd10abfd79e57224465863d81468711");
 assert.equal(REQUIRED_SERVER_ID, OWNER_HEX + ":discord-367741339393327104");
 

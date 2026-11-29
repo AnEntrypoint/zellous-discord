@@ -2,7 +2,7 @@
 
 This document maps the changed facts checked, architecture and done sections of /config/workspace/hyperagent/specs/discord-bridge.md into the repository contract on 2026-11-26.
 
-Current live GitHub Pages wireweave pin: b75c2bf708da5f19bdbe388a3ff5298af225ba7b.
+Current live GitHub Pages wireweave pin: 38628828a322093ac082794a1c0d980bdfd6c36b.
 Prior live pin: 4b73168fbfbb2f13f11e56e368244166955f6af2; it is historical only.
 Earlier live pin: 2e364df5f45b29e8f5cf6e747a0c2e9781352e0d; it is historical only.
 Previous live pin: 5d451241587181e471e263f44db993ba8e2d5764; it is historical only.
