@@ -1,0 +1,10 @@
+[Unit]
+Description=zellous-discord data backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/zellous-discord
+EnvironmentFile=/opt/zellous-discord/.env
+Environment=BACKUP_KEEP=14
+ExecStart=/usr/bin/node dist/cli.js backup
+ExecStartPost=/usr/bin/node dist/cli.js backup-verify latest

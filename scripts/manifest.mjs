@@ -39,6 +39,7 @@ const entries = [
   { name: "voice:red-check",windows: ["a"] },
   { name: "serve:check",windows: ["a"] },
   { name: "alert:probe",windows: ["a"] },
+  { name: "backup:check",windows: ["a"] },
   { name: "git check-ignore -v .env",command: "git",commandArgs: ["check-ignore", "-v", ".env"],windows: ["a"] },
   { name: "discover:query",windows: ["b"],live: true },
   { name: "live:alignment",windows: ["b"],live: true },

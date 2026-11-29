@@ -174,3 +174,22 @@ Evidence (probe from this host at 21:25Z, a throwaway key, one connection per re
 | relay.damus.io, nos.lol, relay.nostr.band, nostr.mom, relay.0xchat.com, relayable.org, wellorder, strfry.iris.to, hodl.ar, nostr.fmt.wiz.biz | no WebSocket upgrade from this host | not used |
 
 Quorum 3 of 4 survives the loss of any one relay. Replacing a relay: probe it (the probe is scratch tooling: connect, publish the three kinds with a throwaway key, read back, delete), edit BRIDGE_RELAYS and .env.example together, `npm run window:offline`, `npm run discover:publish` to republish the owner events to the new set, `npm run discover:query`, restart, and tell the zellous peer the new list.
+
+## 8. Backup and restore
+
+What is lost without a backup. data/bridge-seed.json (78 bytes) is the only source of every derived key: each Discord author's Zellous pubkey (discordMessageKey), the voice bridge key and the echo identities. Lose it and every bridged author gets a new identity on Zellous, so history stays attributed to pubkeys the bridge can no longer sign as. The ledger (data/bridge-ledger.jsonl) holds the room mapping and the idempotency keys; without it a start against two populated inventories can create duplicate Discord channels (the 174 channel incident). Before 2026-11-29 there was one copy of each and no procedure.
+
+What the backup holds (src/backup.ts, BACKUP_FILES and voice-bridge/): bridge-seed.json, bridge-ledger.jsonl, bridge-echoes.json, forum-map.json, voice-bridge-key.json, wireweave-storage.json, voice-evidence.json, voice-proof.json, discover-events.json, restart-count.json, relay-heal.json, snapshot-backup.json, cleanup-backup.json and the voice-bridge peer storage. It never holds .env (the Discord tokens and the owner key stay with the owner), logs (voice-diag.jsonl, tone-bursts.jsonl), compaction leftovers (*.pre-compact) or temp files. Each file is gzipped, checksummed (sha256 of the plain bytes in MANIFEST.json), written at mode 600 inside a mode 700 directory backups/<UTC timestamp>/ (ignored by git). Set BACKUP_PASSPHRASE to also encrypt every file with AES-256-GCM (scrypt key); the passphrase is read from the environment only and never logged. BACKUP_DIR (default ./backups next to data) and BACKUP_KEEP (default 7) tune the location and retention.
+
+| Command | What it does |
+|---|---|
+| npm run backup | writes the newest backup, prunes to BACKUP_KEEP, refuses to run without bridge-seed.json |
+| npm run backup:verify [-- <name or latest>] | decrypts, checks every checksum, parses every JSON file, loads the ledger in a scratch directory (record, room and message counts) and says whether the seed equals the live seed |
+| npm run backup:restore -- <name or latest> <new directory> | restores into a new or empty directory only; it never overwrites data/ |
+| npm run backup:check | a throwaway backup of the live data plus verify, in window A |
+
+Restore procedure (disaster, or moving hosts): stop the service (kill -TERM or the stop half of `npm run live:restart`); `npm run backup:verify -- <name>`; `npm run backup:restore -- <name> /path/to/new-data`; move the damaged data aside (`mv data data.damaged`), move the restored directory to data (mode 700), put the owner's .env back, `npm run live:restart`; then confirm /health rooms and messages equal the verify output, `npm run profile:witness` and `npm run discover:query`. Do not edit the restored files.
+
+Schedule. The repository cannot install a timer for you: deploy/zdb-backup.service and deploy/zdb-backup.timer (daily 04:15, backup then verify) are templates for systemd (adjust WorkingDirectory; copy to /etc/systemd/system; `systemctl enable --now zdb-backup.timer`), or use cron: `15 4 * * * cd /opt/zellous-discord && node dist/cli.js backup && node dist/cli.js backup-verify latest`. A backup on the same disk does not survive the disk: copy backups/ off the host (encrypted, with BACKUP_PASSPHRASE kept by the owner somewhere other than that host) at least weekly.
+
+Measured on the live data at 21:59Z on 2026-11-29: 14 files, 33.4 MB plain, 6.9 MB stored, verify read 74,741 ledger keys, 526 rooms, 415 messages and the seed matched; a restore to a scratch directory reproduced a byte-identical bridge-seed.json.
