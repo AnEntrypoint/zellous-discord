@@ -8,6 +8,7 @@ import { VoiceIdentityLedger } from "./identity.js";
 import { VoiceWorkerPool } from "./pool.js";
 import { emptyVoiceProof, mergeVoiceProof, voiceReadiness, type VoiceProof } from "./readiness.js";
 import { loadEvidence, saveEvidence, type VoiceEvidence } from "./evidence.js";
+import { chmodSync } from "node:fs";
 import { WeriftVoicePeer } from "./webrtc.js";
 import { OpusMixer } from "./mixer.js";
 import { ZellousVoiceBridge } from "./zellous.js";
@@ -175,6 +176,34 @@ export class VoiceReflection {
     if (!written) return;
     this.syncAudible();
     this.proof = { ...this.proof, frameCount: this.proof.frameCount + 1, zellousToDiscordFrames: this.proof.zellousToDiscordFrames + 1 };
+  }
+
+  private acceptedProof: { acceptedAt: string; marker: string } | null = null;
+
+  acceptedVoiceProof() {
+    return this.acceptedProof;
+  }
+
+  acceptProof(request: Record<string, unknown>, degraded: string[], status: string): { status: number; body: Record<string, unknown> } {
+    const marker = typeof request.marker === "string" && /^[A-Za-z0-9-]{8,64}$/.test(request.marker) ? request.marker : null;
+    if (!marker) return { status: 400, body: { accepted: false, reason: "MARKER_INVALID" } };
+    this.syncAudible();
+    const evidence = this.evidence();
+    const readiness = voiceReadiness(this.config, this.proof, this.discordPool.usableCount());
+    const refusals: string[] = [];
+    if (status !== "ok") refusals.push("STATUS_NOT_OK");
+    if (degraded.length > 0) refusals.push("DEGRADED_FEATURES");
+    if (!readiness.complete || evidence.source !== "live") refusals.push("LIVE_EVIDENCE_INCOMPLETE");
+    if (this.proof.discordToZellousAudible === 0) refusals.push("DISCORD_TO_ZELLOUS_SILENT");
+    if (this.proof.zellousToDiscordAudible === 0) refusals.push("ZELLOUS_TO_DISCORD_SILENT");
+    if (refusals.length > 0) return { status: 409, body: { accepted: false, reason: refusals } };
+    const acceptedAt = new Date().toISOString();
+    const record = { ...this.proof, marker, acceptedAt, windowMs: Number(request.windowMs ?? 0), toneHz: Number(request.toneHz ?? 0), probeRatio: typeof request.probeRatio === "number" ? request.probeRatio : null, hubIsBridge: this.zellousBridge.state().hubIsBridge };
+    const path = this.proofPath;
+    writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
+    chmodSync(path, 0o600);
+    this.acceptedProof = { acceptedAt, marker };
+    return { status: 200, body: { accepted: true, marker, acceptedAt } };
   }
 
   loadProof(): void {

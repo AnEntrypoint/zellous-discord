@@ -45,4 +45,4 @@ Open note: chat-exposed owner key rotation risk remains; the existing key is use
 
 | One-token voice readiness | npm run serve:check, npm run intent:guard, npm run live:voice, npm run voice:red-check | voiceTokenCount=1 reports VOICE_POOL_INSUFFICIENT rather than VOICE_POOL_ABSENT; voicePoolState=insufficient; voiceReflectionComplete=false; privilegedIntentsEnabled=false |
 
-| Final voice proof | npm run voice:proof, npm run voice:proof-red-check | Two distinct identities, real Opus frames in both directions, no mixed audio, health ok, voiceReflectionComplete=true, voiceTokenCount=2 and no degraded features |
+| Final voice proof | npm run voice:proof, npm run voice:proof-red-check | One live window with a Discord human and a Zellous human: health ok with no degraded feature, the verdict on live (not persisted) evidence, decoded audible audio growing in both directions and at the Discord player, the tone probe when VOICE_PROOF_TONE_HZ is set; the service re-checks its own state before accepting POST /voice-proof and persists data/voice-proof.json at mode 600 |
