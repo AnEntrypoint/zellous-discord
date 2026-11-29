@@ -6,6 +6,9 @@ import { readFileSync } from "node:fs";
 import { appendBounded, writeFileAtomic } from "../state-files.js";
 import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
+import type { WireAudioTrack, WireEvent, WireEventTarget, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
+
+type VoiceListener = (event: WireEvent<Record<string, unknown>>) => void;
 
 const PRESENCE_BURST_MS = [1000, 2000, 3000, 4500, 6500];
 
@@ -61,7 +64,7 @@ export interface ZellousVoiceState {
 }
 
 export class ZellousVoiceBridge {
-  private ww: any = null;
+  private ww: Wireweave | null = null;
   private channel: string | null = null;
   private chain: Promise<void> = Promise.resolve();
   private sequence = Math.floor(Math.random() * 60000);
@@ -72,16 +75,21 @@ export class ZellousVoiceBridge {
   private received = 0;
   private sequenceGaps = 0;
   private readonly lastSequence = new Map<string, number>();
-  private wiredVoice: any = null;
-  private readonly listeners: Array<{ target: any; name: string; handler: (event: any) => void }> = [];
+  private wiredVoice: WireVoice | null = null;
+  private readonly listeners: Array<{ target: WireEventTarget<Record<string, unknown>>; name: string; handler: VoiceListener }> = [];
+  private diagWriteFailures = 0;
 
-  private listen(target: any, name: string, handler: (event: any) => void): void {
+  get diagFailures(): number {
+    return this.diagWriteFailures;
+  }
+
+  private listen(target: WireEventTarget<Record<string, unknown>>, name: string, handler: VoiceListener): void {
     target.addEventListener(name, handler);
     this.listeners.push({ target, name, handler });
   }
 
   private unlisten(): void {
-    for (const entry of this.listeners) entry.target.removeEventListener?.(entry.name, entry.handler);
+    for (const entry of this.listeners) entry.target.removeEventListener(entry.name, entry.handler);
     this.listeners.length = 0;
   }
 
@@ -137,23 +145,23 @@ export class ZellousVoiceBridge {
 
   private diag(entry: Record<string, unknown>): void {
     if (!this.config.voiceDiag) return;
-    try { appendBounded(join(this.config.bridgeStateDir, "voice-diag.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n", DIAG_MAX_BYTES); } catch {}
+    try { appendBounded(join(this.config.bridgeStateDir, "voice-diag.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n", DIAG_MAX_BYTES); } catch { this.diagWriteFailures += 1; }
   }
 
-  private async collectStats(voice: any): Promise<void> {
+  private async collectStats(voice: WireVoice | undefined): Promise<void> {
     for (const [pubkey, entry] of voice?.peers?.entries?.() ?? []) {
       const pc = entry.pc ?? entry.connection;
       if (!pc || typeof pc.getStats !== "function") continue;
-      const summary: Record<string, unknown> = { peer: String(pubkey).slice(0, 8), connection: pc.connectionState, ice: pc.iceConnectionState, signaling: pc.signalingState, senders: pc.getSenders?.().length ?? null, transceivers: pc.getTransceivers?.().map((t: any) => String(t.direction) + "/" + String(t.currentDirection ?? "")) ?? null };
+      const summary: Record<string, unknown> = { peer: String(pubkey).slice(0, 8), connection: pc.connectionState, ice: pc.iceConnectionState, signaling: pc.signalingState, senders: pc.getSenders?.().length ?? null, transceivers: pc.getTransceivers?.().map((t) => String(t.direction) + "/" + String(t.currentDirection ?? "")) ?? null };
       try {
         const report = await pc.getStats();
-        const entries: any[] = typeof report.values === "function" ? [...report.values()] : [];
-        const types: Record<string, unknown[]> = {};
+        const entries: WireStat[] = typeof report.values === "function" ? [...report.values()] : [];
+        const types: Record<string, WireStat[]> = {};
         for (const stat of entries) (types[String(stat.type)] ||= []).push(stat);
-        const out = (types["outbound-rtp"] ?? []).map((s: any) => ({ ssrc: s.ssrc, kind: s.kind, packetsSent: s.packetsSent, bytesSent: s.bytesSent }));
-        const remoteIn = (types["remote-inbound-rtp"] ?? []).map((s: any) => ({ ssrc: s.ssrc, packetsLost: s.packetsLost, jitter: s.jitter, roundTripTime: s.roundTripTime, fractionLost: s.fractionLost }));
-        const inbound = (types["inbound-rtp"] ?? []).map((s: any) => ({ ssrc: s.ssrc, packetsReceived: s.packetsReceived, packetsLost: s.packetsLost }));
-        const pair = (types["candidate-pair"] ?? []).find((s: any) => s.state === "succeeded" || s.nominated) as any;
+        const out = (types["outbound-rtp"] ?? []).map((s) => ({ ssrc: s.ssrc, kind: s.kind, packetsSent: s.packetsSent, bytesSent: s.bytesSent }));
+        const remoteIn = (types["remote-inbound-rtp"] ?? []).map((s) => ({ ssrc: s.ssrc, packetsLost: s.packetsLost, jitter: s.jitter, roundTripTime: s.roundTripTime, fractionLost: s.fractionLost }));
+        const inbound = (types["inbound-rtp"] ?? []).map((s) => ({ ssrc: s.ssrc, packetsReceived: s.packetsReceived, packetsLost: s.packetsLost }));
+        const pair = (types["candidate-pair"] ?? []).find((s) => s.state === "succeeded" || s.nominated);
         Object.assign(summary, { outboundRtp: out, remoteInboundRtp: remoteIn, inboundRtp: inbound, pairState: pair?.state ?? null, pairRtt: pair?.currentRoundTripTime ?? null, statTypes: Object.keys(types) });
       } catch (error) { summary.statsError = error instanceof Error ? error.message : String(error); }
       this.lastStats[String(pubkey).slice(0, 8)] = summary;
@@ -161,15 +169,15 @@ export class ZellousVoiceBridge {
     }
   }
 
-  private startDiagnostics(voice: any): void {
+  private startDiagnostics(voice: WireVoice): void {
     if (!this.config.voiceDiag || this.diagTimer) return;
-    for (const name of ["hub-changed", "hub-lost", "peer-connect-failed", "peer-connected", "peer-left"]) this.listen(voice, name, (event: any) => this.diag({ k: name, detail: JSON.parse(JSON.stringify(event.detail ?? {}, (_key, value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 12 ? "[object]" : value)) }));
+    for (const name of ["hub-changed", "hub-lost", "peer-connect-failed", "peer-connected", "peer-left"]) this.listen(voice, name, (event) => this.diag({ k: name, detail: JSON.parse(JSON.stringify(event.detail ?? {}, (_key, value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 12 ? "[object]" : value)) }));
     let tick = 0;
     this.diagTimer = setInterval(() => {
       tick += 1;
-      const peers = [...(voice?.peers?.entries?.() ?? [])].map(([pk, entry]: [string, any]) => { const pc = entry.pc ?? entry.connection; return String(pk).slice(0, 8) + ":" + String(pc?.connectionState) + "/" + String(pc?.iceConnectionState) + "/" + String(pc?.signalingState); });
+      const peers = [...(voice?.peers?.entries?.() ?? [])].map(([pk, entry]) => { const pc = entry.pc ?? entry.connection; return String(pk).slice(0, 8) + ":" + String(pc?.connectionState) + "/" + String(pc?.iceConnectionState) + "/" + String(pc?.signalingState); });
       const key = String(voice?.sfu?.hub ?? "") + "|" + peers.join(",") + "|" + String(voice?.sfu?.hubAt ?? "");
-      if (key !== this.diagLast) { this.diagLast = key; this.diag({ k: "topology", hub: voice?.sfu?.hub ? String(voice.sfu.hub).slice(0, 8) : null, hubAt: voice?.sfu?.hubAt ?? null, peers, seen: [...(voice?.sfu?.seen?.entries?.() ?? [])].map(([pk, v]: [string, any]) => String(pk).slice(0, 8) + ":claim=" + String(v.claim ? String(v.claim).slice(0, 8) : null) + ":ageMs=" + String(Date.now() - v.at)) }); }
+      if (key !== this.diagLast) { this.diagLast = key; this.diag({ k: "topology", hub: voice?.sfu?.hub ? String(voice.sfu.hub).slice(0, 8) : null, hubAt: voice?.sfu?.hubAt ?? null, peers, seen: [...(voice?.sfu?.seen?.entries?.() ?? [])].map(([pk, v]) => String(pk).slice(0, 8) + ":claim=" + String(v.claim ? String(v.claim).slice(0, 8) : null) + ":ageMs=" + String(Date.now() - v.at)) }); }
       if (tick % 5 === 0) void this.collectStats(voice);
     }, 1000);
     this.diagTimer.unref();
@@ -188,13 +196,13 @@ export class ZellousVoiceBridge {
     return { sent: this.sent, received: this.received, sequenceGaps: this.sequenceGaps, keepalive: this.keepalive };
   }
 
-  private session(): any {
+  private session(): WireVoice {
     if (!this.ww) {
       this.ww = createNodeWireweave(this.config, { secretKey: voiceBridgeKey(this.config), stateSubdir: "voice-bridge", relays: this.config.nostrRelays });
     }
-    const onAudioTrack = (info: { peerPubkey: string; track: any }) => {
+    const onAudioTrack = (info: { peerPubkey: string; track: WireAudioTrack }) => {
       this.logger.info("zellous voice peer track", { peer: info.peerPubkey.slice(0, 8) });
-      info.track.onReceiveRtp.subscribe((packet: any) => {
+      info.track.onReceiveRtp.subscribe((packet) => {
         const payload: Buffer | undefined = packet?.payload;
         if (!payload || payload.length === 0) return;
         this.received += 1;
@@ -212,15 +220,15 @@ export class ZellousVoiceBridge {
     if (this.wiredVoice === voice) return voice;
     this.wiredVoice = voice;
     voice.setPttMode(false);
-    this.listen(voice, "dbg", (event: any) => {
+    this.listen(voice, "dbg", (event) => {
       const detail = event.detail ?? {};
       if (this.config.voiceDiag) this.diag({ k: "dbg", detail: JSON.parse(JSON.stringify(detail, (_key, value) => typeof value === "string" && value.length > 120 ? value.slice(0, 120) : value)) });
       if (detail.k === "ice" || detail.k === "connect" || detail.k === "answer-fail" || detail.k === "ice-add-fail" || detail.k === "signal-drop") this.logger.info("zellous voice dbg", { k: detail.k, state: detail.state ?? null, peer: detail.peer ?? null, err: detail.err ?? detail.why ?? null });
     });
-    this.listen(voice, "error", (event: any) => { this.logger.warn("zellous voice error", { message: String(event.detail?.message ?? "") }); });
+    this.listen(voice, "error", (event) => { this.logger.warn("zellous voice error", { message: String(event.detail?.message ?? "") }); });
     voice.createPeerConnection = (configuration: Record<string, unknown>) => {
-      const pc = new (globalThis as any).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0 });
-      const plain = (original: (...args: unknown[]) => Promise<any>) => async (...args: unknown[]) => { const description = await original.apply(pc, args); return { type: description.type, sdp: description.sdp }; };
+      const pc = new (globalThis as unknown as { RTCPeerConnection: new (configuration: Record<string, unknown>) => WirePeerConnection }).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0 });
+      const plain = (original: (...args: unknown[]) => Promise<{ type?: string; sdp?: string }>) => async (...args: unknown[]) => { const description = await original.apply(pc, args); return { type: description.type, sdp: description.sdp }; };
       pc.createOffer = plain(pc.createOffer);
       pc.createAnswer = plain(pc.createAnswer);
       return pc;
@@ -246,7 +254,7 @@ export class ZellousVoiceBridge {
     this.chain = this.chain.then(async () => {
       if (this.channel !== channelName) return;
       this.stopKeepalive();
-      await this.ww.voice.disconnect();
+      await this.ww?.voice?.disconnect();
       this.channel = null;
       this.lastSequence.clear();
       this.logger.info("zellous voice bridge left", { channel: channelName });

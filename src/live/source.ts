@@ -1,7 +1,7 @@
 import { discordRequestWithToken } from "../discord-rest.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { nip19 } from "nostr-tools";
+import { nip19, type Event } from "nostr-tools";
 import { finalizeEvent } from "nostr-tools/pure";
 import type { Config } from "../config.js";
 import { deriveSecretKey, discordIdentityKey, loadOrCreateSeed, publicKeyHex } from "../identity.js";
@@ -49,7 +49,7 @@ export function identityTags(name: string, avatarUrl: string | null = null): str
   return tags;
 }
 
-export function bridgedMessageEvent(secretKey: Uint8Array, root: string, content: string, name: string, avatarUrl: string | null, extraTags: string[][] = [], createdAt: number = Math.floor(Date.now() / 1000)): any {
+export function bridgedMessageEvent(secretKey: Uint8Array, root: string, content: string, name: string, avatarUrl: string | null, extraTags: string[][] = [], createdAt: number = Math.floor(Date.now() / 1000)): Event {
   const tags: string[][] = [["e", root, "", "root"], ["t", BRIDGE_TAG], attributionTag(name), ...identityTags(name, avatarUrl), ...extraTags];
   return finalizeEvent({ kind: 42, created_at: createdAt, tags, content }, secretKey);
 }
@@ -100,7 +100,7 @@ export function discordMessagePubkey(config: Config, userId: string): string {
   return publicKeyHex(discordMessageKey(config, userId));
 }
 
-export function discordProfileEvent(secretKey: Uint8Array, username: string, avatarUrl: string | null = null): any {
+export function discordProfileEvent(secretKey: Uint8Array, username: string, avatarUrl: string | null = null): Event {
   const body: Record<string, string> = { name: username, display_name: username };
   if (avatarUrl && avatarUrl.startsWith("https://")) body.picture = avatarUrl;
   return finalizeEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify(body) }, secretKey);

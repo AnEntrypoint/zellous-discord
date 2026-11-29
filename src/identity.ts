@@ -20,7 +20,7 @@ export function deriveSecretKey(seed: Uint8Array, identity: string): Uint8Array 
   for (let counter = 0; counter < 256; counter += 1) {
     const digest = createHmac("sha256", seed).update(identity + ":" + String(counter)).digest();
     const candidate = new Uint8Array(digest);
-    try { getPublicKey(candidate); return candidate; } catch {}
+    try { getPublicKey(candidate); return candidate; } catch { continue; }
   }
   throw new Error("could not derive a valid secp256k1 secret");
 }

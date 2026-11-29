@@ -9,8 +9,21 @@ export interface CompactionResult {
   backup: string;
 }
 
+interface EntityPayload {
+  room?: { roomId?: unknown };
+  message?: { messageId?: unknown };
+  presence?: { userId?: unknown };
+  profile?: { userId?: unknown };
+  voice?: { voiceId?: unknown };
+  worker?: { workerId?: unknown };
+  identityKey?: unknown;
+  pubkey?: unknown;
+  source?: unknown;
+  version?: unknown;
+}
+
 function entityKeys(record: LedgerRecord): string[] {
-  const payload = record.payload as Record<string, any>;
+  const payload = record.payload as EntityPayload;
   const keys: string[] = [];
   if (payload.room) keys.push("room:" + String(payload.room.roomId));
   if (payload.message) keys.push("message:" + String(payload.message.messageId));

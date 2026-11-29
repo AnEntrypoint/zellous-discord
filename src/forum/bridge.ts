@@ -1,3 +1,4 @@
+import type { Event, Filter } from "nostr-tools";
 import { discordRequest } from "../adapters/discord.js";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
@@ -8,8 +9,8 @@ import { buildForumPost, buildForumReply, forumRoots, isBridgeEvent, postRootOf,
 import type { ForumStore } from "./store.js";
 
 export interface ForumPool {
-  publish(event: any): unknown;
-  subscribe(id: string, filters: any[], onEvent: (event: any) => void, onEose?: () => void): unknown;
+  publish(event: Event): unknown;
+  subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: () => void): unknown;
   unsubscribe?(id: string): unknown;
 }
 
@@ -39,7 +40,7 @@ export class ForumBridge {
   private timer: NodeJS.Timeout | null = null;
   private polling = false;
   private readonly inflight = new Set<string>();
-  private readonly waiting = new Map<string, any[]>();
+  private readonly waiting = new Map<string, Event[]>();
   private readonly subscriptions: string[] = [];
   private readonly profiles: ProfileResolver;
 
@@ -160,11 +161,11 @@ export class ForumBridge {
     return mirrored;
   }
 
-  private authorOf(event: any): string {
+  private authorOf(event: Event): string {
     return parseAttribution(event.tags ?? []) ?? liveClientAuthor(String(event.pubkey));
   }
 
-  async onZellousPost(event: any): Promise<void> {
+  async onZellousPost(event: Event): Promise<void> {
     const id = String(event.id);
     if (isBridgeEvent(event) || this.inflight.has(id) || this.store.threadForPost(id)) return;
     if (Number(event.created_at) < Math.floor(this.store.startedAt() / 1000) - 60) return;
@@ -188,7 +189,7 @@ export class ForumBridge {
     }
   }
 
-  async onZellousReply(event: any): Promise<void> {
+  async onZellousReply(event: Event): Promise<void> {
     const id = String(event.id);
     if (isBridgeEvent(event) || this.inflight.has(id) || this.store.replyMirrored(id)) return;
     const target = replyTargetOf(event);

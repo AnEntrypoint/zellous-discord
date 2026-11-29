@@ -204,10 +204,26 @@ export function roomToZellousChannel(room: RoomRecord): Record<string, unknown> 
   };
 }
 
-export function mapGatewayMessageToDiscordLike(message: any): DiscordMessageLike {
-  const attachments = Array.from(message.attachments?.values?.() ?? []).map(function(item: any) { return { url: String(item.url ?? ""), content_type: String(item.contentType ?? ""), size: Number(item.size ?? 0), filename: String(item.name ?? ""), width: item.width ?? null, height: item.height ?? null }; });
-  const mentions = Array.from(message.mentions?.users?.values?.() ?? []).map(function(user: any) { return String(user.id); });
-  const reactions = Array.from(message.reactions?.cache?.values?.() ?? []).map(function(item: any) { return { emoji: String(item.emoji?.name ?? item.emoji?.id ?? ""), userId: "", createdAt: Number(message.createdTimestamp ?? Date.now()) }; });
+export interface GatewayMessageLike {
+  id?: string;
+  nonce?: string | number | null;
+  content?: string | null;
+  channelId?: string;
+  channel?: { id?: string } | null;
+  author?: { id?: string; username?: string; globalName?: string | null; global_name?: string | null; avatar?: string | null } | null;
+  member?: { nickname?: string | null; nick?: string | null; avatar?: string | null } | null;
+  attachments?: { values(): Iterable<{ url?: string; contentType?: string | null; size?: number; name?: string | null; width?: number | null; height?: number | null }> } | null;
+  mentions?: { users?: { values(): Iterable<{ id?: string }> } | null } | null;
+  reactions?: { cache?: { values(): Iterable<{ emoji?: { name?: string | null; id?: string | null } | null }> } | null } | null;
+  createdTimestamp?: number;
+  editedTimestamp?: number | null;
+  reference?: { messageId?: string | null } | null;
+}
+
+export function mapGatewayMessageToDiscordLike(message: GatewayMessageLike): DiscordMessageLike {
+  const attachments = Array.from(message.attachments?.values() ?? []).map(function(item) { return { url: String(item.url ?? ""), content_type: String(item.contentType ?? ""), size: Number(item.size ?? 0), filename: String(item.name ?? ""), width: item.width ?? null, height: item.height ?? null }; });
+  const mentions = Array.from(message.mentions?.users?.values() ?? []).map(function(user) { return String(user.id); });
+  const reactions = Array.from(message.reactions?.cache?.values() ?? []).map(function(item) { return { emoji: String(item.emoji?.name ?? item.emoji?.id ?? ""), userId: "", createdAt: Number(message.createdTimestamp ?? Date.now()) }; });
   return {
     id: String(message.id),
     content: String(message.content ?? ""),

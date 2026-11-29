@@ -74,7 +74,7 @@ export async function publishRoomSnapshot(config: Config, serverId: string): Pro
   const tags = [["d", dtag("channels", serverId)]];
   useWebSocketImplementation(globalThis.WebSocket);
   const pool = new SimplePool({ enableReconnect: true });
-  const previous = await pool.get(config.nostrRelays, { kinds: [30078], authors: [ownerPubkey], "#d": [dtag("channels", serverId)] } as any, { maxWait: 8000 });
+  const previous = await pool.get(config.nostrRelays, { kinds: [30078], authors: [ownerPubkey], "#d": [dtag("channels", serverId)] }, { maxWait: 8000 });
   const previousChannels = previous ? parseChannelState(String(previous.content)).channels.length : 0;
   const published = await publishEvent(pool, config, content, tags, secretKey, previous?.created_at ?? 0);
   pool.destroy();

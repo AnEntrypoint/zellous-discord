@@ -34,6 +34,7 @@ export class OpusMixer {
   private timer: NodeJS.Timeout | null = null;
   private packetsIn = 0;
   private framesOut = 0;
+  verifyFailures = 0;
   private audiblePacketsIn = 0;
   private audibleFramesOut = 0;
   private peakRmsOut = 0;
@@ -119,7 +120,7 @@ export class OpusMixer {
       if (realActive > 0 && Math.sqrt(realSquares / real.length) >= AUDIBLE_RMS && rms >= AUDIBLE_RMS) this.audibleFramesOut += 1;
       if (realActive < active) this.syntheticFramesOut += 1;
       if (rms > this.peakRmsOut) this.peakRmsOut = rms;
-    } catch {}
+    } catch { this.verifyFailures += 1; }
     this.emit(packet, active, realActive);
   }
 

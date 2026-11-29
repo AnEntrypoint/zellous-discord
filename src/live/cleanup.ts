@@ -1,7 +1,7 @@
 import { discordFetch } from "../discord-rest.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SimplePool } from "nostr-tools";
+import { SimplePool, type Event, type Filter } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent } from "nostr-tools/pure";
 import type { Config } from "../config.js";
@@ -105,7 +105,7 @@ export function assertBridgeDuplicates(canonical: DiscordChannelLike[], duplicat
   }
 }
 
-async function discordRequest(config: Config, method: string, path: string, body?: unknown): Promise<any> {
+async function discordRequest(config: Config, method: string, path: string, body?: unknown): Promise<unknown> {
   const response = await discordFetch(config.discordToken.reveal(), method, path, body);
   if (response.status === 204 || response.status === 404) return {};
   if (!response.ok) {
@@ -119,21 +119,21 @@ export async function rawChannels(config: Config): Promise<DiscordChannelLike[]>
   return await discordRequest(config, "GET", "/guilds/" + config.discordGuildId + "/channels") as DiscordChannelLike[];
 }
 
-function snapshotFilter(serverId: string, owner: string): any {
+function snapshotFilter(serverId: string, owner: string): Filter {
   return { kinds: [30078], authors: [owner], "#d": [dtag("channels", serverId)], limit: 1000 };
 }
 
-export async function relaySnapshotEvents(config: Config, serverId: string): Promise<any[]> {
+export async function relaySnapshotEvents(config: Config, serverId: string): Promise<Event[]> {
   useWebSocketImplementation(globalThis.WebSocket);
   const pool = new SimplePool({ enableReconnect: true });
   try {
-    return await pool.querySync(config.nostrRelays, snapshotFilter(serverId, ownerHex(config)), { maxWait: 10000 }) as any[];
+    return await pool.querySync(config.nostrRelays, snapshotFilter(serverId, ownerHex(config)), { maxWait: 10000 });
   } finally {
     pool.destroy();
   }
 }
 
-async function publishEvent(config: Config, pool: SimplePool, event: any): Promise<number> {
+async function publishEvent(config: Config, pool: SimplePool, event: Event): Promise<number> {
   const settled = await Promise.allSettled(pool.publish(config.nostrRelays, event));
   return settled.filter(function(entry) { return entry.status === "fulfilled"; }).length;
 }
@@ -188,7 +188,7 @@ export async function cleanupDuplicateChannels(config: Config, serverId: string)
   const pool = new SimplePool({ enableReconnect: true });
   let publishedSnapshotAccepted = 0;
   const deletionEventIds: string[] = [];
-  let afterEvents: any[] = [];
+  let afterEvents: Event[] = [];
   try {
     publishedSnapshotAccepted = await publishEvent(config, pool, publishedSnapshotEvent);
     const deletionTargets = beforeEvents.filter(function(event) { return event.id !== publishedSnapshotEvent.id; });
@@ -199,7 +199,7 @@ export async function cleanupDuplicateChannels(config: Config, serverId: string)
       deletionEventIds.push(deletionEvent.id);
       await publishEvent(config, pool, deletionEvent);
     }
-    afterEvents = await pool.querySync(config.nostrRelays, snapshotFilter(serverId, owner), { maxWait: 10000 }) as any[];
+    afterEvents = await pool.querySync(config.nostrRelays, snapshotFilter(serverId, owner), { maxWait: 10000 });
   } finally {
     pool.destroy();
   }

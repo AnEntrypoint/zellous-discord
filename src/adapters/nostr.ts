@@ -1,3 +1,5 @@
+import type { Event, Filter } from "nostr-tools";
+import type { Wireweave, WireDetail, WirePool } from "../wireweave-types.js";
 import { createCanonicalEvent } from "../canonical.js";
 import { channelHash } from "../nostr.js";
 import { finalizeEvent } from "nostr-tools/pure";
@@ -15,7 +17,7 @@ import { bridgedMessageEvent, BRIDGE_TAG, channelRoot, discordMessageKey, discor
 
 export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
-  private readonly ww: any;
+  private readonly ww: Wireweave;
   private listeners: Array<() => void> = [];
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore) {
@@ -24,7 +26,7 @@ export class NostrAdapter implements BridgeAdapter {
     void this.ww.servers.switchTo(this.serverId);
   }
 
-  get pool(): any {
+  get pool(): WirePool {
     return this.ww.pool;
   }
 
@@ -48,7 +50,7 @@ export class NostrAdapter implements BridgeAdapter {
     const room = event.payload.room as RoomRecord | undefined;
     if (event.operation === "room.create" || event.operation === "room.upsert") {
       if (room) {
-        const existing = (this.ww.channels.channels ?? []).find((channel: any) => channel.id === room.zellousId || channel.name === room.name);
+        const existing = (this.ww.channels.channels ?? []).find((channel) => channel.id === room.zellousId || channel.name === room.name);
         if (existing) await this.ww.channels.update(existing.id, roomToZellousChannel({ ...room, zellousId: existing.id }));
         else await this.ww.channels.create(room.name, room.type, room.categoryId ?? "general", { parentChannelId: room.parentId, ...roomToZellousChannel(room) });
       }
@@ -82,13 +84,13 @@ export class NostrAdapter implements BridgeAdapter {
   }
 
   async subscribe(handler: (event: CanonicalEvent) => Promise<void>): Promise<() => Promise<void>> {
-    const attach = (target: any, name: string, make: (detail: any) => CanonicalEvent) => {
-      const listener = async (event: any) => { await handler(make(event.detail ?? event)); };
+    const attach = (target: Wireweave["channels"] | Wireweave["chat"] | Wireweave["presence"] | Wireweave["reactions"], name: string, make: (detail: WireDetail) => CanonicalEvent) => {
+      const listener = async (event: { detail?: WireDetail }) => { await handler(make(event.detail ?? (event as WireDetail))); };
       target.addEventListener(name, listener);
       this.listeners.push(() => target.removeEventListener(name, listener));
     };
     attach(this.ww.channels, "updated", (detail) => this.roomEvent(detail, "room.upsert"));
-    this.ww.pool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: any) => { void handler(this.messageEvent(event, "message.create")); });
+    this.ww.pool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: Event) => { void handler(this.messageEvent(event, "message.create")); });
     attach(this.ww.chat, "typing", (detail) => this.sideEvent("message.typing", detail));
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
     attach(this.ww.reactions, "updated", (detail) => this.sideEvent("message.reaction", detail));
@@ -132,7 +134,7 @@ export class NostrAdapter implements BridgeAdapter {
         return;
       }
       const byDTag = new Map(rooms.map((room) => ["zellous-voice:" + room.roomId, room]));
-      this.ww.pool.subscribe("zdb-voice-" + this.serverId, [{ kinds: [30078], "#d": [...byDTag.keys()], since: Math.floor(Date.now() / 1000) - 60 }], (event: any) => {
+      this.ww.pool.subscribe("zdb-voice-" + this.serverId, [{ kinds: [30078], "#d": [...byDTag.keys()], since: Math.floor(Date.now() / 1000) - 60 }], (event: Event) => {
         const dTag = (event.tags ?? []).find((tag: string[]) => tag[0] === "d")?.[1];
         const room = byDTag.get(String(dTag));
         if (!room) return;
@@ -154,8 +156,8 @@ export class NostrAdapter implements BridgeAdapter {
     this.ww.pool.disconnect();
   }
 
-  private roomEvent(detail: any, operation: "room.upsert"): CanonicalEvent {
-    const channel = (detail.channels ?? [])[0] as ZellousChannelLike | undefined;
+  private roomEvent(detail: WireDetail, operation: "room.upsert"): CanonicalEvent {
+    const channel = (detail.channels ?? [])[0];
     const room = channel ? mapZellousChannelToRoom(channel, this.serverId, this.config.discordGuildId) : null;
     return createCanonicalEvent({
       schemaVersion: 1,
@@ -172,13 +174,13 @@ export class NostrAdapter implements BridgeAdapter {
     });
   }
 
-  private chatFilters(): any[] {
+  private chatFilters(): Filter[] {
     const roots = [...rootChannelMap(this.serverId, this.mapping).keys()];
     return [{ kinds: [42], "#e": roots, limit: 200 }];
   }
 
-  private messageEvent(detail: any, operation: "message.create"): CanonicalEvent {
-    const raw = detail.message ?? detail.list?.at?.(-1) ?? detail;
+  private messageEvent(detail: WireDetail, operation: "message.create"): CanonicalEvent {
+    const raw = detail.message ?? detail.list?.at(-1) ?? detail;
     const eventId = String(raw.id ?? "messages");
     const tags = (raw.tags ?? []) as string[][];
     const target = resolveZellousMessage(tags, rootChannelMap(this.serverId, this.mapping), String(raw.pubkey ?? ""));
@@ -254,7 +256,7 @@ export class NostrAdapter implements BridgeAdapter {
 
   private readonly publishedProfiles = new Map<string, { key: string; at: number }>();
 
-  private profileIfChanged(userId: string, secretKey: Uint8Array, username: string, avatarUrl: string | null): any | null {
+  private profileIfChanged(userId: string, secretKey: Uint8Array, username: string, avatarUrl: string | null): Event | null {
     const key = username + "|" + String(avatarUrl ?? "");
     const last = this.publishedProfiles.get(userId);
     if (last && last.key === key && Date.now() - last.at < 30 * 60 * 1000) return null;
@@ -267,7 +269,7 @@ export class NostrAdapter implements BridgeAdapter {
     if (event) await this.ww.pool.publish(event);
   }
 
-  private sideEvent(operation: "message.typing" | "presence.update" | "message.reaction", detail: any): CanonicalEvent {
+  private sideEvent(operation: "message.typing" | "presence.update" | "message.reaction", detail: WireDetail): CanonicalEvent {
     return createCanonicalEvent({
       schemaVersion: 1,
       source: this.source,

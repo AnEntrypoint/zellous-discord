@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Filter } from "nostr-tools";
 
 export const NOSTR_KINDS = {
   server: 34550,
@@ -32,8 +33,8 @@ export function nostrTemplate(kind: number, tags: string[][], content: string): 
   return { kind, created_at: replaceableTimestamp(), tags, content };
 }
 
-export function channelStateFilter(serverId: string, author?: string): Record<string, unknown> {
-  const filter: Record<string, unknown> = { kinds: [NOSTR_KINDS.channels], "#d": [dtag("channels", serverId)] };
+export function channelStateFilter(serverId: string, author?: string): Filter {
+  const filter: Filter = { kinds: [NOSTR_KINDS.channels], "#d": [dtag("channels", serverId)] };
   if (author) filter.authors = [author];
   return filter;
 }
