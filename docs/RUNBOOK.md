@@ -98,3 +98,16 @@ Isolating a layer without a second human:
 - `npm run voice:witness` (watches both directions for a window), `npm run voice:rail-witness` (bridge visible in the live rail) and `npm run voice:proof` with VOICE_PROOF_WAIT_MS (waits for a speaking Discord human).
 
 Health reading degraded with VOICE_FRAMES_UNPROVEN right after a restart, with nobody speaking, is not silence: persisted evidence lasts 30 minutes and live counters start at zero.
+
+## 6. Bridged message tags the client reads
+
+The tag names are defined by wireweave, not by this repository: commit 9608f42 (src/chat.js, `_noteBridgeIdentity`) introduced zdb-name and zdb-avatar next to the older zdb-bridge and zdb-user: tags, and they are unchanged at the pinned live commit 5a0e181 (verified by reading chat.js and account.js at that commit). The zellous client renders them since its commit 31e2072. A bridged kind 42 must carry:
+
+| Tag | Value | Client rule |
+|---|---|---|
+| ["t","zdb-bridge"] | marker | the client only reads identity tags on events with this tag |
+| ["zdb-name", name] | server nickname, else global name, else username | trimmed, first 64 characters; wins over kind 0 |
+| ["zdb-avatar", url] | guild avatar, else user avatar, else Discord default | must match the client's image rule (https URL of 3 to 1900 characters without whitespace, quotes, angle brackets, parentheses or backslash, or a data:image URI), otherwise dropped |
+| ["t","zdb-user:"+encodeURIComponent(name)] | legacy name | used only when zdb-name is absent |
+
+`npm run tag:witness` proves this against the live relays: it posts a marker as the bot, reads the client's tag names and image rule from wireweave at the pinned commit, queries every configured relay for the bridged kind 42, and fails unless each copy carries the bridge tag, the server display name in zdb-name, the Discord avatar URL in zdb-avatar (accepted by the client's image rule) and the legacy tag, signed by the derived Discord author key. Its self-test runs in window A. If a wireweave pin change renames a tag, the witness reads the new names and fails until src/live/source.ts follows.

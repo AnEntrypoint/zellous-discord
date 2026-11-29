@@ -15,13 +15,13 @@ const windows = {
     npm("cleanup:red-check", "--", "--self-test"), npm("channel-root:red-check", "--", "--self-test"),
     npm("text:red-check", "--", "--self-test"), npm("voice:red-check", "--", "--self-test"),
     npm("live:restart", "--", "--self-test"), npm("ui:marker-red-check", "--", "--self-test"),
-    npm("voice:bridge", "--", "--self-test"), npm("voice:witness", "--", "--self-test"), npm("voice:proof", "--", "--self-test"), npm("voice:rail-witness", "--", "--self-test"), npm("restart:resume", "--", "--self-test"), npm("voice:proof-red-check", "--", "--self-test"), npm("attribution:witness", "--", "--self-test"), npm("profile:witness", "--", "--self-test"), npm("forum:witness", "--", "--self-test"), npm("relay:heal", "--", "--self-test"), npm("discover:query", "--", "--self-test"),
+    npm("voice:bridge", "--", "--self-test"), npm("voice:witness", "--", "--self-test"), npm("voice:proof", "--", "--self-test"), npm("voice:rail-witness", "--", "--self-test"), npm("restart:resume", "--", "--self-test"), npm("voice:proof-red-check", "--", "--self-test"), npm("attribution:witness", "--", "--self-test"), npm("profile:witness", "--", "--self-test"), npm("tag:witness", "--", "--self-test"), npm("forum:witness", "--", "--self-test"), npm("relay:heal", "--", "--self-test"), npm("discover:query", "--", "--self-test"),
     npm("secret:scan"), npm("secret:red-check"),
     ["npm", ["audit", "--omit=dev", "--audit-level=high"]]
   ],
   b: [
     npm("discover:query"), npm("live:alignment"), npm("source:truth"), npm("source:red-check"), npm("presence:red-check"),
-    npm("snapshot:reconcile"), npm("live:inventory"), npm("snapshot:red-check"), npm("channel-root:red-check"), npm("cleanup:red-check"), npm("attribution:witness"), npm("profile:witness"), npm("forum:witness"), npm("restart:resume"), npm("text:marker"), npm("text:red-check"), npm("ui:marker"), npm("ui:marker-red-check"), npm("serve:check")
+    npm("snapshot:reconcile"), npm("live:inventory"), npm("snapshot:red-check"), npm("channel-root:red-check"), npm("cleanup:red-check"), npm("attribution:witness"), npm("profile:witness"), npm("tag:witness"), npm("forum:witness"), npm("restart:resume"), npm("text:marker"), npm("text:red-check"), npm("ui:marker"), npm("ui:marker-red-check"), npm("serve:check")
   ]
 };
 windows.a = [...windows.offline, npm("voice:red-check"), npm("serve:check"), ["git", ["check-ignore", "-v", ".env"]]];
