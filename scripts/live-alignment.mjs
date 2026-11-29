@@ -58,7 +58,7 @@ function assertNoStaleLivePin(files) {
   const lock = readFileSync("package-lock.json", "utf8");
   assert(lock.indexOf(previousLivePin) < 0, "stale previous live pin in package-lock.json");
   for (const [file, text] of files) {
-    if (allowedPreviousPinFiles.has(file)) continue;
+    if (allowedPreviousPinFiles.has(file) || file.startsWith("docs/archive/")) continue;
     assert(text.indexOf(previousLivePin) < 0, "stale previous live pin in " + file);
   }
 }
@@ -70,7 +70,7 @@ function assertLiveArtifacts(indexText, bridgeText) {
 
 function assertNoStaleDevPin(files) {
   for (const [file, text] of files) {
-    if (allowedDevPinFiles.has(file)) continue;
+    if (allowedDevPinFiles.has(file) || file.startsWith("docs/archive/")) continue;
     assert(text.indexOf(devPin) < 0, "stale development pin in " + file);
   }
 }

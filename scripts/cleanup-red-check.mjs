@@ -33,11 +33,11 @@ async function main() {
   const healthResponse = await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(10000) });
   assert.equal(healthResponse.status, 200, "health endpoint unavailable");
   const health = await healthResponse.json();
-  assert.ok(health.status === "ok" || health.status === "degraded", "health status missing");
+  assert.ok(["ok", "degraded", "degraded-idle"].includes(health.status), "health status missing");
   assert.equal(health.ownerHex, owner, "health owner mismatch");
   assert.equal(health.serverId, serverId, "health server id mismatch");
   assert.ok(Array.isArray(health.degradedFeatures), "degraded features missing");
-  assert.equal(health.degradedFeatures.length > 0, health.status === "degraded", "degraded features hidden or status inconsistent with them");
+  assert.equal(health.degradedFeatures.length > 0, health.status !== "ok", "degraded features hidden or status inconsistent with them");
   const text = JSON.stringify({ health });
   assert.equal(findSecretPattern(text), null, "token or private key value in output");
   const after = await cleanupState(config, serverId);

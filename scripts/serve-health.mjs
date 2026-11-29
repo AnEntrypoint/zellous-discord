@@ -36,7 +36,7 @@ if (!response) {
 const health = await response.json();
 const expectedConfig = loadConfigFromEnvFile(".env", { ...process.env, DISCORD_PRIVILEGED_INTENTS: "false", HEALTH_PORT: String(port) });
 assert.equal(response.status, 200);
-assert.ok(health.status === "ok" || health.status === "degraded");
+assert.ok(["ok", "degraded", "degraded-idle"].includes(health.status));
 assert.equal(health.privilegedIntentsEnabled, expectedConfig.privilegedIntentsEnabled, "privileged-intent source of truth mismatch");
 assert.equal(health.gatewayIntents.includes("32768"), expectedConfig.privilegedIntentsEnabled, "gateway intent mismatch");
 for (const feature of ["message-content", "presence", "member-list"]) assert.ok(health.degradedFeatures.includes(feature), "hidden privileged-intent failure");
@@ -53,14 +53,16 @@ if (readiness.complete) {
   assert.equal(health.voiceReflectionComplete, true);
   assert.equal(health.degradedFeatures.length, 0);
 } else {
-  assert.equal(health.status, "degraded");
+  assert.ok(["degraded", "degraded-idle"].includes(health.status));
   assert.equal(health.voiceReflectionComplete, false);
   assert.ok(health.degradedFeatures.includes("per-user-voice-reflection"));
 }
+assert.ok(["idle", "active", "broken", "unavailable"].includes(health.voiceActivity.state), "voiceActivity missing");
+assert.ok(Array.isArray(health.alerts));
 const metricsResponse = await fetch("http://127.0.0.1:" + String(port) + "/metrics", { signal: AbortSignal.timeout(5000) });
 assert.equal(metricsResponse.status, 200);
 const metricsText = await metricsResponse.text();
-for (const name of ["zdb_log_info_total", "zdb_bridge_uptime_seconds", "zdb_ledger_messages", "zdb_voice_frames_discord_to_zellous_total", "zdb_voice_frames_zellous_to_discord_total", "zdb_voice_rtp_received_total"]) assert.ok(metricsText.includes(name + " "), "metrics missing " + name);
+for (const name of ["zdb_log_info_total", "zdb_bridge_uptime_seconds", "zdb_ledger_messages", "zdb_voice_frames_discord_to_zellous_total", "zdb_voice_frames_zellous_to_discord_total", "zdb_voice_rtp_received_total", "zdb_voice_idle", "zdb_voice_broken", "zdb_alerts_firing"]) assert.ok(metricsText.includes(name + " "), "metrics missing " + name);
 assert.equal(findSecretPattern(metricsText), null);
 assert.equal((await fetch("http://127.0.0.1:" + String(port) + "/ready", { signal: AbortSignal.timeout(5000) })).status, 200);
 assert.equal(findSecretPattern(output), null);

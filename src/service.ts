@@ -1,3 +1,5 @@
+import { AlertEngine, ALERT_RULES } from "./alerts.js";
+import { healthStatus, type VoiceActivity } from "./voice/activity.js";
 import { recordStart } from "./restarts.js";
 import { join } from "node:path";
 import { loadConfigFromEnvFile } from "./config.js";
@@ -34,6 +36,8 @@ export class BridgeService {
   private voice: VoiceReflection | null = null;
   private forum: ForumBridge | null = null;
   private stopping = false;
+  private readonly alerts = new AlertEngine();
+  private alertTimer: NodeJS.Timeout | null = null;
 
   async start(): Promise<void> {
     const config = loadConfigFromEnvFile();
@@ -75,6 +79,8 @@ export class BridgeService {
       return this.voice.acceptProof(body, snapshot.degradedFeatures as string[], String(snapshot.status));
     }, { host: config.healthHost, authToken: config.healthAuthToken?.reveal() ?? null, ready: () => this.readyState(), metricsText: () => this.metricsText() });
     await this.health.start();
+    this.alertTimer = setInterval(() => this.alertTick(), 30000);
+    this.alertTimer.unref();
     phase("health listening");
     const shutdown = () => { void this.stop().finally(() => setTimeout(() => process.exit(0), 100)); };
     process.once("SIGTERM", shutdown);
@@ -92,6 +98,7 @@ export class BridgeService {
       try { await Promise.race([work(), new Promise((resolve) => setTimeout(resolve, STOP_STEP_CAP_MS).unref())]); } catch (error) { this.logger?.warn("bridge service stop step failed", { name, message: error instanceof Error ? error.message : String(error) }); }
       this.logger?.info("bridge service stop step", { name, ms: Date.now() - begun, sinceStopMs: Date.now() - stopStart });
     };
+    if (this.alertTimer) { clearInterval(this.alertTimer); this.alertTimer = null; }
     this.forum?.stop();
     await Promise.all([
       step("health", this.health ? () => this.health!.stop() : null),
@@ -110,16 +117,31 @@ export class BridgeService {
     await this.start();
   }
 
-  metricsText(): string {
+  private metricValues(): MetricSample[] {
     const state = this.ledger?.getState();
-    const samples: MetricSample[] = [
+    const alertSamples: MetricSample[] = ALERT_RULES.map((rule) => ({ name: "alert." + rule.name, value: this.alerts.firing().includes(rule.name) ? 1 : 0, kind: "gauge" as const }));
+    return [
       ...this.metrics.samples(),
       ...(this.voice ? this.voice.metricSamples() : []),
+      ...alertSamples,
+      { name: "alerts.firing", value: this.alerts.firing().length, kind: "gauge" },
       { name: "bridge.uptime_seconds", value: Math.floor(process.uptime()), kind: "gauge" },
       { name: "ledger.rooms", value: state?.rooms.size ?? 0, kind: "gauge" },
       { name: "ledger.messages", value: state?.messages.size ?? 0, kind: "gauge" }
     ];
-    return renderPrometheus(samples);
+  }
+
+  private alertTick(): void {
+    const values: Record<string, number> = {};
+    for (const sample of this.metricValues()) values[sample.name] = sample.value;
+    this.alerts.record({ at: Date.now(), values });
+    const transition = this.alerts.evaluate(Date.now());
+    for (const name of transition.opened) this.logger?.warn("alert firing", { alert: name, severity: this.alerts.rule(name)?.severity, describe: this.alerts.rule(name)?.describe });
+    for (const name of transition.resolved) this.logger?.info("alert resolved", { alert: name });
+  }
+
+  metricsText(): string {
+    return renderPrometheus(this.metricValues());
   }
 
   readyState(): { ready: boolean; reason?: string } {
@@ -132,8 +154,9 @@ export class BridgeService {
     const state = this.ledger?.getState();
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
     const features = this.config ? degradedFeatures(this.config, readiness ?? undefined) : ["uninitialized"];
+    const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
-      status: this.stopping ? "stopping" : features.length > 0 ? "degraded" : "ok",
+      status: healthStatus(features, activity, this.stopping),
       ownerHex: this.config ? ownerHex(this.config) : null,
       serverId: this.config ? resolveServerId(this.config) : null,
       privilegedIntentsEnabled: this.config?.privilegedIntentsEnabled ?? false,
@@ -143,6 +166,8 @@ export class BridgeService {
       voicePoolState: readiness?.voicePoolState ?? "absent",
       voiceReflectionComplete: readiness?.voiceReflectionComplete ?? false,
       voiceReadinessReason: readiness?.reason ?? "VOICE_UNINITIALIZED",
+      voiceActivity: activity,
+      alerts: this.alerts.firing(),
       voiceIdentityCount: readiness?.identityCount ?? 0,
       voiceFrameCount: readiness?.frameCount ?? 0,
       voiceDiscordToZellousFrames: this.voice ? this.voice.liveProofState().discordToZellousFrames : 0,

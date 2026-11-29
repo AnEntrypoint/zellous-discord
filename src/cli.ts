@@ -36,6 +36,15 @@ async function main(): Promise<void> {
     if (!result.ok) process.exitCode = 1;
     return;
   }
+  if (command === "alerts") {
+    const { config } = resolvedIdentity();
+    const response = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(10000) });
+    const health = await response.json() as { status?: string; alerts?: string[]; voiceActivity?: { state?: string; reason?: string } };
+    const alerts = health.alerts ?? [];
+    console.log(JSON.stringify({ status: health.status, alerts, voiceActivity: health.voiceActivity }));
+    if (alerts.length > 0 || health.status === "degraded" || health.status === "stopping") process.exitCode = 1;
+    return;
+  }
   if (command === "ledger-compact") {
     const { config } = resolvedIdentity();
     const live = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(3000) }).then(() => true, () => false);

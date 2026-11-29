@@ -8,6 +8,7 @@ import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { discordMessageKey, liveClientAuthor, visibleDiscordContent } from "../dist/live/source.js";
 import { channelRoot } from "../dist/live/source.js";
 import { findSecretPattern } from "../dist/redaction.js";
+import { hintFromMember, profileFromParts } from "../dist/live/profile.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
 
@@ -90,7 +91,8 @@ async function main() {
   const zReply = "zdb-forum-z-reply-" + tag;
   const created = await rest("POST", "/channels/" + forum.id + "/threads", { name: dTitle, message: { content: "zdb-forum-d-body-" + tag, allowed_mentions: { parse: [] } } });
   const botUser = await rest("GET", "/users/@me");
-  const dUsername = String(botUser.global_name || botUser.username);
+  const botMember = await rest("GET", "/guilds/" + config.discordGuildId + "/members/" + String(botUser.id));
+  const dUsername = profileFromParts(config.discordGuildId, String(botUser.id), hintFromMember(botMember)).name;
   await rest("POST", "/channels/" + created.id + "/messages", { content: dReply, allowed_mentions: { parse: [] } });
   const cleanup = { threads: [created.id], deleteEvents: [] };
   try {
