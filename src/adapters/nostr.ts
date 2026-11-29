@@ -1,3 +1,4 @@
+import { Metrics } from "../observability.js";
 import type { Event, Filter } from "nostr-tools";
 import type { Wireweave, WireDetail, WirePool } from "../wireweave-types.js";
 import { createCanonicalEvent } from "../canonical.js";
@@ -22,8 +23,24 @@ export class NostrAdapter implements BridgeAdapter {
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore) {
     this.ww = createNodeWireweave(config);
+    this.ww.pool.addEventListener("publish-status", (event) => this.countPublish(event.detail));
+    this.ww.pool.addEventListener("rate-limited", () => this.metrics.increment("relay.publish.rate_limited"));
     this.ww.channels.load(this.serverId, () => {});
     void this.ww.servers.switchTo(this.serverId);
+  }
+
+  metrics: Metrics = new Metrics();
+
+  private countPublish(detail: unknown): void {
+    const status = detail as { state?: string; failed?: number; failures?: Array<{ url?: string; reason?: string }> } | null;
+    if (!status) return;
+    if (status.state === "sent") this.metrics.increment("relay.publish.sent");
+    if (status.state === "failed") this.metrics.increment("relay.publish.failed");
+    const failed = Number(status.failed ?? 0);
+    if (failed > 0) {
+      this.metrics.increment("relay.publish.relay_failures", failed);
+      this.logger.warn("relay publish failure", { state: status.state, failures: (status.failures ?? []).map((item) => ({ url: item.url, reason: String(item.reason ?? "").slice(0, 80) })) });
+    }
   }
 
   get pool(): WirePool {

@@ -46,3 +46,17 @@ test("/voice-proof without a configured token accepts loopback peers only", asyn
   assert.equal((await fetch(base + "/voice-proof", { method: "POST", body: "{}" })).status, 200);
   await server.stop();
 });
+
+test("/metrics serves Prometheus text to loopback and demands the token when one is set", async () => {
+  const open = await boot({ metricsText: () => "zdb_x_total 1\n" });
+  const text = await fetch(open.base + "/metrics");
+  assert.equal(text.status, 200);
+  assert.match(String(text.headers.get("content-type")), /text\/plain/);
+  assert.equal(await text.text(), "zdb_x_total 1\n");
+  assert.equal((await fetch(open.base + "/metrics.json")).status, 200);
+  await open.server.stop();
+  const closed = await boot({ authToken: "metrics-token-value", metricsText: () => "zdb_x_total 1\n" });
+  assert.equal((await fetch(closed.base + "/metrics")).status, 401);
+  assert.equal((await fetch(closed.base + "/metrics", { headers: { authorization: "Bearer metrics-token-value" } })).status, 200);
+  await closed.server.stop();
+});

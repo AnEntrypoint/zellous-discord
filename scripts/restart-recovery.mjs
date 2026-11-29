@@ -5,7 +5,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function start() {
   const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
-    env: { ...process.env, ZDBRIDGE_MOCK: "1", HEALTH_PORT: "0" },
+    env: { ...process.env, ZDBRIDGE_PROBE: "1", ZDBRIDGE_MOCK: "1", HEALTH_PORT: "0" },
     stdio: ["ignore", "pipe", "pipe"]
   });
   child.stdout.on("data", () => {});

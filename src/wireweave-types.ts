@@ -26,6 +26,8 @@ export interface WireEventTarget<D = WireDetail> {
 }
 
 export interface WirePool {
+  addEventListener(name: string, listener: (event: { detail?: unknown }) => void): void;
+  removeEventListener(name: string, listener: (event: { detail?: unknown }) => void): void;
   publish(event: Event): unknown;
   subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: () => void): unknown;
   unsubscribe?(id: string): unknown;

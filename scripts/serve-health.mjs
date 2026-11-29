@@ -14,7 +14,7 @@ function findSecretPatternName(value) {
 
 const port = 8790;
 const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
-  env: { ...process.env, HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
+  env: { ...process.env, ZDBRIDGE_PROBE: "1", HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
   stdio: ["ignore", "pipe", "pipe"]
 });
 
@@ -57,6 +57,12 @@ if (readiness.complete) {
   assert.equal(health.voiceReflectionComplete, false);
   assert.ok(health.degradedFeatures.includes("per-user-voice-reflection"));
 }
+const metricsResponse = await fetch("http://127.0.0.1:" + String(port) + "/metrics", { signal: AbortSignal.timeout(5000) });
+assert.equal(metricsResponse.status, 200);
+const metricsText = await metricsResponse.text();
+for (const name of ["zdb_log_info_total", "zdb_bridge_uptime_seconds", "zdb_ledger_messages", "zdb_voice_frames_discord_to_zellous_total", "zdb_voice_frames_zellous_to_discord_total", "zdb_voice_rtp_received_total"]) assert.ok(metricsText.includes(name + " "), "metrics missing " + name);
+assert.equal(findSecretPattern(metricsText), null);
+assert.equal((await fetch("http://127.0.0.1:" + String(port) + "/ready", { signal: AbortSignal.timeout(5000) })).status, 200);
 assert.equal(findSecretPattern(output), null);
 
 const pid = child.pid;

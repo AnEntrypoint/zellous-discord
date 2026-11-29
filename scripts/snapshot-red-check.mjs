@@ -44,7 +44,7 @@ async function main() {
   const before = ids(await discordInventory(config));
   const port = 8794;
   const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
-    env: { ...process.env, HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
+    env: { ...process.env, ZDBRIDGE_PROBE: "1", HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
     stdio: ["ignore", "pipe", "pipe"]
   });
   process.on("exit", function() { try { if (child.exitCode === null) child.kill("SIGKILL"); } catch {} });

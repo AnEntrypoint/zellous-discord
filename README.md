@@ -20,4 +20,4 @@ npm run window:a is the offline gate (CI runs the same list); npm run window:b i
 
 ## References
 
-docs/PROTOCOL.md is the cross-system contract, docs/RESEARCH.md the pinned source and live API facts, docs/LIVE_PIN_DIFF.md the live pin history, docs/PROFILE_CONTRACT.md what the client renders for Discord authors, docs/OPERATOR_RUNBOOK.md the operator procedures.
+docs/PROTOCOL.md is the cross-system contract, docs/RESEARCH.md the pinned source and live API facts, docs/LIVE_PIN_DIFF.md the live pin history, docs/PROFILE_CONTRACT.md what the client renders for Discord authors, docs/RUNBOOK.md what to do when operating or debugging the live service (endpoints, metrics, restart, ledger compaction, key rotation, silent voice), docs/OPERATOR_RUNBOOK.md the credential and proof procedures.
