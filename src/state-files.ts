@@ -1,8 +1,9 @@
-import { chmodSync, closeSync, existsSync, fstatSync, openSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fchmodSync, fstatSync, openSync, renameSync, writeFileSync, writeSync } from "node:fs";
 
 export function appendBounded(path: string, line: string, maxBytes: number): void {
   const fd = openSync(path, "a", 0o600);
   try {
+    fchmodSync(fd, 0o600);
     if (fstatSync(fd).size + Buffer.byteLength(line) > maxBytes) {
       closeSync(fd);
       renameSync(path, path + ".1");
