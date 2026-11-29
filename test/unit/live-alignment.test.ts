@@ -5,7 +5,7 @@ import { DEVELOPMENT_WIREWEAVE_PIN, LIVE_DEFAULT_RELAYS, LIVE_WIREWEAVE_PIN } fr
 import { VOICE_FIELDS } from "../../src/contract.js";
 
 test("Stage 5 uses the live Pages pin and four-relay default", () => {
-  assert.equal(LIVE_WIREWEAVE_PIN, "94cf9e01edc041ca4cbf3819f604d4cb989174f3");
+  assert.equal(LIVE_WIREWEAVE_PIN, "0c9387536695cf4740925badc321280ea0b3026d");
   assert.equal(DEVELOPMENT_WIREWEAVE_PIN, "4508d66ff4cd3fde31959cc8b998810f367be321");
   assert.deepEqual(LIVE_DEFAULT_RELAYS, ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nos.lol", "wss://relay.snort.social"]);
 });
