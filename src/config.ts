@@ -8,13 +8,20 @@ export const LIVE_PAGES_URL = "https://anentrypoint.github.io/zellous/";
 export const OWNER_NPUB = "npub1nz90wez9p4cj3csw35csqnhmw9lazz4l6709wgjyvkrrmq2xsugsx4cz42";
 export const OWNER_HEX = "988af764450d7128e20e8d31004efb717fd10abfd79e57224465863d81468711";
 export const REQUIRED_SERVER_ID = OWNER_HEX + ":discord-367741339393327104";
-export const LIVE_DEFAULT_RELAYS = [
+export const CLIENT_DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.primal.net",
   "wss://nos.lol",
   "wss://relay.snort.social"
 ];
-export const DEFAULT_RELAYS = LIVE_DEFAULT_RELAYS;
+export const BRIDGE_RELAYS = [
+  "wss://relay.primal.net",
+  "wss://relay.snort.social",
+  "wss://relay.nostr.net",
+  "wss://nostr.sathoarder.com"
+];
+export const BRIDGE_RELAY_QUORUM = 3;
+export const DEFAULT_RELAYS = BRIDGE_RELAYS;
 
 export class SecretString {
   private readonly value: string;
@@ -82,7 +89,7 @@ const schema = z.object({
   VOICE_TEST_TONE_BURST_MS: z.coerce.number().min(20).max(5000).default(2000),
   VOICE_TEST_TONE_INTERVAL_MS: z.coerce.number().min(5000).max(3600000).default(10000),
   DISCORD_GUILD_ID: z.string().regex(/^[0-9]{17,20}$/).default("367741339393327104"),
-  NOSTR_RELAYS: z.string().default(LIVE_DEFAULT_RELAYS.join(",")),
+  NOSTR_RELAYS: z.string().default(BRIDGE_RELAYS.join(",")),
   ZELLOUS_RELAYS: z.string().default(""),
   ZELLOUS_SERVER_ID: z.string().default("auto"),
   ZELLOUS_SERVER_D_TAG: z.string().min(1).default("discord-367741339393327104"),
@@ -126,12 +133,12 @@ function parseRelays(value: string): string[] {
 }
 
 function selectedRelays(parsed: { NOSTR_RELAYS: string; ZELLOUS_RELAYS: string }): { value: string; source: string } {
-  const live = LIVE_DEFAULT_RELAYS.join(",");
+  const live = BRIDGE_RELAYS.join(",");
   const override = parsed.ZELLOUS_RELAYS.trim();
   if (override) return { value: override, source: "ZELLOUS_RELAYS" };
   const legacy = parsed.NOSTR_RELAYS.trim();
   if (legacy && legacy !== live) return { value: legacy, source: "NOSTR_RELAYS" };
-  return { value: live, source: "live-pages-default" };
+  return { value: live, source: "bridge-relay-set" };
 }
 
 function parseVoiceTokens(pool: string, environment: Record<string, string>): SecretString[] {

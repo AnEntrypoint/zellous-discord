@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
-import { loadConfigFromEnvFile } from "../dist/config.js";
+import { BRIDGE_RELAY_QUORUM, loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { dtag } from "../dist/nostr.js";
 
-const quorum = 2;
+const quorum = BRIDGE_RELAY_QUORUM;
 
 export function judge(rows, relayCount) {
   const failures = [];
@@ -20,11 +20,12 @@ export function judge(rows, relayCount) {
 
 function selfTest() {
   const owner = "o";
-  const good = { label: "a", owner, owners: [owner, owner], relays: ["r1", "r2"], missing: ["r3"] };
-  assert.deepEqual(judge([good], 3).failures, []);
-  assert.equal(judge([good], 3).warnings.length, 1);
-  assert.equal(judge([{ ...good, relays: ["r1"] }], 3).failures.length, 1, "below quorum did not fail");
-  assert.equal(judge([{ ...good, owners: [owner, "x"] }], 3).failures.length, 1, "a non-owner signature did not fail");
+  const good = { label: "a", owner, owners: [owner, owner, owner], relays: ["r1", "r2", "r3"], missing: ["r4"] };
+  assert.equal(quorum, 3);
+  assert.deepEqual(judge([good], 4).failures, []);
+  assert.equal(judge([good], 4).warnings.length, 1);
+  assert.equal(judge([{ ...good, relays: ["r1", "r2"] }], 4).failures.length, 1, "below quorum did not fail");
+  assert.equal(judge([{ ...good, owners: [owner, owner, "x"] }], 4).failures.length, 1, "a non-owner signature did not fail");
   console.log("RELAY_QUERY_SELF_TEST_PASS cases=4");
 }
 

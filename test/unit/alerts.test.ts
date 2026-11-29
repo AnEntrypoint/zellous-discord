@@ -44,3 +44,9 @@ test("a broken blip shorter than a minute does not alert", () => {
   feed(engine, [[0, { "voice.broken": 0 }], [20, { "voice.broken": 1 }], [40, { "voice.broken": 1 }], [60, { "voice.broken": 0 }]]);
   assert.deepEqual(engine.evaluate(start + 60000).firing, []);
 });
+
+test("a counter that does not exist until its first event still opens the alert (found by the live probe)", () => {
+  const engine = new AlertEngine();
+  feed(engine, [[0, { "log.info": 3 }], [30, { "log.info": 4, "log.error": 1 }]]);
+  assert.deepEqual(engine.evaluate(start + 30000).opened, ["log_errors"]);
+});

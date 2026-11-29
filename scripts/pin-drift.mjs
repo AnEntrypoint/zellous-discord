@@ -29,13 +29,17 @@ function selfTest() {
   if (drift(a, b).ok) throw new Error("drift must fail");
   if (!drift(a, b).message.includes("pin:follow -- " + a)) throw new Error("message must name the fix");
   if (drift(null, b).ok || drift(a, null).ok) throw new Error("missing pin must fail");
-  console.log("PIN_DRIFT_SELF_TEST_PASS cases=7");
+  if (!drift("0".repeat(40), b).message.includes("0".repeat(40))) throw new Error("simulated drift must name the sha");
+  console.log("PIN_DRIFT_SELF_TEST_PASS cases=8");
 }
 
 async function main() {
   const response = await fetch(index, { signal: AbortSignal.timeout(30000), headers: { "cache-control": "no-cache" } });
   if (!response.ok) throw new Error("live Pages index answered " + String(response.status));
-  const result = drift(extractPin(await response.text()), pinnedIn(readFileSync("src/config.ts", "utf8")));
+  const simulated = Boolean(process.env.PIN_DRIFT_SIMULATE);
+  const live = simulated ? "0".repeat(40) : extractPin(await response.text());
+  const result = drift(live, pinnedIn(readFileSync("src/config.ts", "utf8")));
+  if (simulated) result.message = "SIMULATED DRY RUN (no real drift): " + result.message;
   console.log((result.ok ? "PIN_DRIFT_OK " : "PIN_DRIFT_FAIL ") + result.message);
   process.exitCode = result.ok ? 0 : 1;
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { loadConfig, loadConfigFromEnvFile, LIVE_DEFAULT_RELAYS, LIVE_WIREWEAVE_PIN, OWNER_HEX, REQUIRED_SERVER_ID } from "../dist/config.js";
+import { loadConfig, loadConfigFromEnvFile, BRIDGE_RELAYS, LIVE_WIREWEAVE_PIN, OWNER_HEX, REQUIRED_SERVER_ID } from "../dist/config.js";
 
 const base = {
   DISCORD_TOKEN: "control-token",
@@ -8,8 +8,8 @@ const base = {
 };
 
 const config = loadConfig(base);
-assert.deepEqual(config.nostrRelays, LIVE_DEFAULT_RELAYS);
-assert.equal(config.relaySource, "live-pages-default");
+assert.deepEqual(config.nostrRelays, BRIDGE_RELAYS);
+assert.equal(config.relaySource, "bridge-relay-set");
 assert.equal(config.privilegedIntentsEnabled, false);
 const hosted = Boolean(process.env.CI);
 if (!hosted) {
@@ -28,4 +28,4 @@ assert.equal(override.relaySource, "ZELLOUS_RELAYS");
 const privileged = loadConfig({ ...base, DISCORD_PRIVILEGED_INTENTS: "true" });
 assert.equal(privileged.privilegedIntentsEnabled, true);
 
-console.log("CONFIG_CHECK_PASS liveRelays=4 overrideRelays=2 defaultPrivilegedOptIn=false livePrivilegedOptIn=" + (hosted ? "skipped" : "true") + " voiceTokenCount=" + (hosted ? "skipped" : "2"));
+console.log("CONFIG_CHECK_PASS relays=4 overrideRelays=2 defaultPrivilegedOptIn=false livePrivilegedOptIn=" + (hosted ? "skipped" : "true") + " voiceTokenCount=" + (hosted ? "skipped" : "2"));

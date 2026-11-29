@@ -6,7 +6,6 @@ const livePin = "2096f21199e47bcbd3baee2de40d12f8aa583a62";
 const previousLivePin = "37418739a320537d26bb9908dba372691d22f2a2";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
 const liveRelays = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nos.lol", "wss://relay.snort.social"];
-const liveRelayText = liveRelays.join(",");
 const pagesIndex = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
 const pagesBridge = "https://anentrypoint.github.io/zellous/js/wireweave-bridge.js";
 const changedFiles = ["src/hub-liveness.js","src/lane-analyser.js","src/lane-host.js","src/lane-worker.js","src/modules/voice-thread.js","src/servers.js","src/unread.js","src/vad/clip-filter.js","src/vad/detector.js","src/vad/index.js","src/vad/rnnoise-loader.js","src/vad/stream-tap.js","src/voice-thread-audio.js","src/voice.js"];
@@ -84,10 +83,22 @@ function assertLivePin(files) {
   assert(files.get("docs/LIVE_PIN_DIFF.md").indexOf(livePin) >= 0, "diff document missing live pin");
 }
 
+function extractBridgeRelays(configText) {
+  const match = /export const BRIDGE_RELAYS = \[([^\]]*)\]/.exec(configText);
+  assert(match, "config names no BRIDGE_RELAYS");
+  return [...match[1].matchAll(/"(wss:\/\/[^"]+)"/g)].map(function(item) { return item[1]; });
+}
+
 function assertRelayDefault(files) {
   const env = files.get(".env.example");
   const config = files.get("src/config.ts");
-  assert(env.indexOf("NOSTR_RELAYS=" + liveRelayText) >= 0, "env example missing live relay default");
+  const bridgeRelays = extractBridgeRelays(config);
+  assert(bridgeRelays.length >= 4, "bridge relay set has fewer than four relays");
+  assert(bridgeRelays.filter(function(relay) { return liveRelays.includes(relay); }).length >= 2, "the live client shares fewer than two relays with the bridge, so it cannot see bridge events");
+  assert(env.indexOf("NOSTR_RELAYS=" + bridgeRelays.join(",")) >= 0, "env example missing the bridge relay set");
+  const clientOnly = liveRelays.filter(function(relay) { return !bridgeRelays.includes(relay); });
+  const bridgeOnly = bridgeRelays.filter(function(relay) { return !liveRelays.includes(relay); });
+  if (clientOnly.length + bridgeOnly.length > 0) console.log("RELAY_ALIGNMENT_NOTE client defaults not in the bridge set: " + clientOnly.join(",") + "; bridge relays not in the client defaults: " + bridgeOnly.join(","));
   assert(env.indexOf("ZELLOUS_RELAYS=") >= 0, "env example missing ZELLOUS_RELAYS");
   assert(config.indexOf("ZELLOUS_RELAYS") >= 0, "config missing ZELLOUS_RELAYS");
   for (const relay of liveRelays) assert(config.indexOf(relay) >= 0, "config missing live relay " + relay);

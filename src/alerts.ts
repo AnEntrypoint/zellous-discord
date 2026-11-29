@@ -13,9 +13,9 @@ export interface AlertRule {
 const MINUTE = 60000;
 
 function delta(history: AlertSample[], now: number, key: string, windowMs: number): number {
-  const recent = history.filter((sample) => now - sample.at <= windowMs && key in sample.values);
+  const recent = history.filter((sample) => now - sample.at <= windowMs);
   if (recent.length < 2) return 0;
-  return recent[recent.length - 1].values[key] - recent[0].values[key];
+  return (recent[recent.length - 1].values[key] ?? 0) - (recent[0].values[key] ?? 0);
 }
 
 function steady(history: AlertSample[], now: number, key: string, forMs: number): boolean {

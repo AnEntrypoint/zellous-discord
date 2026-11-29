@@ -149,3 +149,28 @@ The tag names are defined by wireweave, not by this repository: commit 9608f42 (
 | ["t","zdb-user:"+encodeURIComponent(name)] | legacy name | used only when zdb-name is absent |
 
 `npm run tag:witness` proves this against the live relays: it posts a marker as the bot, reads the client's tag names and image rule from wireweave at the pinned commit, queries every configured relay for the bridged kind 42, and fails unless each copy carries the bridge tag, the server display name in zdb-name, the Discord avatar URL in zdb-avatar (accepted by the client's image rule) and the legacy tag, signed by the derived Discord author key. Its self-test runs in window A. If a wireweave pin change renames a tag, the witness reads the new names and fails until src/live/source.ts follows.
+
+## 7. Relay set
+
+One list in src/config.ts, BRIDGE_RELAYS, is the bridge relay set: the sync adapters, the voice bridge, the Discover publisher (publishOwnerBundle), the witnesses and the relay checks all read config.nostrRelays, which defaults to it (override with ZELLOUS_RELAYS). BRIDGE_RELAY_QUORUM is 3: every owner-signed event (kind 34550 server, kind 30078 listing, roles and channel snapshot) must be on at least three of the four relays (npm run discover:query). CLIENT_DEFAULT_RELAYS is what the live Pages client currently defaults to; scripts/live-alignment.mjs requires the two lists to share at least two relays so the client can see bridge events, and prints RELAY_ALIGNMENT_NOTE for the difference.
+
+Set chosen on 2026-11-29: wss://relay.primal.net, wss://relay.snort.social, wss://relay.nostr.net, wss://nostr.sathoarder.com. For the zellous client defaults use exactly this list in this order.
+
+Evidence (probe from this host at 21:25Z, a throwaway key, one connection per relay publishing a kind 34550, a kind 30078 and a kind 42 event, reading them back by id, then deleting them with kind 5; three rounds 20 seconds apart on the finalists):
+
+| Relay | Connect | Kinds 34550, 30078, 42 accepted and read back | Verdict |
+|---|---|---|---|
+| relay.snort.social | 131 to 389 ms | 3 of 3 rounds | keep |
+| relay.nostr.net | 149 to 357 ms | 3 of 3 rounds | add |
+| nostr.sathoarder.com | 74 to 108 ms | 3 of 3 rounds | add |
+| relay.primal.net | 485 ms, then timed out in rounds 2 and 3 | accepted when it connected | keep (asked), the least reliable from this host: it explains the occasional missed discover:query, which now retries once |
+| nostr-01.yakihonne.com | 528 to 595 ms | 3 of 3 rounds | reserve |
+| relay.nostr.wirednet.jp | 825 to 846 ms | 3 of 3 rounds | reserve |
+| relay.noswhere.com | 108 to 176 ms | accepted, not read back | not used |
+| offchain.pub, nostr.bitcoiner.social | connect | kind 42 refused (web of trust), others accepted | not used |
+| relay.coinos.io | connect | kinds 42 and 34550 blocked | not used |
+| nostr.wine, nostr.land, nostrplebs, einundzwanzig | connect | paid or NIP-05 only | not used |
+| nostr.oxtr.dev | connect | write error (storage) | not used |
+| relay.damus.io, nos.lol, relay.nostr.band, nostr.mom, relay.0xchat.com, relayable.org, wellorder, strfry.iris.to, hodl.ar, nostr.fmt.wiz.biz | no WebSocket upgrade from this host | not used |
+
+Quorum 3 of 4 survives the loss of any one relay. Replacing a relay: probe it (the probe is scratch tooling: connect, publish the three kinds with a throwaway key, read back, delete), edit BRIDGE_RELAYS and .env.example together, `npm run window:offline`, `npm run discover:publish` to republish the owner events to the new set, `npm run discover:query`, restart, and tell the zellous peer the new list.

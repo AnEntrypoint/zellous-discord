@@ -79,7 +79,8 @@ export class BridgeService {
       return this.voice.acceptProof(body, snapshot.degradedFeatures as string[], String(snapshot.status));
     }, { host: config.healthHost, authToken: config.healthAuthToken?.reveal() ?? null, ready: () => this.readyState(), metricsText: () => this.metricsText() });
     await this.health.start();
-    this.alertTimer = setInterval(() => this.alertTick(), 30000);
+    this.alertTimer = setInterval(() => this.alertTick(), Number(process.env.ALERT_TICK_MS ?? 30000));
+    if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "error-log") setTimeout(() => this.logger?.error("probe fault injected", { fault: "error-log" }), 2000).unref();
     this.alertTimer.unref();
     phase("health listening");
     const shutdown = () => { void this.stop().finally(() => setTimeout(() => process.exit(0), 100)); };
