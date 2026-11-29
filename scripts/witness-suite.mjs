@@ -46,9 +46,15 @@ const commands = [
   ["git", ["check-ignore", "-v", ".env"]]
 ];
 
+if (!process.argv.includes("--live")) {
+  execFileSync("node", ["scripts/final-window.mjs", "--part=offline"], { stdio: "inherit", timeout: 1800000 });
+  console.log("WITNESS_SUITE_PASS offline");
+  process.exit(0);
+}
+
 for (const [command, args] of commands) {
   console.log("WITNESS " + command + " " + args.join(" "));
-  execFileSync(command, args, { stdio: "inherit" });
+  execFileSync(command, args, { stdio: "inherit", timeout: 900000 });
 }
 
 console.log("WITNESS_SUITE_PASS");

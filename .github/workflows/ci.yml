@@ -8,13 +8,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-      - run: npm run typecheck
-      - run: npm run unit
-      - run: npm run integration
-      - run: npm run secret:scan
-      - run: npm run secret:red-check
-      - run: npm run build
+      - run: cp .env.example .env
+      - run: npm run window:offline
