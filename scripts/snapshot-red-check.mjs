@@ -61,7 +61,7 @@ async function main() {
   assert.equal(health.status, "degraded");
   assert.equal(health.privilegedIntentsEnabled, false);
   const carried = loadEvidence(config.bridgeStateDir);
-  assert.equal(health.voiceReflectionComplete, voiceReadiness(config, mergeVoiceProof(emptyVoiceProof(), carried ? carried.proof : null)).complete);
+  assert.equal(health.voiceReflectionComplete, voiceReadiness(loadConfigFromEnvFile(".env", { ...process.env, DISCORD_PRIVILEGED_INTENTS: "false", HEALTH_PORT: String(port) }), mergeVoiceProof(emptyVoiceProof(), carried ? carried.proof : null)).complete);
   assert.equal(findSecretPattern(output), null);
   const pid = child.pid;
   child.kill("SIGTERM");
