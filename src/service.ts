@@ -18,6 +18,8 @@ import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
 import type { Config } from "./config.js";
 
+const STOP_STEP_CAP_MS = 6000;
+
 export class BridgeService {
   private readonly metrics = new Metrics();
   private logger: Logger | null = null;
@@ -43,8 +45,11 @@ export class BridgeService {
     this.ledger = new Ledger(join(config.bridgeStateDir, "bridge-ledger.jsonl"));
     const mapping = new MappingStore(this.ledger);
     this.echo = new BridgeEchoStore(config.bridgeStateDir);
+    const startedAt = Date.now();
+    const phase = (step: string) => this.logger?.info("bridge service start step", { step, sinceStartMs: Date.now() - startedAt });
     this.voice = new VoiceReflection(resolvedConfig, serverId, this.logger, (discordId: string) => mapping.allRooms().find((room) => room.discordId === discordId && room.type === "voice")?.name ?? null);
-    await this.voice.start();
+    void this.voice.start();
+    phase("voice constructed");
     if (process.env.ZDBRIDGE_MOCK === "1") {
       this.discord = new MockAdapter("discord", serverId, config.discordGuildId);
       this.zellous = new MockAdapter("zellous", serverId, config.discordGuildId);
@@ -54,6 +59,7 @@ export class BridgeService {
     }
     this.engine = new SyncEngine(this.discord, this.zellous, this.ledger, mapping, this.logger, this.voice!);
     await this.engine.start();
+    phase("engine started");
     if (this.zellous instanceof NostrAdapter) {
       this.forum = new ForumBridge(resolvedConfig, serverId, this.logger, this.zellous.pool, () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir));
       this.forum.start();
@@ -65,7 +71,8 @@ export class BridgeService {
       return this.voice.acceptProof(body, snapshot.degradedFeatures as string[], String(snapshot.status));
     });
     await this.health.start();
-    const shutdown = () => { void this.stop(); };
+    phase("health listening");
+    const shutdown = () => { void this.stop().finally(() => setTimeout(() => process.exit(0), 100)); };
     process.once("SIGTERM", shutdown);
     process.once("SIGINT", shutdown);
     this.logger.info("bridge service started", { guildId: config.discordGuildId, serverId, owner, mock: process.env.ZDBRIDGE_MOCK === "1" });
@@ -74,12 +81,21 @@ export class BridgeService {
   async stop(): Promise<void> {
     if (this.stopping) return;
     this.stopping = true;
-    if (this.health) await this.health.stop();
-    if (this.engine) await this.engine.stop();
-    if (this.discord) await this.discord.close();
-    if (this.zellous) await this.zellous.close();
+    const stopStart = Date.now();
+    const step = async (name: string, work: (() => Promise<unknown>) | null): Promise<void> => {
+      if (!work) return;
+      const begun = Date.now();
+      try { await Promise.race([work(), new Promise((resolve) => setTimeout(resolve, STOP_STEP_CAP_MS).unref())]); } catch (error) { this.logger?.warn("bridge service stop step failed", { name, message: error instanceof Error ? error.message : String(error) }); }
+      this.logger?.info("bridge service stop step", { name, ms: Date.now() - begun, sinceStopMs: Date.now() - stopStart });
+    };
     this.forum?.stop();
-    if (this.voice) await this.voice.stop();
+    await Promise.all([
+      step("health", this.health ? () => this.health!.stop() : null),
+      step("voice", this.voice ? () => this.voice!.stop() : null),
+      step("engine", this.engine ? () => this.engine!.stop() : null),
+      step("discord", this.discord ? () => this.discord!.close() : null),
+      step("zellous", this.zellous ? () => this.zellous!.close() : null)
+    ]);
     this.metrics.set("service.started", 0);
     this.logger?.info("bridge service stopped");
   }
