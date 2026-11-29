@@ -226,6 +226,10 @@ export class VoiceReflection {
   loadProof(): void {
     this.proof = emptyVoiceProof();
     this.carried = loadEvidence(this.config.bridgeStateDir);
+    try {
+      const stored = JSON.parse(readFileSync(this.proofPath, "utf8")) as { marker?: unknown; acceptedAt?: unknown };
+      if (typeof stored.marker === "string" && typeof stored.acceptedAt === "string") this.acceptedProof = { marker: stored.marker, acceptedAt: stored.acceptedAt };
+    } catch { this.acceptedProof = null; }
   }
 
   private effectiveProof(): VoiceProof {
