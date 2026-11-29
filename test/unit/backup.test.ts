@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { backupNames, createBackup, readBackup, restoreBackup, verifyBackup } from "../../src/backup.js";
+import { backupNames, backupStatus, createBackup, readBackup, restoreBackup, runBackupCycle, verifyBackup } from "../../src/backup.js";
 import { Ledger } from "../../src/ledger.js";
 
 function state(): string {
@@ -86,4 +86,31 @@ test("pruning keeps the newest N backups and never the partial directory", () =>
   for (let day = 1; day <= 4; day += 1) createBackup(dir, out, { keep: 2, now: new Date("2026-11-0" + String(day) + "T10:00:00Z") });
   assert.deepEqual(backupNames(out), ["20261104T100000Z", "20261103T100000Z"]);
   assert.ok(!readdirSync(out).some((name) => name.endsWith(".partial")));
+});
+
+test("a backup cycle restores into scratch, compares the seed, records last-run.json and keeps 14 by default", () => {
+  const dir = state();
+  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  for (let day = 10; day <= 26; day += 1) createBackup(dir, out, { keep: 99, now: new Date("2026-11-" + String(day) + "T10:00:00Z") });
+  const now = new Date("2026-11-29T04:15:00Z");
+  const cycle = runBackupCycle(dir, out, { now });
+  assert.equal(cycle.ok, true);
+  assert.equal(cycle.seedIdentical, true);
+  assert.equal(cycle.restoredFiles, cycle.files);
+  assert.equal(cycle.kept, 14);
+  assert.equal(cycle.pruned.length, 4);
+  assert.equal(backupStatus(out, now.getTime() + 3600 * 1000).ageSeconds, 3600);
+  assert.equal(backupStatus(out, now.getTime()).ok, true);
+  assert.equal(statSync(join(out, "last-run.json")).mode & 0o777, 0o600);
+});
+
+test("a failed cycle records the failure and rethrows; no status file means age -1", () => {
+  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  assert.equal(backupStatus(out).ageSeconds, -1);
+  const empty = mkdtempSync(join(tmpdir(), "zdb-state-"));
+  assert.throws(() => runBackupCycle(empty, out, { now: new Date("2026-11-29T04:15:00Z") }), /bridge-seed\.json is missing/);
+  const status = backupStatus(out, Date.parse("2026-11-29T05:15:00Z"));
+  assert.equal(status.ok, false);
+  assert.equal(status.ageSeconds, 3600);
+  assert.equal(JSON.parse(readFileSync(join(out, "last-run.json"), "utf8")).ok, false);
 });

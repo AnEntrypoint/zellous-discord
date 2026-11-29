@@ -8,7 +8,7 @@ import { voiceSmoke } from "./live/voice.js";
 import { cleanupDuplicateChannels, rollbackCleanup } from "./live/cleanup.js";
 import { BridgeService } from "./service.js";
 import { compactLedgerFile } from "./ledger-compact.js";
-import { createBackup, resolveBackup, restoreBackup, verifyBackup } from "./backup.js";
+import { createBackup, resolveBackup, restoreBackup, runBackupCycle, verifyBackup } from "./backup.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -39,11 +39,12 @@ async function main(): Promise<void> {
     if (!result.ok) process.exitCode = 1;
     return;
   }
-  if (command === "backup" || command === "backup-verify" || command === "backup-restore" || command === "backup-check") {
+  if (command === "backup" || command === "backup-run" || command === "backup-verify" || command === "backup-restore" || command === "backup-check") {
     const { config } = resolvedIdentity();
     const backupDir = process.env.BACKUP_DIR ?? join(dirname(config.bridgeStateDir), "backups");
     const passphrase = process.env.BACKUP_PASSPHRASE || undefined;
-    if (command === "backup") console.log(JSON.stringify(createBackup(config.bridgeStateDir, backupDir, { passphrase, keep: Number(process.env.BACKUP_KEEP ?? 7) })));
+    if (command === "backup") console.log(JSON.stringify(createBackup(config.bridgeStateDir, backupDir, { passphrase, keep: Number(process.env.BACKUP_KEEP ?? 14) })));
+    else if (command === "backup-run") console.log(JSON.stringify(runBackupCycle(config.bridgeStateDir, backupDir, { passphrase, keep: Number(process.env.BACKUP_KEEP ?? 14) })));
     else if (command === "backup-verify") console.log(JSON.stringify(verifyBackup(resolveBackup(backupDir, process.argv[3] ?? "latest"), { passphrase, liveStateDir: config.bridgeStateDir })));
     else if (command === "backup-restore") {
       const target = process.argv[4];

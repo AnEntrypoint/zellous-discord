@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const index = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
 
@@ -44,5 +45,7 @@ async function main() {
   process.exitCode = result.ok ? 0 : 1;
 }
 
-if (process.argv.includes("--self-test")) selfTest();
-else await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.includes("--self-test")) selfTest();
+  else await main();
+}

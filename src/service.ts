@@ -1,7 +1,8 @@
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
+import { backupStatus } from "./backup.js";
 import { healthStatus, type VoiceActivity } from "./voice/activity.js";
 import { recordStart } from "./restarts.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadConfigFromEnvFile } from "./config.js";
 import { Logger } from "./logger.js";
 import { Ledger } from "./ledger.js";
@@ -121,8 +122,14 @@ export class BridgeService {
   private metricValues(): MetricSample[] {
     const state = this.ledger?.getState();
     const alertSamples: MetricSample[] = ALERT_RULES.map((rule) => ({ name: "alert." + rule.name, value: this.alerts.firing().includes(rule.name) ? 1 : 0, kind: "gauge" as const }));
+    const backup: MetricSample[] = [];
+    if (this.config && process.env.ZDBRIDGE_PROBE !== "1") {
+      const status = backupStatus(process.env.BACKUP_DIR ?? join(dirname(this.config.bridgeStateDir), "backups"));
+      backup.push({ name: "backup.age_seconds", value: status.ageSeconds, kind: "gauge" }, { name: "backup.last_ok", value: status.ok ? 1 : 0, kind: "gauge" });
+    }
     return [
       ...this.metrics.samples(),
+      ...backup,
       ...(this.voice ? this.voice.metricSamples() : []),
       ...alertSamples,
       { name: "alerts.firing", value: this.alerts.firing().length, kind: "gauge" },

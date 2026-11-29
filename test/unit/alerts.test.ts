@@ -50,3 +50,18 @@ test("a counter that does not exist until its first event still opens the alert 
   feed(engine, [[0, { "log.info": 3 }], [30, { "log.info": 4, "log.error": 1 }]]);
   assert.deepEqual(engine.evaluate(start + 30000).opened, ["log_errors"]);
 });
+
+test("backup_stale fires on a missing, failed or day-and-a-half old backup and clears when a fresh one lands", () => {
+  const engine = new AlertEngine();
+  feed(engine, [[0, { "backup.age_seconds": -1, "backup.last_ok": 0 }]]);
+  assert.deepEqual(engine.evaluate(start).opened, ["backup_stale"]);
+  feed(engine, [[30, { "backup.age_seconds": 3600, "backup.last_ok": 1 }]]);
+  assert.deepEqual(engine.evaluate(start + 30000).resolved, ["backup_stale"]);
+  feed(engine, [[60, { "backup.age_seconds": 37 * 3600, "backup.last_ok": 1 }]]);
+  assert.deepEqual(engine.evaluate(start + 60000).opened, ["backup_stale"]);
+  feed(engine, [[90, { "backup.age_seconds": 100, "backup.last_ok": 0 }]]);
+  assert.deepEqual(engine.evaluate(start + 90000).firing, ["backup_stale"]);
+  const none = new AlertEngine();
+  feed(none, [[0, { "log.info": 1 }]]);
+  assert.deepEqual(none.evaluate(start).firing, []);
+});

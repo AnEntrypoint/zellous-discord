@@ -121,11 +121,73 @@ export function createBackup(stateDir: string, backupDir: string, options: { pas
   renameSync(partial, final);
   chmodSync(final, 0o700);
   const pruned: string[] = [];
-  for (const old of backupNames(backupDir).slice(Math.max(1, options.keep ?? 7))) {
+  for (const old of backupNames(backupDir).slice(Math.max(1, options.keep ?? 14))) {
     rmSync(join(backupDir, old), { recursive: true, force: true });
     pruned.push(old);
   }
   return { dir: final, files: files.length, bytes: total, encrypted: manifest.encrypted, pruned };
+}
+
+export interface CycleResult {
+  ok: boolean;
+  at: string;
+  backup: string;
+  files: number;
+  bytes: number;
+  ledgerRecords: number;
+  rooms: number;
+  messages: number;
+  restoredFiles: number;
+  seedIdentical: boolean;
+  kept: number;
+  pruned: string[];
+}
+
+export interface BackupStatus {
+  ageSeconds: number;
+  ok: boolean;
+  at: string | null;
+}
+
+const LAST_RUN = "last-run.json";
+
+export function runBackupCycle(stateDir: string, backupDir: string, options: { passphrase?: string; keep?: number; now?: Date } = {}): CycleResult {
+  const at = (options.now ?? new Date()).toISOString();
+  try {
+    const made = createBackup(stateDir, backupDir, { passphrase: options.passphrase, keep: options.keep ?? 14, now: options.now });
+    const verified = verifyBackup(made.dir, { passphrase: options.passphrase, liveStateDir: stateDir });
+    if (verified.seedMatchesLive !== true) throw new Error("the backup seed does not equal the live seed");
+    const scratch = mkdtempSync(join(tmpdir(), "zdb-restore-check-"));
+    let restoredFiles = 0;
+    try {
+      restoredFiles = restoreBackup(made.dir, join(scratch, "data"), options.passphrase);
+      if (restoredFiles !== made.files) throw new Error("restore produced " + String(restoredFiles) + " files, expected " + String(made.files));
+      if (sha(readFileSync(join(scratch, "data", "bridge-seed.json"))) !== sha(readFileSync(join(stateDir, "bridge-seed.json")))) throw new Error("the restored seed differs from the live seed");
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    const result: CycleResult = { ok: true, at, backup: made.dir.split("/").pop() ?? made.dir, files: made.files, bytes: made.bytes, ledgerRecords: verified.ledgerRecords, rooms: verified.rooms, messages: verified.messages, restoredFiles, seedIdentical: true, kept: backupNames(backupDir).length, pruned: made.pruned };
+    writeFileSync(join(backupDir, LAST_RUN), JSON.stringify(result), { mode: 0o600 });
+    return result;
+  } catch (error) {
+    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(backupDir, LAST_RUN), JSON.stringify({ ok: false, at, error: error instanceof Error ? error.message.slice(0, 300) : "unknown" }), { mode: 0o600 });
+    throw error;
+  }
+}
+
+export function backupStatus(backupDir: string, now: number = Date.now()): BackupStatus {
+  const path = join(backupDir, LAST_RUN);
+  if (!existsSync(path)) return { ageSeconds: -1, ok: false, at: null };
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { ok?: unknown; at?: unknown };
+    const at = typeof parsed.at === "string" ? Date.parse(parsed.at) : NaN;
+    if (!Number.isFinite(at)) return { ageSeconds: -1, ok: false, at: null };
+    return { ageSeconds: Math.max(0, Math.floor((now - at) / 1000)), ok: parsed.ok === true, at: new Date(at).toISOString() };
+  } catch (error) {
+    if (error instanceof SyntaxError) return { ageSeconds: -1, ok: false, at: null };
+    throw error;
+  }
 }
 
 export function resolveBackup(backupDir: string, which: string): string {

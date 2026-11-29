@@ -1,0 +1,37 @@
+name: pin-follow
+on:
+  schedule:
+    - cron: "47 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "dry run: open a draft DRY RUN pull request on a throwaway branch"
+        type: boolean
+        default: false
+      simulate_sha:
+        description: "dry run only: follow this wireweave commit instead of the live Pages pin"
+        type: string
+        default: ""
+concurrency: pin-follow
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: cp .env.example .env
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          SIMULATE_SHA: ${{ inputs.simulate_sha }}
+        run: node scripts/pin-follow-pr.mjs
