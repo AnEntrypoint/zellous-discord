@@ -116,7 +116,7 @@ async function main() {
     const discordSide = (async function() {
       await sleep(26000);
       let threads = [];
-      for (let attempt = 0; attempt < 10; attempt += 1) {
+      for (let attempt = 0; attempt < 30; attempt += 1) {
         const active = await rest("GET", "/guilds/" + config.discordGuildId + "/threads/active");
         threads = active.threads.filter(function(thread) { return thread.parent_id === String(forum.id) && thread.name === zTitle; });
         if (threads.length > 0) break;
