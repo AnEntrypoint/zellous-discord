@@ -7,7 +7,7 @@ import { VOICE_FIELDS } from "../../src/contract.js";
 test("Stage 5 uses the live Pages pin and four-relay default", () => {
   assert.equal(LIVE_WIREWEAVE_PIN, "880cbf208100a85e533e8db5bae5a3a2ad613ca0");
   assert.equal(DEVELOPMENT_WIREWEAVE_PIN, "4508d66ff4cd3fde31959cc8b998810f367be321");
-  assert.deepEqual(CLIENT_DEFAULT_RELAYS, ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nos.lol", "wss://relay.snort.social"]);
+  assert.deepEqual(CLIENT_DEFAULT_RELAYS, ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com"]);
   assert.deepEqual(BRIDGE_RELAYS, ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com"]);
   assert.equal(BRIDGE_RELAY_QUORUM, 3);
   assert.ok(BRIDGE_RELAYS.filter((relay) => CLIENT_DEFAULT_RELAYS.includes(relay)).length >= 2, "the client must see the bridge through at least two shared relays");
