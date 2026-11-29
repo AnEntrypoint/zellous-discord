@@ -8,7 +8,10 @@ import { voiceSmoke } from "./live/voice.js";
 import { cleanupDuplicateChannels, rollbackCleanup } from "./live/cleanup.js";
 import { BridgeService } from "./service.js";
 import { compactLedgerFile } from "./ledger-compact.js";
-import { join } from "node:path";
+import { createBackup, resolveBackup, restoreBackup, verifyBackup } from "./backup.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 function resolvedIdentity() {
   const config = loadConfigFromEnvFile();
@@ -34,6 +37,25 @@ async function main(): Promise<void> {
     const result = await publishRoomSnapshot(config, serverId);
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === "backup" || command === "backup-verify" || command === "backup-restore" || command === "backup-check") {
+    const { config } = resolvedIdentity();
+    const backupDir = process.env.BACKUP_DIR ?? join(dirname(config.bridgeStateDir), "backups");
+    const passphrase = process.env.BACKUP_PASSPHRASE || undefined;
+    if (command === "backup") console.log(JSON.stringify(createBackup(config.bridgeStateDir, backupDir, { passphrase, keep: Number(process.env.BACKUP_KEEP ?? 7) })));
+    else if (command === "backup-verify") console.log(JSON.stringify(verifyBackup(resolveBackup(backupDir, process.argv[3] ?? "latest"), { passphrase, liveStateDir: config.bridgeStateDir })));
+    else if (command === "backup-restore") {
+      const target = process.argv[4];
+      if (!target) throw new Error("usage: backup-restore <backup name|latest> <new directory>");
+      console.log(JSON.stringify({ restored: restoreBackup(resolveBackup(backupDir, process.argv[3] ?? "latest"), target, passphrase), target }));
+    } else {
+      const scratch = mkdtempSync(join(tmpdir(), "zdb-backup-check-"));
+      try {
+        const made = createBackup(config.bridgeStateDir, scratch, { passphrase, keep: 1 });
+        console.log(JSON.stringify({ made: { files: made.files, bytes: made.bytes, encrypted: made.encrypted }, verified: verifyBackup(made.dir, { passphrase, liveStateDir: config.bridgeStateDir }) }));
+      } finally { rmSync(scratch, { recursive: true, force: true }); }
+    }
     return;
   }
   if (command === "alerts") {
