@@ -39,16 +39,18 @@ export class VoiceReflection {
   private readonly toDiscordMixer: OpusMixer;
   private bridgeChannelId: string | null = null;
   private readonly tone: ToneInjector | null;
+  private readonly timers: NodeJS.Timeout[] = [];
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null) {
     this.discordPool = new DiscordVoicePool(config);
+    this.discordPool.onEvent = (event, detail) => { if (event === "voice reconnect failed") this.logger.warn(event, detail); else this.logger.info(event, detail); };
     this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
     this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz);
     this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus), 20, config.voiceProbeHz);
-    setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref();
+    this.timers.push(setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref());
     this.tone = config.voiceTestToneHz > 0 ? new ToneInjector(this.toZellousMixer, config.voiceTestToneHz, config.voiceTestToneBurstMs, config.voiceTestToneIntervalMs, () => this.zellousBridge.state().connected, join(config.bridgeStateDir, "tone-bursts.jsonl"), () => ({ rtpSent: this.zellousBridge.mediaCounters().sent, syntheticFrames: this.toZellousMixer.counters().syntheticFramesOut })) : null;
     this.tone?.start();
-    setInterval(() => { this.syncAudible(); this.persistEvidence(); }, 15000).unref();
+    this.timers.push(setInterval(() => { this.syncAudible(); this.persistEvidence(); }, 15000).unref());
     this.toZellousMixer.start();
     this.toDiscordMixer.start();
     this.identities = new VoiceIdentityLedger(config.bridgeStateDir);
@@ -148,7 +150,7 @@ export class VoiceReflection {
   }
 
   private refreshIdentityCount(): void {
-    this.proof = { ...this.proof, identityCount: this.discordPool.identities().length };
+    this.proof = { ...this.proof, identityCount: this.discordPool.readyCount() };
   }
 
   private acceptDiscordFrame(_identity: string, frame: VoiceFrame): void {
@@ -243,7 +245,7 @@ export class VoiceReflection {
   }
 
   private effectiveProof(): VoiceProof {
-    return mergeVoiceProof(this.proof, this.carried?.proof ?? null);
+    return mergeVoiceProof({ ...this.proof, identityCount: this.discordPool.readyCount() }, this.carried?.proof ?? null);
   }
 
   evidence(): { source: "live" | "persisted" | "none"; evidenceAt: string | null; ageMs: number | null } {
@@ -276,8 +278,8 @@ export class VoiceReflection {
     return this.discordPool.invalidIdentityCount();
   }
 
-  sessions(): Array<{ identity: string; botUserId: string; channelId: string; humanCount: number; discordHumanCount: number; zellousHumanCount: number }> {
-    return this.discordPool.boundIdentities().map(function(session) { const discord = session.humanUserIds.filter(function(id) { return /^[0-9]{17,20}$/.test(id); }).length; return { identity: session.identity, botUserId: session.botUserId, channelId: session.channelId, humanCount: session.humanUserIds.length, discordHumanCount: discord, zellousHumanCount: session.humanUserIds.length - discord }; });
+  sessions(): Array<{ identity: string; botUserId: string; channelId: string; humanCount: number; discordHumanCount: number; zellousHumanCount: number; connection: string; reconnects: number }> {
+    return this.discordPool.boundIdentities().map(function(session) { const discord = session.humanUserIds.filter(function(id) { return /^[0-9]{17,20}$/.test(id); }).length; return { identity: session.identity, botUserId: session.botUserId, channelId: session.channelId, humanCount: session.humanUserIds.length, discordHumanCount: discord, zellousHumanCount: session.humanUserIds.length - discord, connection: session.connection, reconnects: session.reconnects }; });
   }
 
   liveProofState(): VoiceProof {
@@ -294,6 +296,8 @@ export class VoiceReflection {
     this.lastSaveAt = 0;
     this.syncAudible();
     this.persistEvidence();
+    for (const timer of this.timers) clearInterval(timer);
+    this.timers.length = 0;
     this.tone?.stop();
     this.toZellousMixer.stop();
     this.toDiscordMixer.stop();

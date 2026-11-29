@@ -66,7 +66,7 @@ function selfTest() {
   expectThrow(function() { const config = loadConfigFromEnvFile(); const proof = { identityCount: 1, frameCount: 4, discordToZellousFrames: 4, zellousToDiscordFrames: 0, discordToZellousAudible: 4, zellousToDiscordAudible: 0, mixedAudio: true }; assert.equal(voiceReadiness(config, proof).complete, true); }, "one-direction claim");
   const one = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: "token-a" });
   const oneReadiness = voiceReadiness(one, emptyVoiceProof());
-  assert.equal(oneReadiness.reason, "PRIVILEGED_INTENTS_ABSENT");
+  assert.equal(oneReadiness.reason, "VOICE_FRAMES_UNPROVEN");
   assert.equal(oneReadiness.voicePoolState, "ready");
   assert.notEqual(oneReadiness.reason, "VOICE_POOL_ABSENT");
   console.log("VOICE_RED_CHECK_SELF_TEST_PASS");

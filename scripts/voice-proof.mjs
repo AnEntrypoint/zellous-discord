@@ -120,7 +120,7 @@ async function live() {
   const played = Object.values(after.voiceAudio.discordPlayed);
   const probeRatio = Math.max(...played.map(function(item) { return typeof item.probeRatio === "number" ? item.probeRatio : 0; }));
   const marker = randomUUID();
-  const response = await fetch(base + "/voice-proof", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ marker, windowMs, toneHz, probeRatio, discordSource: verdict.source }), signal: AbortSignal.timeout(10000) });
+  const response = await fetch(base + "/voice-proof", { method: "POST", headers: { "content-type": "application/json", ...(process.env.HEALTH_AUTH_TOKEN ? { authorization: "Bearer " + process.env.HEALTH_AUTH_TOKEN } : {}) }, body: JSON.stringify({ marker, windowMs, toneHz, probeRatio, discordSource: verdict.source }), signal: AbortSignal.timeout(10000) });
   const answer = await response.json();
   assert.equal(response.status, 200, "live service refused the voice proof: " + JSON.stringify(answer));
   const confirmed = await health();

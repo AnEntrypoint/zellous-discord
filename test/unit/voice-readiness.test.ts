@@ -63,3 +63,13 @@ test("voice reason names the silent direction and reads proven when complete", (
   assert.equal(proven.reason, "VOICE_AUDIO_PROVEN");
   assert.equal(proven.complete, true);
 });
+
+test("the voice verdict does not depend on privileged intents", () => {
+  const frames = { identityCount: 0, frameCount: 4, discordToZellousFrames: 2, zellousToDiscordFrames: 2, discordToZellousAudible: 1, zellousToDiscordAudible: 1, mixedAudio: false };
+  for (const flag of ["true", "false"]) {
+    const config = loadConfig({ ...base, DISCORD_VOICE_TOKENS: "token-a", DISCORD_PRIVILEGED_INTENTS: flag });
+    const readiness = voiceReadiness(config, frames);
+    assert.equal(readiness.complete, true);
+    assert.equal(readiness.reason, "VOICE_AUDIO_PROVEN");
+  }
+});

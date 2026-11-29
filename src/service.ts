@@ -69,7 +69,7 @@ export class BridgeService {
       if (!this.voice) return { status: 503, body: { accepted: false, reason: "VOICE_NOT_STARTED" } };
       const snapshot = this.snapshot();
       return this.voice.acceptProof(body, snapshot.degradedFeatures as string[], String(snapshot.status));
-    });
+    }, { host: config.healthHost, authToken: config.healthAuthToken?.reveal() ?? null, ready: () => this.readyState() });
     await this.health.start();
     phase("health listening");
     const shutdown = () => { void this.stop().finally(() => setTimeout(() => process.exit(0), 100)); };
@@ -104,6 +104,12 @@ export class BridgeService {
     await this.stop();
     this.stopping = false;
     await this.start();
+  }
+
+  readyState(): { ready: boolean; reason?: string } {
+    if (this.stopping) return { ready: false, reason: "STOPPING" };
+    if (!this.engine) return { ready: false, reason: "ENGINE_NOT_STARTED" };
+    return { ready: true };
   }
 
   snapshot(): Record<string, unknown> {

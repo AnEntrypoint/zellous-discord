@@ -1,0 +1,13 @@
+.git
+.gm
+.agentplug*
+.env
+.env.*
+!.env.example
+data
+node_modules
+dist
+coverage
+*.log
+test
+docs

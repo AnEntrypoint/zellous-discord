@@ -42,9 +42,8 @@ assert.equal(health.gatewayIntents.includes("32768"), expectedConfig.privilegedI
 for (const feature of ["message-content", "presence", "member-list"]) assert.ok(health.degradedFeatures.includes(feature), "hidden privileged-intent failure");
 assert.equal(health.voiceTokenCount, 2);
 const proofPath = join(expectedConfig.bridgeStateDir, "voice-proof.json");
-const proof = existsSync(proofPath) ? JSON.parse(readFileSync(proofPath, "utf8")) : emptyVoiceProof();
 const carried = loadEvidence(expectedConfig.bridgeStateDir);
-const readiness = voiceReadiness(expectedConfig, mergeVoiceProof(proof, carried ? carried.proof : null));
+const readiness = voiceReadiness(expectedConfig, mergeVoiceProof(emptyVoiceProof(), carried ? carried.proof : null));
 assert.equal(health.voiceReflectionComplete, readiness.voiceReflectionComplete);
 assert.equal(health.voiceTokenCount, readiness.voiceTokenCount);
 assert.equal(health.voiceReadinessReason, readiness.reason);
