@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { findSecretPattern, redactText } from "../dist/redaction.js";
 import { scratchRoot, serviceLines, tolerate } from "./lib/env.mjs";
+import { dropLock, takeLock } from "./lib/lock.mjs";
 
 
 function assertOneService(lines) {
@@ -68,6 +69,9 @@ function selfTest() {
 if (process.argv.includes("--self-test")) selfTest();
 else {
   const config = loadConfigFromEnvFile();
+  const restartLock = config.bridgeStateDir + "/restart.lock";
+  takeLock(restartLock, { what: "live-restart" });
+  process.on("exit", function() { dropLock(restartLock); });
   const oldLines = serviceLines();
   for (const line of oldLines) {
     const oldPid = Number(line.trim().split(/\s+/)[0]);

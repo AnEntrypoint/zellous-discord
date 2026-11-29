@@ -40,6 +40,7 @@ export const ALERT_RULES: AlertRule[] = [
   { name: "discord_gateway_down", severity: "error", describe: "the Discord gateway has not been ready for a full minute", firing: (history, now) => steady(history, now, "discord.gateway.down", MINUTE) },
   { name: "relays_below_quorum", severity: "error", describe: "fewer relays are connected than the quorum for a full minute", firing: (history, now) => steady(history, now, "relays.below_quorum", MINUTE) },
   { name: "watchdog_restarted", severity: "error", describe: "the watchdog restarted the service in the last hour (it had died or hung)", firing: (history) => (latest(history, "watchdog.restarts_last_hour") ?? 0) >= 1 },
+  { name: "watchdog_circuit_open", severity: "error", describe: "the watchdog hit its restart cap (3 an hour) while the service was down or not ready; manual intervention is required", firing: (history) => (latest(history, "watchdog.circuit_open") ?? 0) >= 1 },
   { name: "publish_dropped", severity: "error", describe: "the relay publish queue dropped events (overflow or stale) in the last 10 minutes", firing: (history, now) => delta(history, now, "publish.dropped", 10 * MINUTE) >= 1 },
   { name: "voice_decode_errors", severity: "warn", describe: "100 or more Opus decode errors in the last 5 minutes", firing: (history, now) => delta(history, now, "voice.decode_errors", 5 * MINUTE) >= 100 }
 ];
