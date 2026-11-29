@@ -8,7 +8,7 @@ const evidencePath = join(scratch, "zellous-discord", "discover-evidence.txt");
 const npm = function(...args) { return ["npm", ["run", ...args]]; };
 const windows = {
   offline: [
-    npm("typecheck"), npm("build"), npm("unit"), npm("integration"),
+    npm("typecheck"), npm("lint"), npm("build"), npm("unit"), npm("integration"), npm("config:check"),
     npm("intent:guard"), npm("intent:red-check"), npm("spec:alignment"), npm("spec:red-check"),
     npm("live:alignment", "--", "--offline"), npm("alignment:red-check"), npm("discover:red-check"),
     npm("source:red-check", "--", "--self-test"), npm("presence:red-check", "--", "--self-test"),
@@ -24,7 +24,7 @@ const windows = {
     npm("snapshot:reconcile"), npm("live:inventory"), npm("snapshot:red-check"), npm("channel-root:red-check"), npm("cleanup:red-check"), npm("attribution:witness"), npm("profile:witness"), npm("forum:witness"), npm("restart:resume"), npm("text:marker"), npm("text:red-check"), npm("ui:marker"), npm("ui:marker-red-check"), npm("serve:check")
   ]
 };
-windows.a = [...windows.offline, npm("config:check"), npm("voice:red-check"), npm("serve:check"), ["git", ["check-ignore", "-v", ".env"]]];
+windows.a = [...windows.offline, npm("voice:red-check"), npm("serve:check"), ["git", ["check-ignore", "-v", ".env"]]];
 const part = process.argv.includes("--part=b") ? "b" : process.argv.includes("--part=offline") ? "offline" : "a";
 const commands = windows[part];
 

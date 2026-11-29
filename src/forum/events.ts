@@ -1,3 +1,4 @@
+import type { Event } from "nostr-tools";
 import { finalizeEvent } from "nostr-tools/pure";
 import { attributionTag, BRIDGE_TAG, channelRoot, identityTags } from "../live/source.js";
 
@@ -12,12 +13,12 @@ export function forumAddress(serverId: string, discordForumId: string): string {
   return FORUM_TAG_PREFIX + serverId + ":room-" + discordForumId;
 }
 
-export function buildForumPost(secretKey: Uint8Array, serverId: string, discordForumId: string, title: string, content: string, username: string, createdAtSec: number, avatarUrl: string | null = null): any {
+export function buildForumPost(secretKey: Uint8Array, serverId: string, discordForumId: string, title: string, content: string, username: string, createdAtSec: number, avatarUrl: string | null = null): Event {
   const tags = [["e", channelRoot(serverId, discordForumId), "", "root"], ["a", forumAddress(serverId, discordForumId)], ["t", "zellous"], ["title", title.trim() || "(untitled)"], ["t", BRIDGE_TAG], attributionTag(username), ...identityTags(username, avatarUrl)];
   return finalizeEvent({ kind: 11, created_at: createdAtSec, tags, content: content.trim() }, secretKey);
 }
 
-export function buildForumReply(secretKey: Uint8Array, postId: string, postAuthorPubkey: string, content: string, username: string, createdAtSec: number, avatarUrl: string | null = null): any {
+export function buildForumReply(secretKey: Uint8Array, postId: string, postAuthorPubkey: string, content: string, username: string, createdAtSec: number, avatarUrl: string | null = null): Event {
   const tags = [["E", postId], ["K", "11"], ["P", postAuthorPubkey], ["e", postId], ["k", "11"], ["t", BRIDGE_TAG], attributionTag(username), ...identityTags(username, avatarUrl)];
   return finalizeEvent({ kind: 1111, created_at: createdAtSec, tags, content: content.trim() }, secretKey);
 }

@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SimplePool } from "nostr-tools";
+import { SimplePool, type Event } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent } from "nostr-tools/pure";
 import type { Config } from "../config.js";
@@ -42,7 +42,7 @@ export function ownerChannels(rooms: RoomRecord[]): Record<string, unknown>[] {
   return channels;
 }
 
-export function buildOwnerBundle(config: Config, serverId: string, rooms: RoomRecord[], secretKey: Uint8Array, createdAtBase: number, guildName: string, guildIcon: string): any[] {
+export function buildOwnerBundle(config: Config, serverId: string, rooms: RoomRecord[], secretKey: Uint8Array, createdAtBase: number, guildName: string, guildIcon: string): Event[] {
   const owner = ownerHex(config);
   if (publicKeyHex(secretKey) !== owner) throw new Error("owner private key does not match ZELLOUS_SERVER_OWNER_HEX");
   const channels = ownerChannels(rooms);
@@ -87,9 +87,9 @@ export async function publishOwnerBundle(config: Config, serverId: string): Prom
     const rejected = new Map<string, string>();
     const dTag = (event.tags.find(function(tag: string[]) { return tag[0] === "d"; }) || [])[1] ?? "";
     for (const relay of config.nostrRelays) {
-      const timeoutCurrent = new Promise<any[]>(function(resolve) { setTimeout(function() { resolve([]); }, 8000); });
-      const current = await Promise.race<any[]>([pool.querySync([relay], { kinds: [event.kind], authors: [event.pubkey], "#d": [dTag], limit: 5 }, { maxWait: 6000 }).catch(function() { return []; }), timeoutCurrent]);
-      const newest = current.sort(function(a: any, b: any) { return b.created_at - a.created_at; })[0];
+      const timeoutCurrent = new Promise<Event[]>(function(resolve) { setTimeout(function() { resolve([]); }, 8000); });
+      const current = await Promise.race<Event[]>([pool.querySync([relay], { kinds: [event.kind], authors: [event.pubkey], "#d": [dTag], limit: 5 }, { maxWait: 6000 }).catch(function() { return []; }), timeoutCurrent]);
+      const newest = current.sort(function(a, b) { return b.created_at - a.created_at; })[0];
       const wanted = JSON.stringify(event.tags) + event.content;
       if (newest && JSON.stringify(newest.tags) + newest.content === wanted) accepted.add(relay);
     }

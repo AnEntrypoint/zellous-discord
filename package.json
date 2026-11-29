@@ -13,10 +13,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "unit": "node --import tsx --test test/unit/*.test.ts",
     "integration": "node --import tsx --test test/integration/*.test.ts",
-    "check": "npm run typecheck && npm run unit && npm run integration && npm run secret:scan",
+    "check": "npm run typecheck && npm run lint && npm run unit && npm run integration && npm run secret:scan",
     "secret:scan": "node scripts/secret-scan.mjs",
     "secret:red-check": "node scripts/secret-scan.mjs --self-test",
     "live:alignment": "node scripts/live-alignment.mjs",
@@ -88,7 +89,9 @@
   "devDependencies": {
     "@types/node": "24.10.1",
     "@types/ws": "8.18.2",
+    "eslint": "9.39.5",
     "tsx": "4.23.15",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
   }
 }

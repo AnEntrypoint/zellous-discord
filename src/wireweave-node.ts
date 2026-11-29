@@ -7,6 +7,7 @@ import { createEmptyRegister, installPolyfill } from "werift/polyfill";
 import { createWireweave } from "wireweave/wireweave";
 import type { Config } from "./config.js";
 import { bridgeSecretKey } from "./identity.js";
+import type { Wireweave } from "./wireweave-types.js";
 
 class NodeMediaStreamTrack {
   enabled = true;
@@ -123,7 +124,7 @@ export interface NodeWireweaveOptions {
   relays?: string[];
 }
 
-export function createNodeWireweave(config: Config, options: NodeWireweaveOptions = {}): any {
+export function createNodeWireweave(config: Config, options: NodeWireweaveOptions = {}): Wireweave {
   installNodeMediaGlobals();
   const ww = createWireweave({
     nostrTools: NostrTools,
@@ -132,7 +133,7 @@ export function createNodeWireweave(config: Config, options: NodeWireweaveOption
     relays: options.relays ?? config.nostrRelays,
     WebSocketImpl: WebSocket,
     mediaDevices: (globalThis as unknown as { navigator: { mediaDevices: unknown } }).navigator.mediaDevices
-  });
+  }) as Wireweave;
   const secretKey = options.secretKey ?? bridgeSecretKey(config);
   ww.auth.importKey(Buffer.from(secretKey).toString("hex"));
   ww.pool.connect();

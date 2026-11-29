@@ -1,17 +1,29 @@
-import { PassThrough, Transform } from "node:stream";
+import { PassThrough, Transform, type Readable } from "node:stream";
 import OpusScript from "opusscript";
 import { EnergyMeter, type EnergySnapshot } from "./energy.js";
-import { AudioPlayerStatus, EndBehaviorType, NoSubscriberBehavior, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel } from "@discordjs/voice";
+import { AudioPlayerStatus, EndBehaviorType, NoSubscriberBehavior, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel, type AudioPlayer, type VoiceConnection } from "@discordjs/voice";
 import { Client, GatewayIntentBits } from "discord.js";
 import type { Config } from "../config.js";
 import { discordFetch } from "../discord-rest.js";
 import { FrameClock, ssrcFor } from "./frame-clock.js";
 import type { VoiceFrame } from "../types.js";
 
+interface VoiceConnectionLike {
+  state: { status: string };
+  on(event: string, listener: () => void): unknown;
+  subscribe(player: AudioPlayer): unknown;
+  destroy(): void;
+  receiver: { subscribe(userId: string, options: { end: { behavior: EndBehaviorType.Manual } }): Readable };
+}
+
+function waitForState(connection: VoiceConnectionLike, status: VoiceConnectionStatus, timeoutMs: number): Promise<unknown> {
+  return entersState(connection as VoiceConnection, status, timeoutMs);
+}
+
 interface DiscordVoiceSession {
   client: Client;
-  connection: any;
-  player: any;
+  connection: VoiceConnectionLike;
+  player: AudioPlayer;
   stream: PassThrough;
   played: EnergyMeter;
   userId: string;
@@ -20,14 +32,16 @@ interface DiscordVoiceSession {
   humanUserIds: Set<string>;
   guildId: string;
   tap: Transform | null;
-  subscriptions: Map<string, { stream: any; onFrame: (frame: VoiceFrame) => void }>;
+  subscriptions: Map<string, { stream: Readable; onFrame: (frame: VoiceFrame) => void }>;
   closing: boolean;
   reconnectTimer: NodeJS.Timeout | null;
   reconnectAttempts: number;
   reconnects: number;
 }
 
-function openPlayback(session: { player: any; stream: PassThrough; played: EnergyMeter; tap?: Transform | null }): void {
+export const playbackCounters = { decodeErrors: 0 };
+
+function openPlayback(session: { player: AudioPlayer; stream: PassThrough; played: EnergyMeter; tap?: Transform | null }): void {
   const retiredInput = session.stream;
   const retiredTap = session.tap ?? null;
   const decoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
@@ -35,7 +49,7 @@ function openPlayback(session: { player: any; stream: PassThrough; played: Energ
   const tap = new Transform({
     objectMode: true,
     transform(chunk: Buffer, _encoding, done) {
-      try { session.played.observe(decoder.decode(chunk)); } catch {}
+      try { session.played.observe(decoder.decode(chunk)); } catch { playbackCounters.decodeErrors += 1; }
       done(null, chunk);
     },
     destroy(error, done) { decoder.delete(); done(error); }
@@ -49,7 +63,7 @@ function openPlayback(session: { player: any; stream: PassThrough; played: Energ
   retiredTap?.destroy();
 }
 
-function newPlayer(): any {
+function newPlayer(): AudioPlayer {
   return createAudioPlayer({ behaviors: { maxMissedFrames: Number.MAX_SAFE_INTEGER, noSubscriber: NoSubscriberBehavior.Play } });
 }
 
@@ -83,12 +97,12 @@ export class DiscordVoicePool {
 
   constructor(private readonly config: Config) {}
 
-  async connect(client: Client, guildId: string, channelId: string, timeoutMs: number): Promise<any> {
+  async connect(client: Client, guildId: string, channelId: string, timeoutMs: number): Promise<VoiceConnectionLike> {
     const guild = await client.guilds.fetch(guildId);
     await guild.channels.fetch(channelId);
     const connection = joinVoiceChannel({ channelId, guildId, adapterCreator: guild.voiceAdapterCreator, selfMute: false, selfDeaf: false });
     try {
-      await entersState(connection, VoiceConnectionStatus.Ready, timeoutMs);
+      await waitForState(connection, VoiceConnectionStatus.Ready, timeoutMs);
     } catch (error) {
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       throw error;
@@ -96,7 +110,7 @@ export class DiscordVoicePool {
     return connection;
   }
 
-  private newSession(client: Client, connection: any, identity: string, guildId: string, channelId: string, humans: Set<string>): DiscordVoiceSession {
+  private newSession(client: Client, connection: VoiceConnectionLike, identity: string, guildId: string, channelId: string, humans: Set<string>): DiscordVoiceSession {
     const session: DiscordVoiceSession = { client, connection, player: newPlayer(), stream: new PassThrough({ objectMode: true }), played: new EnergyMeter(this.config.voiceProbeHz), userId: String(client.user?.id ?? ""), identity, channelId, humanUserIds: humans, guildId, tap: null, subscriptions: new Map(), closing: false, reconnectTimer: null, reconnectAttempts: 0, reconnects: 0 };
     openPlayback(session);
     connection.subscribe(session.player);
@@ -105,10 +119,10 @@ export class DiscordVoicePool {
     return session;
   }
 
-  private watch(session: DiscordVoiceSession, connection: any): void {
+  private watch(session: DiscordVoiceSession, connection: VoiceConnectionLike): void {
     connection.on(VoiceConnectionStatus.Disconnected, () => {
       if (session.closing || session.connection !== connection) return;
-      Promise.race([entersState(connection, VoiceConnectionStatus.Signalling, 5000), entersState(connection, VoiceConnectionStatus.Connecting, 5000)]).catch(() => {
+      Promise.race([waitForState(connection, VoiceConnectionStatus.Signalling, 5000), waitForState(connection, VoiceConnectionStatus.Connecting, 5000)]).catch(() => {
         if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       });
     });

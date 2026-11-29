@@ -24,6 +24,7 @@ export class ToneInjector {
   private timer: NodeJS.Timeout | null = null;
   private bursts = 0;
   private frames = 0;
+  logFailures = 0;
   private phase = 0;
 
   constructor(private readonly mixer: OpusMixer, private readonly hz: number, burstMs: number, intervalMs: number, private readonly gate: () => boolean = () => true, private readonly logPath: string | null = null, private readonly snapshot: () => Record<string, unknown> = () => ({})) {
@@ -53,7 +54,7 @@ export class ToneInjector {
       remaining -= 1;
       if (remaining < 0) {
         clearInterval(pacer);
-        if (this.logPath) { try { appendBounded(this.logPath, JSON.stringify({ burst, hz: this.hz, startMs, startIso: new Date(startMs).toISOString(), endMs: Date.now(), endIso: new Date().toISOString(), start: startSnapshot, end: this.snapshot() }) + "\n", 1024 * 1024); } catch {} }
+        if (this.logPath) { try { appendBounded(this.logPath, JSON.stringify({ burst, hz: this.hz, startMs, startIso: new Date(startMs).toISOString(), endMs: Date.now(), endIso: new Date().toISOString(), start: startSnapshot, end: this.snapshot() }) + "\n", 1024 * 1024); } catch { this.logFailures += 1; } }
         return;
       }
       const pcm = Buffer.alloc(FRAME_SAMPLES * 4);

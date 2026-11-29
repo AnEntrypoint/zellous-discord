@@ -1,4 +1,5 @@
 import type { Config } from "../config.js";
+import type { GatewayMessageLike } from "../mappers.js";
 
 export interface DiscordProfile {
   name: string;
@@ -46,7 +47,7 @@ export function profileFromParts(guildId: string, userId: string, hint: ProfileH
   };
 }
 
-export function hintFromGatewayMessage(message: any): ProfileHint {
+export function hintFromGatewayMessage(message: GatewayMessageLike): ProfileHint {
   const member = message.member;
   return {
     username: message.author?.username ?? null,

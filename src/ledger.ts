@@ -1,9 +1,10 @@
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, readSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { createCanonicalEvent, makeIdempotencyKey, recordFromEvent } from "./canonical.js";
 import type { CanonicalEvent, LedgerRecord, LedgerState, MessageRecord, PresenceRecord, ProfileRecord, RoomRecord, Source, VoiceRecord, VoiceWorkerRecord, Operation } from "./types.js";
 
 const nl = String.fromCharCode(10);
+const LOAD_CHUNK_BYTES = 1024 * 1024;
 
 export interface AppendResult {
   duplicate: boolean;
@@ -49,22 +50,46 @@ export class Ledger {
 
   load(): void {
     if (!existsSync(this.path)) return;
-    const text = readFileSync(this.path, "utf8");
-    const lines = text.split(nl);
+    const fd = openSync(this.path, "r");
+    const chunk = Buffer.alloc(LOAD_CHUNK_BYTES);
+    let carry: Buffer = Buffer.alloc(0);
     let goodBytes = 0;
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index];
-      const lineBytes = Buffer.byteLength(line) + 1;
-      if (!line.trim()) { goodBytes += lineBytes; continue; }
-      let record: LedgerRecord;
-      try { record = JSON.parse(line) as LedgerRecord; } catch {
-        if (lines.slice(index + 1).some((rest) => rest.trim())) throw new Error("ledger line " + String(index + 1) + " is corrupt and is not the last line");
-        writeFileSync(this.path + ".torn", line + nl, { mode: 0o600 });
-        truncateSync(this.path, goodBytes);
-        return;
+    let lineNumber = 0;
+    let torn: { line: string } | null = null;
+    const handle = (raw: Buffer, terminated: boolean): void => {
+      lineNumber += 1;
+      const line = raw.toString("utf8");
+      const lineBytes = raw.length + (terminated ? 1 : 0);
+      if (!line.trim()) { if (!torn) goodBytes += lineBytes; return; }
+      if (torn) throw new Error("ledger line " + String(lineNumber - 1) + " is corrupt and is not the last line");
+      try {
+        this.applyRecord(JSON.parse(line) as LedgerRecord);
+        goodBytes += lineBytes;
+      } catch (error) {
+        if (error instanceof SyntaxError) torn = { line };
+        else throw error;
       }
-      this.applyRecord(record);
-      goodBytes += lineBytes;
+    };
+    try {
+      for (;;) {
+        const read = readSync(fd, chunk, 0, chunk.length, null);
+        if (read === 0) break;
+        let data = Buffer.concat([carry, chunk.subarray(0, read)]);
+        let start = 0;
+        for (let index = data.indexOf(10, start); index >= 0; index = data.indexOf(10, start)) {
+          handle(data.subarray(start, index), true);
+          start = index + 1;
+        }
+        data = data.subarray(start);
+        carry = Buffer.from(data);
+      }
+      if (carry.length > 0) handle(carry, false);
+    } finally {
+      closeSync(fd);
+    }
+    if (torn) {
+      writeFileSync(this.path + ".torn", (torn as { line: string }).line + nl, { mode: 0o600 });
+      truncateSync(this.path, goodBytes);
     }
   }
 

@@ -1,13 +1,13 @@
 declare module "wireweave/wireweave" {
-  export const createWireweave: (options: Record<string, unknown>) => any;
+  export const createWireweave: (options: Record<string, unknown>) => unknown;
 }
 
 declare module "wireweave" {
-  export const createWireweave: (options: Record<string, unknown>) => any;
-  export const RelayPool: any;
-  export const NostrAuth: any;
-  export const VoiceSession: any;
-  export const Chat: any;
-  export const Channels: any;
-  export const Servers: any;
+  export const createWireweave: (options: Record<string, unknown>) => unknown;
+  export const RelayPool: unknown;
+  export const NostrAuth: unknown;
+  export const VoiceSession: unknown;
+  export const Chat: unknown;
+  export const Channels: unknown;
+  export const Servers: unknown;
 }
