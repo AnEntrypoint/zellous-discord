@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { LogLevel } from "./logger.js";
 
-export const LIVE_WIREWEAVE_PIN = "53f42d80fa9eb87f8e358d379c8b9a8c0a26cf96";
+export const LIVE_WIREWEAVE_PIN = "e92fd8cd9b3291d7c186798fe15120f8ceb91d2f";
 export const DEVELOPMENT_WIREWEAVE_PIN = "4508d66ff4cd3fde31959cc8b998810f367be321";
 export const LIVE_PAGES_URL = "https://anentrypoint.github.io/zellous/";
 export const OWNER_NPUB = "npub1nz90wez9p4cj3csw35csqnhmw9lazz4l6709wgjyvkrrmq2xsugsx4cz42";

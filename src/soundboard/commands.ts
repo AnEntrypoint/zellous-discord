@@ -4,6 +4,7 @@ import { decodeClip, fetchBlob } from "./media.js";
 import { resolveDecoder } from "../radio/decoder.js";
 import { applyGain } from "../radio/controller.js";
 import type { BoardClip } from "../radio/schema.js";
+import { PlayLimiter } from "./enforce.js";
 
 export interface SbInteraction {
   commandName: string;
@@ -57,8 +58,7 @@ const REFUSALS: Record<string, string> = {
 
 export class SbCommands {
   private readonly lastPlay = new Map<string, number>();
-  private readonly admitted: number[] = [];
-  private lastAdmitted = 0;
+  private readonly limiter: PlayLimiter;
   plays = 0;
   refusals = 0;
   errors = 0;
@@ -66,6 +66,11 @@ export class SbCommands {
 
   constructor(private readonly board: SoundboardBoard, private readonly voice: SbVoice, private readonly player: ClipPlayer, private readonly log: SbLog, private readonly options: SbOptions) {
     this.now = options.now ?? Date.now;
+    this.limiter = new PlayLimiter({ cooldownMs: options.roomCooldownMs ?? 2500, windowMs: options.roomWindowMs ?? 10000, maxPlays: options.roomMaxPlays ?? 6 });
+  }
+
+  private sender(): string {
+    return this.options.senderPubkey ?? "bridge";
   }
 
   async handle(interaction: SbInteraction): Promise<void> {
@@ -107,11 +112,8 @@ export class SbCommands {
     if (this.options.senderPubkey && this.board.isMuted(this.options.senderPubkey)) return this.refuse("MUTED", "The soundboard is muted by a moderator.");
     const last = this.lastPlay.get(userId) ?? 0;
     if (this.now() - last < this.options.cooldownMs) return this.refuse("COOLDOWN", "Slow down a moment.");
-    const at = this.now();
-    const windowMs = this.options.roomWindowMs ?? 10000;
-    while (this.admitted.length > 0 && at - this.admitted[0] >= windowMs) this.admitted.shift();
-    if (this.lastAdmitted > 0 && at - this.lastAdmitted < (this.options.roomCooldownMs ?? 2500)) return this.refuse("ROOM_COOLDOWN", "Slow down a moment.");
-    if (this.admitted.length >= (this.options.roomMaxPlays ?? 6)) return this.refuse("ROOM_BUSY", "The room is busy, try again in a few seconds.");
+    const verdict = this.limiter.check(this.sender(), this.now(), 0);
+    if (!verdict.ok) return verdict.reason === "cooldown" ? this.refuse("ROOM_COOLDOWN", "Slow down a moment.") : this.refuse("ROOM_BUSY", "The room is busy, try again in a few seconds.");
     if (this.player.busy()) return this.refuse("BUSY", "A clip is already playing.");
     const binary = resolveDecoder(this.options.binary);
     if (!binary) return this.refuse("DECODER_MISSING", "Clips cannot be decoded here: the operator has not installed ffmpeg.");
@@ -126,8 +128,7 @@ export class SbCommands {
       const playing = this.player.play(pcm);
       if (!playing) return this.refuse("BUSY", "A clip is already playing.");
       this.plays += 1;
-      this.admitted.push(this.now());
-      this.lastAdmitted = this.now();
+      this.limiter.admit(this.sender(), this.now());
       this.log.info("sb play", { clip: clip.author.slice(0, 8) + ":" + clip.id, ms: Math.round(pcm.length / 192) });
       void playing;
       return "Playing " + clip.name + ".";
