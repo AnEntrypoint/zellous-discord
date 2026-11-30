@@ -49,6 +49,7 @@ const entries = [
   { name: "clip:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "clip:witness", windows: ["offline"] },
   { name: "radio:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "radio:probe", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:witness", windows: ["offline"] },
   { name: "sb:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "sb:witness", windows: ["offline"] },

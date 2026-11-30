@@ -76,6 +76,11 @@ export class BridgeService {
     if (process.env.ZDBRIDGE_MOCK === "1") {
       this.discord = new MockAdapter("discord", serverId, config.discordGuildId);
       this.zellous = new MockAdapter("zellous", serverId, config.discordGuildId);
+    } else if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_DISCORD_MOCK === "1") {
+      this.discord = new MockAdapter("discord", serverId, config.discordGuildId);
+      const nostr = new NostrAdapter(resolvedConfig, serverId, this.logger.child("zellous"), mapping, this.echo!);
+      nostr.metrics = this.metrics;
+      this.zellous = nostr;
     } else {
       this.discord = new DiscordAdapter(resolvedConfig, this.logger.child("discord"), mapping, this.echo!);
       const nostr = new NostrAdapter(resolvedConfig, serverId, this.logger.child("zellous"), mapping, this.echo!);
