@@ -1,5 +1,5 @@
 import type { GatewayState } from "../connectivity.js";
-import { Client, Events, GatewayIntentBits, type Channel, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
+import { Client, Events, GatewayIntentBits, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
 import { createHash } from "node:crypto";
 import { createCanonicalEvent } from "../canonical.js";
 import type { Config } from "../config.js";
@@ -51,6 +51,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private gatewayResumes = 0;
   private lastReadyAt: number | null = null;
   private handler: ((event: CanonicalEvent) => Promise<void>) | null = null;
+  interactionHandler: ((interaction: Interaction) => Promise<void>) | null = null;
   private recoveringSince: number | null = null;
   private rebuilding = false;
   private rebuilds = 0;
@@ -160,6 +161,11 @@ export class DiscordAdapter implements BridgeAdapter {
       await publish(this.presenceEvent(presence));
     });
     client.on(Events.VoiceStateUpdate, async (oldState: VoiceState, newState: VoiceState) => { const state = newState ?? oldState; if (!state) return; if (oldState?.channelId === newState?.channelId) return; await publish(this.voiceEvent(state)); });
+    client.on(Events.InteractionCreate, (interaction: Interaction) => {
+      const handle = this.interactionHandler;
+      if (!handle) return;
+      handle(interaction).catch((error: unknown) => this.logger.warn("discord interaction degraded", { message: error instanceof Error ? error.message : String(error) }));
+    });
     client.on(Events.Error, async (error: Error) => { this.logger.error("discord gateway error", { message: error.message }); });
     await client.login(this.config.discordToken.reveal());
     for (let attempt = 0; attempt < 40 && !(client.isReady() && client.guilds.cache.get(this.config.discordGuildId)); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 500));

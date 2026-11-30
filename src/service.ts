@@ -24,6 +24,10 @@ import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
 import { RadioController, RADIO_DEFAULTS } from "./radio/controller.js";
 import { zellousVoiceRoomId } from "./voice/presence.js";
+import { SoundboardBoard } from "./soundboard/board.js";
+import { ClipPlayer } from "./soundboard/player.js";
+import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
+import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
 import type { Config } from "./config.js";
@@ -43,6 +47,9 @@ export class BridgeService {
   private voice: VoiceReflection | null = null;
   private forum: ForumBridge | null = null;
   private radio: RadioController | null = null;
+  private sb: SbCommands | null = null;
+  private sbPlayer: ClipPlayer | null = null;
+  private sbRegistration: SbRegistration | null = null;
   private stopping = false;
   private readonly alerts = new AlertEngine();
   private alertTimer: NodeJS.Timeout | null = null;
@@ -83,6 +90,15 @@ export class BridgeService {
       const radioRooms = () => new Map(mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
       this.radio = new RadioController(this.zellous.pool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts });
       this.radio.start();
+      if (config.sbCommands && this.discord instanceof DiscordAdapter) {
+        const board = new SoundboardBoard(this.zellous.pool as never, serverId, this.radio.roleView());
+        board.start();
+        this.sbPlayer = new ClipPlayer(this.voice!.clipSink());
+        this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 5000, fetchTimeoutMs: 8000 });
+        const sb = this.sb;
+        this.discord.interactionHandler = (interaction) => sb.handle(interaction as unknown as SbInteraction);
+        if (process.env.ZDBRIDGE_PROBE !== "1") void registerSbCommands(config.discordToken.reveal(), config.discordGuildId).then((result) => { this.sbRegistration = result; if (result.registered) this.logger?.info("sb commands registered"); else this.logger?.warn("sb commands not registered", { error: result.error }); });
+      }
     }
     this.metrics.set("service.started", 1);
     this.health = new HealthServer(config.healthPort, this.metrics, () => this.snapshot(), (body) => {
@@ -116,6 +132,7 @@ export class BridgeService {
     if (this.alertTimer) { clearInterval(this.alertTimer); this.alertTimer = null; }
     this.forum?.stop();
     await this.radio?.stop();
+    this.sbPlayer?.stop();
     await Promise.all([
       step("health", this.health ? () => this.health!.stop() : null),
       step("voice", this.voice ? () => this.voice!.stop() : null),
@@ -147,6 +164,8 @@ export class BridgeService {
       ...backup,
       ...(this.voice ? this.voice.metricSamples() : []),
       ...(this.radio ? this.radio.samples() : []),
+      ...(this.sb ? this.sb.samples() : []),
+      ...(this.sbRegistration ? [{ name: "sb.commands_registered", value: this.sbRegistration.registered ? 1 : 0, kind: "gauge" as const }] : []),
       ...publishGate.samples(),
       ...this.connectivitySamples(),
       ...alertSamples,
@@ -234,6 +253,7 @@ export class BridgeService {
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
+      soundboard: this.sb ? { registration: this.sbRegistration, plays: this.sb.plays, refusals: this.sb.refusals, errors: this.sb.errors } : null,
       rooms: state?.rooms.size ?? 0,
       messages: state?.messages.size ?? 0,
       suppressions: state?.suppressions.size ?? 0,
