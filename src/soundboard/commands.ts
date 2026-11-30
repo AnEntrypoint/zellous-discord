@@ -29,6 +29,10 @@ export interface SbOptions {
   allowPrivate: boolean;
   cooldownMs: number;
   fetchTimeoutMs: number;
+  senderPubkey?: string;
+  roomCooldownMs?: number;
+  roomWindowMs?: number;
+  roomMaxPlays?: number;
   fetchBlobImpl?: typeof fetchBlob;
   decodeImpl?: typeof decodeClip;
   now?: () => number;
@@ -53,6 +57,8 @@ const REFUSALS: Record<string, string> = {
 
 export class SbCommands {
   private readonly lastPlay = new Map<string, number>();
+  private readonly admitted: number[] = [];
+  private lastAdmitted = 0;
   plays = 0;
   refusals = 0;
   errors = 0;
@@ -98,8 +104,14 @@ export class SbCommands {
     if (!found.clip) return this.refuse(found.ambiguous.length > 1 ? "AMBIGUOUS" : "NOT_FOUND", found.ambiguous.length > 1 ? "More than one clip matches; pick one from the suggestions." : "No such clip.");
     const clip = found.clip;
     if (!this.board.playable({ kind: "discord", userId }).some((item) => item.author === clip.author && item.id === clip.id)) return this.refuse("NOT_ALLOWED", "You are not allowed to play that clip from Discord.");
+    if (this.options.senderPubkey && this.board.isMuted(this.options.senderPubkey)) return this.refuse("MUTED", "The soundboard is muted by a moderator.");
     const last = this.lastPlay.get(userId) ?? 0;
     if (this.now() - last < this.options.cooldownMs) return this.refuse("COOLDOWN", "Slow down a moment.");
+    const at = this.now();
+    const windowMs = this.options.roomWindowMs ?? 10000;
+    while (this.admitted.length > 0 && at - this.admitted[0] >= windowMs) this.admitted.shift();
+    if (this.lastAdmitted > 0 && at - this.lastAdmitted < (this.options.roomCooldownMs ?? 2500)) return this.refuse("ROOM_COOLDOWN", "Slow down a moment.");
+    if (this.admitted.length >= (this.options.roomMaxPlays ?? 6)) return this.refuse("ROOM_BUSY", "The room is busy, try again in a few seconds.");
     if (this.player.busy()) return this.refuse("BUSY", "A clip is already playing.");
     const binary = resolveDecoder(this.options.binary);
     if (!binary) return this.refuse("DECODER_MISSING", "Clips cannot be decoded here: the operator has not installed ffmpeg.");
@@ -114,6 +126,8 @@ export class SbCommands {
       const playing = this.player.play(pcm);
       if (!playing) return this.refuse("BUSY", "A clip is already playing.");
       this.plays += 1;
+      this.admitted.push(this.now());
+      this.lastAdmitted = this.now();
       this.log.info("sb play", { clip: clip.author.slice(0, 8) + ":" + clip.id, ms: Math.round(pcm.length / 192) });
       void playing;
       return "Playing " + clip.name + ".";

@@ -1,5 +1,5 @@
 import type { Event, Filter } from "nostr-tools";
-import { canPlayClip, dTagOf, KIND_APP_DATA, parseClips, parseHidden, verifiedSignature, type BoardClip, type PlayerKind, type RolesView } from "../radio/schema.js";
+import { canPlayClip, dTagOf, KIND_APP_DATA, parseClips, parseHidden, parseMuted, verifiedSignature, type BoardClip, type PlayerKind, type RolesView } from "../radio/schema.js";
 
 export interface BoardPool {
   subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void): unknown;
@@ -8,11 +8,12 @@ export interface BoardPool {
 export class SoundboardBoard {
   private readonly boards = new Map<string, { at: number; id: string; clips: BoardClip[] }>();
   private readonly hides = new Map<string, Event>();
+  private readonly mutes = new Map<string, Event>();
 
   constructor(private readonly pool: BoardPool, private readonly serverId: string, private readonly roles: RolesView) {}
 
   start(): void {
-    this.pool.subscribe("zdb-soundboard-" + this.serverId, [{ kinds: [KIND_APP_DATA], "#d": ["zellous-soundboard:" + this.serverId, "zellous-soundboard-hide:" + this.serverId] }], (event) => this.observe(event));
+    this.pool.subscribe("zdb-soundboard-" + this.serverId, [{ kinds: [KIND_APP_DATA], "#d": ["zellous-soundboard:" + this.serverId, "zellous-soundboard-hide:" + this.serverId, "zellous-soundboard-mute:" + this.serverId] }], (event) => this.observe(event));
   }
 
   observe(event: Event): boolean {
@@ -34,7 +35,28 @@ export class SoundboardBoard {
       this.hides.set(event.pubkey, event);
       return true;
     }
+    if (d === "zellous-soundboard-mute:" + this.serverId) {
+      const previous = this.mutes.get(event.pubkey);
+      if (previous && (previous.created_at > event.created_at || (previous.created_at === event.created_at && previous.id <= event.id))) return false;
+      if (!verifiedSignature(event)) return false;
+      this.mutes.set(event.pubkey, event);
+      return true;
+    }
     return false;
+  }
+
+  muted(): Set<string> {
+    const out = new Set<string>();
+    for (const event of this.mutes.values()) {
+      const signerRank = this.roles.rank(event.pubkey);
+      if (signerRank < 2) continue;
+      for (const target of parseMuted(event.content) ?? []) if (this.roles.rank(target) < signerRank) out.add(target);
+    }
+    return out;
+  }
+
+  isMuted(pubkey: string): boolean {
+    return this.muted().has(pubkey);
   }
 
   hidden(): Set<string> {

@@ -74,13 +74,14 @@ async function run() {
   const base = "http://127.0.0.1:" + server.address().port;
 
   const ownerKey = generateSecretKey();
+  const modKey = generateSecretKey();
   const adminKey = generateSecretKey();
   const memberKey = generateSecretKey();
   const owner = getPublicKey(ownerKey);
   const serverId = owner + ":discord-1";
   const roles = new RolesView(serverId);
   let stamp = Math.floor(Date.now() / 1000);
-  roles.apply(finalizeEvent({ kind: 30078, created_at: stamp++, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [getPublicKey(adminKey)], mods: [] }) }, ownerKey));
+  roles.apply(finalizeEvent({ kind: 30078, created_at: stamp++, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [getPublicKey(adminKey)], mods: [getPublicKey(modKey)] }) }, ownerKey));
   const handlers = new Map();
   const pool = { subscribe: (id, _filters, onEvent) => { handlers.set(id, onEvent); return null; } };
   const board = new SoundboardBoard(pool, serverId, roles);
@@ -120,8 +121,9 @@ async function run() {
   const player = new ClipPlayer(sink);
   const voice = { check: (userId) => userId === "100" ? { ok: true, channel: "General" } : userId === "200" ? { ok: false, reason: "NOT_IN_VOICE" } : userId === "300" ? { ok: false, reason: "CHANNEL_NOT_SERVED" } : { ok: false, reason: "CHANNEL_NOT_BRIDGED" } };
   const log = { info: () => undefined, warn: () => undefined };
-  const make = (extra = {}) => new SbCommands(board, voice, player, log, { binary, allowPrivate: true, cooldownMs: 300, fetchTimeoutMs: 3000, ...extra });
-  const commands = make();
+  const make = (extra = {}) => new SbCommands(board, voice, player, log, { binary, allowPrivate: true, cooldownMs: 300, fetchTimeoutMs: 3000, roomCooldownMs: 0, ...extra });
+  const bridgeKey = getPublicKey(generateSecretKey());
+  const commands = make({ senderPubkey: bridgeKey, roomCooldownMs: 0 });
   const say = async (userId, sub, clip) => { const i = interaction(userId, sub, clip); await commands.handle(i); return i.replies[0]; };
   const window = (side, ms) => { const cutoff = Date.now() - ms; return outputs[side].filter((frame) => frame.at >= cutoff).flatMap((frame) => [...frame.mono]); };
   const result = {};
@@ -182,6 +184,21 @@ async function run() {
     await until(() => !player.busy(), 2000);
     await missing.handle(miss);
     result.decoderMissing = miss.replies[0];
+    const publishMute = (key, muted) => handlers.get("zdb-soundboard-" + serverId)(finalizeEvent({ kind: 30078, created_at: stamp++, tags: [["d", "zellous-soundboard-mute:" + serverId]], content: JSON.stringify({ v: 1, muted }) }, key));
+    const bystander = getPublicKey(generateSecretKey());
+    const tryPlay = async (cmd) => { await until(() => !player.busy(), 3000); await wait(320); const i = interaction("100", "play", "Beep"); await cmd.handle(i); return i.replies[0]; };
+    publishMute(memberKey, [bystander]);
+    publishMute(modKey, [bridgeKey, getPublicKey(adminKey)]);
+    result.mute = {
+      bridgeMuted: await tryPlay(make({ senderPubkey: bridgeKey })),
+      memberMuteIgnored: await tryPlay(make({ senderPubkey: bystander })),
+      modCannotMuteAdmin: await tryPlay(make({ senderPubkey: getPublicKey(adminKey) }))
+    };
+    const cap = make({ cooldownMs: 0, roomMaxPlays: 2, roomWindowMs: 60000 });
+    result.cap = [await tryPlay(cap), await tryPlay(cap), await tryPlay(cap)];
+    const roomCool = make({ cooldownMs: 0, roomCooldownMs: 60000 });
+    result.roomCooldown = [await tryPlay(roomCool), await tryPlay(roomCool)];
+    await until(() => !player.busy(), 3000);
     result.counts = { plays: commands.plays + cooldownUser.plays, errors: commands.errors, refusals: commands.refusals };
   } finally {
     player.stop();
@@ -206,6 +223,11 @@ export function judge(m) {
   if (!m.ended || m.sourcesAfter !== 0) problems.push("the clip source was left in the mixers: " + m.sourcesAfter);
   const expected = { notInVoice: /Join the bridged/, notServed: /not serving/, notBridged: /not bridged/, adminsOnly: /not allowed/, arrayAllow: /not allowed/, hiddenByAdmin: /No such clip/, unknown: /No such clip/, forged: /No such clip/, tampered: /could not be played \(CLIP_SHA_MISMATCH/, tooBig: /could not be played \(CLIP_TOO_LARGE/ };
   for (const [label, pattern] of Object.entries(expected)) if (!pattern.test(m.refusals[label] ?? "")) problems.push(label + " was not refused as expected: " + m.refusals[label]);
+  if (!/muted by a moderator/.test(m.mute.bridgeMuted ?? "")) problems.push("a moderator mute of the bridge key did not stop the soundboard: " + m.mute.bridgeMuted);
+  if (!/^Playing/.test(m.mute.memberMuteIgnored ?? "")) problems.push("a mute list signed by a member took effect: " + m.mute.memberMuteIgnored);
+  if (!/^Playing/.test(m.mute.modCannotMuteAdmin ?? "")) problems.push("a moderator muted an admin: " + m.mute.modCannotMuteAdmin);
+  if (!(/^Playing/.test(m.cap[0]) && /^Playing/.test(m.cap[1]) && /room is busy/.test(m.cap[2] ?? ""))) problems.push("the per-room cap did not admit two and refuse the third: " + JSON.stringify(m.cap));
+  if (!(/^Playing/.test(m.roomCooldown[0]) && /Slow down/.test(m.roomCooldown[1] ?? ""))) problems.push("the room cooldown did not refuse the second play: " + JSON.stringify(m.roomCooldown));
   if (!/Slow down/.test(m.cooldown ?? "")) problems.push("a repeated play inside the cooldown was not refused");
   if (!m.nonAdminHideIgnored) problems.push("a hide list from a non-admin hid a clip");
   if (!/could not be played \(CLIP_URL_URL_PRIVATE_ADDRESS/.test(m.privateRefusedReply ?? "") || m.privateErrors !== 1) problems.push("a private-address clip url was not refused");
@@ -226,10 +248,15 @@ async function main() {
 
 function selfTest() {
   const refusals = { notInVoice: "Join the bridged voice channel first.", notServed: "The bridge is not serving your voice channel right now.", notBridged: "Your voice channel is not bridged to Zellous.", adminsOnly: "You are not allowed to play that clip from Discord.", arrayAllow: "You are not allowed to play that clip from Discord.", hiddenByAdmin: "No such clip.", unknown: "No such clip.", forged: "No such clip.", tampered: "That clip could not be played (CLIP_SHA_MISMATCH).", tooBig: "That clip could not be played (CLIP_TOO_LARGE)." };
-  const good = { list: "- Beep [beep]\n- (restricted) AdminsOnly", playReply: "Playing Beep.", quiet: { reply: "Playing Quiet.", amplitude: 8000 }, playStarted: true, audible: { zellous: 15000, discord: 15000 }, peak: 20000, ended: true, sourcesAfter: 0, framesAfterEnd: 0, refusals, cooldown: "Slow down a moment.", nonAdminHideIgnored: true, privateRefusedReply: "That clip could not be played (CLIP_URL_URL_PRIVATE_ADDRESS).", privateErrors: 1, decoderMissing: "Clips cannot be decoded here: the operator has not installed ffmpeg.", silentAfterRefusals: 0 };
+  const good = { mute: { bridgeMuted: "The soundboard is muted by a moderator.", memberMuteIgnored: "Playing Beep.", modCannotMuteAdmin: "Playing Beep." }, cap: ["Playing Beep.", "Playing Beep.", "The room is busy, try again in a few seconds."], roomCooldown: ["Playing Beep.", "Slow down a moment."], list: "- Beep [beep]\n- (restricted) AdminsOnly", playReply: "Playing Beep.", quiet: { reply: "Playing Quiet.", amplitude: 8000 }, playStarted: true, audible: { zellous: 15000, discord: 15000 }, peak: 20000, ended: true, sourcesAfter: 0, framesAfterEnd: 0, refusals, cooldown: "Slow down a moment.", nonAdminHideIgnored: true, privateRefusedReply: "That clip could not be played (CLIP_URL_URL_PRIVATE_ADDRESS).", privateErrors: 1, decoderMissing: "Clips cannot be decoded here: the operator has not installed ffmpeg.", silentAfterRefusals: 0 };
   assert.deepEqual(judge(good), []);
   const cases = [
     [{ ...good, playStarted: false }, "never played"],
+    [{ ...good, mute: { ...good.mute, bridgeMuted: "Playing Beep." } }, "muted bridge still plays"],
+    [{ ...good, mute: { ...good.mute, memberMuteIgnored: "The soundboard is muted by a moderator." } }, "member mute accepted"],
+    [{ ...good, mute: { ...good.mute, modCannotMuteAdmin: "The soundboard is muted by a moderator." } }, "mod muted an admin"],
+    [{ ...good, cap: ["Playing Beep.", "Playing Beep.", "Playing Beep."] }, "no room cap"],
+    [{ ...good, roomCooldown: ["Playing Beep.", "Playing Beep."] }, "no room cooldown"],
     [{ ...good, quiet: { reply: "Playing Quiet.", amplitude: 16000 } }, "clip volume ignored"],
     [{ ...good, audible: { zellous: 100, discord: 15000 } }, "silent zellous side"],
     [{ ...good, audible: { zellous: 15000, discord: 100 } }, "silent discord side"],

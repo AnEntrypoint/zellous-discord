@@ -69,3 +69,23 @@ test("blob fetch enforces size, hash, redirects and private hosts", async () => 
   await assert.rejects(fetchBlob("https://blob.example/big", sha, { allowPrivate: false, timeoutMs: 1000, resolver, fetcher }), /CLIP_TOO_LARGE/);
   await assert.rejects(fetchBlob("https://blob.example/final", sha, { allowPrivate: false, timeoutMs: 1000, resolver: async () => ["10.0.0.1"], fetcher }), /PRIVATE_ADDRESS/);
 });
+
+test("mute lists count only from moderators and above and never against an equal or higher rank", () => {
+  const roles = new RolesView(serverId);
+  const modKey = generateSecretKey();
+  const mod = getPublicKey(modKey);
+  roles.apply(finalizeEvent({ kind: 30078, created_at: now - 5, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [a], mods: [mod] }) }, ownerKey));
+  const instance = new SoundboardBoard({ subscribe: () => null }, serverId, roles);
+  const mute = (key: Uint8Array, muted: string[], at = now) => instance.observe(finalizeEvent({ kind: 30078, created_at: at, tags: [["d", "zellous-soundboard-mute:" + serverId]], content: JSON.stringify({ v: 1, muted }) }, key));
+  assert.equal(mute(bKey, [owner]), true);
+  assert.equal(instance.isMuted(owner), false);
+  mute(modKey, [b, a, owner, mod]);
+  assert.deepEqual([...instance.muted()].sort(), [b].sort());
+  mute(aKey, [mod, owner], now + 1);
+  assert.equal(instance.isMuted(mod), true);
+  assert.equal(instance.isMuted(owner), false);
+  assert.equal(roles.rank(owner), 4);
+  assert.equal(roles.rank(a), 3);
+  assert.equal(roles.rank(mod), 2);
+  assert.equal(roles.rank(b), 0);
+});
