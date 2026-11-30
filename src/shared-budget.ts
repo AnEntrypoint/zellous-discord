@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,34 @@ export class SharedBudget {
     if (!existsSync(this.path)) return [];
     const cutoff = this.now() - this.windowMs;
     return readFileSync(this.path, "utf8").split(String.fromCharCode(10)).map(Number).filter((at) => Number.isFinite(at) && at > cutoff);
+  }
+
+  lockTimeouts = 0;
+
+  private withLock<T>(work: () => T): T {
+    const lock = this.path + ".lock";
+    const deadline = Date.now() + 1500;
+    let fd = -1;
+    for (;;) {
+      try { fd = openSync(lock, "wx", 0o600); break; } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return work();
+        try { if (Date.now() - statSync(lock).mtimeMs > 2000) unlinkSync(lock); } catch { continue; }
+        if (Date.now() > deadline) { this.lockTimeouts += 1; return work(); }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3);
+      }
+    }
+    try { return work(); } finally {
+      closeSync(fd);
+      try { unlinkSync(lock); } catch { void 0; }
+    }
+  }
+
+  tryRecord(count = 1): boolean {
+    return this.withLock(() => {
+      if (this.limit - this.used() < count) return false;
+      this.record(count);
+      return true;
+    });
   }
 
   used(): number {
@@ -46,8 +74,8 @@ export class SharedBudget {
   async acquire(count: number, maxWaitMs = 180000): Promise<number> {
     const begin = this.now();
     for (;;) {
-      const wait = this.waitMs(count);
-      if (wait === 0) { this.record(count); return this.now() - begin; }
+      if (this.tryRecord(count)) return this.now() - begin;
+      const wait = Math.max(250, this.waitMs(count));
       if (this.now() - begin + wait > maxWaitMs) throw new Error("the shared relay publish budget did not free up within " + String(maxWaitMs) + " ms");
       await new Promise((resolve) => setTimeout(resolve, Math.min(wait, 5000)));
     }

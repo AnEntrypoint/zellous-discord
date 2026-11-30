@@ -82,10 +82,32 @@ test("three separate processes pulling from one file never exceed the limit in a
     child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });
     child.on("close", (status) => (status === 0 ? resolve(JSON.parse(out) as number[]) : reject(new Error("child exit " + String(status)))));
   }));
-  const times = (await Promise.all(runs)).flat().sort((a, b) => a - b);
+  const reported = (await Promise.all(runs)).flat();
+  assert.equal(reported.length, 30);
+  const times = readFileSync(path, "utf8").split("\n").map(Number).filter((at) => Number.isFinite(at) && at > 0).sort((a, b) => a - b);
   assert.equal(times.length, 30);
   let worst = 0;
   for (const at of times) worst = Math.max(worst, times.filter((time) => time > at - 2000 && time <= at).length);
   assert.ok(worst <= 8, "the worst 2 second window held " + String(worst) + " events across the three processes");
   assert.ok(times[times.length - 1] - times[0] >= 5000, "30 events at 8 per 2 seconds must take at least about 6 seconds");
+});
+
+test("tryRecord reserves atomically, refuses when full and recovers from a stale lock file", async () => {
+  const path = file();
+  const budget = new SharedBudget(path, 3, 60000);
+  assert.equal(budget.tryRecord(2), true);
+  assert.equal(budget.tryRecord(2), false);
+  assert.equal(budget.tryRecord(1), true);
+  assert.equal(budget.tryRecord(1), false);
+  assert.equal(budget.used(), 3);
+  const { writeFileSync, utimesSync, existsSync } = await import("node:fs");
+  writeFileSync(path + ".lock", "");
+  utimesSync(path + ".lock", new Date(Date.now() - 10000), new Date(Date.now() - 10000));
+  const fresh = new SharedBudget(file(), 1, 60000);
+  assert.equal(fresh.tryRecord(1), true);
+  const stalePath = file();
+  writeFileSync(stalePath + ".lock", "");
+  utimesSync(stalePath + ".lock", new Date(Date.now() - 10000), new Date(Date.now() - 10000));
+  assert.equal(new SharedBudget(stalePath, 1, 60000).tryRecord(1), true);
+  assert.equal(existsSync(stalePath + ".lock"), false);
 });
