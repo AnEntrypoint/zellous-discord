@@ -50,11 +50,22 @@ export class GuestPresence {
   edgesCoalesced = 0;
   rostersSent = 0;
 
-  constructor(private readonly roomFor: (channelId: string) => string | null, private readonly publisher: GuestPublisher, private readonly options: GuestOptions = GUEST_DEFAULTS) {}
+  private ticks = 0;
+
+  constructor(private readonly roomFor: (channelId: string) => string | null, private readonly publisher: GuestPublisher, private readonly options: GuestOptions = GUEST_DEFAULTS, private readonly roomIds: () => string[] = () => []) {}
 
   start(): void {
+    this.ensureRooms();
     this.ticker = setInterval(() => this.tick(), 50);
     this.ticker.unref();
+  }
+
+  ensureRooms(): void {
+    for (const roomId of this.roomIds()) if (!this.rosterSent.has(roomId) && !this.rosterDirty.has(roomId)) this.markRoster(roomId);
+  }
+
+  republishAll(): void {
+    for (const roomId of new Set([...this.roomIds(), ...this.rosterSent.keys()])) this.markRoster(roomId);
   }
 
   stop(): void {
@@ -113,6 +124,8 @@ export class GuestPresence {
   tick(): void {
     const now = this.options.now();
     for (const [userId, member] of this.members) this.flush(userId, member, now);
+    this.ticks += 1;
+    if (this.ticks % 100 === 0) this.ensureRooms();
   }
 
   private markRoster(roomId: string): void {
