@@ -17,12 +17,14 @@ function frames(count, phase, hz, amp) {
 }
 
 function fromStdin() {
-  const chunks = [];
-  process.stdin.on("data", (chunk) => chunks.push(chunk));
+  let first = true;
+  process.stdin.on("data", (chunk) => {
+    if (first) { first = false; if (chunk.toString("utf8", 0, 4) === "FAIL") process.exit(1); }
+    process.stdout.write(chunk);
+  });
   process.stdin.on("end", () => {
-    const bytes = Buffer.concat(chunks);
-    if (bytes.length === 0 || bytes.toString("utf8", 0, 4) === "FAIL") process.exit(1);
-    process.stdout.write(bytes, () => process.exit(0));
+    if (first) process.exit(1);
+    process.stdout.write("", () => process.exit(0));
   });
 }
 

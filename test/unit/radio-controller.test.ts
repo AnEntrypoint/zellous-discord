@@ -19,7 +19,7 @@ function setup(binary: string, served: string | null = "General") {
   let drops = 0;
   const sink = { served: () => served, push: (pcm: Buffer) => { frames.push(pcm); }, drop: () => { drops += 1; } };
   const log = { info: () => undefined, warn: () => undefined };
-  const options = { ...RADIO_DEFAULTS, binary, allowPrivate: true, backoffBaseMs: 30, backoffMaxMs: 60, startupTimeoutMs: 400, stallTimeoutMs: 400, healthyAfterMs: 100000, reconcileMs: 20 };
+  const options = { ...RADIO_DEFAULTS, binary, allowPrivate: true, fetchMode: "ffmpeg" as const, backoffBaseMs: 30, backoffMaxMs: 60, startupTimeoutMs: 400, stallTimeoutMs: 400, healthyAfterMs: 100000, reconcileMs: 20 };
   const controller = new RadioController(pool, serverId, () => new Map([[roomId, "General"]]), sink, log, options);
   controller.start();
   let stamp = Math.floor(Date.now() / 1000);

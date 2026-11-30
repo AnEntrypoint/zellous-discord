@@ -1,7 +1,11 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
-import type { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
+
+export function pipeArgs(): string[] {
+  return ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-probesize", "65536", "-analyzeduration", "1000000", "-fflags", "+nobuffer", "-i", "pipe:0", "-vn", "-f", "s16le", "-ac", "2", "-ar", "48000", "pipe:1"];
+}
 
 export const FRAME_BYTES = 960 * 2 * 2;
 export const FRAME_MS = 20;
@@ -37,10 +41,12 @@ export interface StreamOptions {
   highWaterBytes: number;
   lowWaterBytes: number;
   args?: string[];
+  input?: () => Promise<{ response: Readable; abort: () => void }>;
 }
 
 export class RadioStream {
-  private child: ChildProcessByStdio<null, Readable, Readable> | null = null;
+  private child: ChildProcessByStdio<Writable | null, Readable, Readable> | null = null;
+  private abortInput: (() => void) | null = null;
   private queue: Buffer[] = [];
   private queued = 0;
   private bytes = 0;
@@ -74,8 +80,22 @@ export class RadioStream {
   }
 
   start(): Promise<StreamExit> {
-    const child = spawn(this.options.binary, this.options.args ?? decoderArgs(this.options.url, 10000000), { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(this.options.binary, this.options.args ?? (this.options.input ? pipeArgs() : decoderArgs(this.options.url, 10000000)), { stdio: [this.options.input ? "pipe" : "ignore", "pipe", "pipe"] }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
     this.child = child;
+    if (this.options.input && child.stdin) {
+      const stdin = child.stdin;
+      stdin.on("error", () => undefined);
+      this.options.input().then(({ response, abort }) => {
+        this.abortInput = abort;
+        if (this.exited) { abort(); return; }
+        response.on("error", () => { stdin.end(); });
+        response.on("end", () => { stdin.end(); });
+        response.pipe(stdin);
+      }).catch((error: unknown) => {
+        this.stderrTail = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+        this.kill("FETCH_FAILED");
+      });
+    }
     this.lastData = Date.now();
     child.stdout.on("data", (chunk: Buffer) => {
       this.lastData = Date.now();
@@ -99,6 +119,7 @@ export class RadioStream {
   private settle(code: number | null, signal: string | null): void {
     if (this.exited) return;
     this.exited = true;
+    this.abortInput?.();
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
     this.finish({ code, signal, reason: this.killReason || (code === 0 ? "ENDED" : "EXITED"), bytes: this.bytes });

@@ -50,19 +50,17 @@ function startStreamServer() {
     const state = { t: 0 };
     response.writeHead(200, { "content-type": request.url?.startsWith("/wav") ? "audio/wav" : "application/octet-stream" });
     if (request.url?.startsWith("/wav")) response.write(wavHeader());
-    let open = true;
-    request.on("close", () => { open = false; });
-    const pump = () => {
-      while (open) {
-        if (!response.write(sinePcm(5, state))) { response.once("drain", pump); return; }
-      }
-    };
-    pump();
+    let waiting = false;
+    const timer = setInterval(() => {
+      if (waiting) return;
+      if (!response.write(sinePcm(5, state))) { waiting = true; response.once("drain", () => { waiting = false; }); }
+    }, 50);
+    request.on("close", () => clearInterval(timer));
   });
   return new Promise((done) => server.listen(0, "127.0.0.1", () => done({ server, port: server.address().port })));
 }
 
-function rig(binary, served) {
+function rig(binary, served, fetchMode = "ffmpeg") {
   const ownerKey = generateSecretKey();
   const adminKey = generateSecretKey();
   const memberKey = generateSecretKey();
@@ -84,7 +82,7 @@ function rig(binary, served) {
   const state = { served };
   const sink = makeRadioSink(() => state.served, toDiscord, toZellous);
   const log = { info: () => undefined, warn: () => undefined };
-  const options = { ...RADIO_DEFAULTS, binary, allowPrivate: true, reconcileMs: 50, backoffBaseMs: 40, backoffMaxMs: 80, startupTimeoutMs: 1500, stallTimeoutMs: 1500, healthyAfterMs: 600000 };
+  const options = { ...RADIO_DEFAULTS, binary, fetchMode, allowPrivate: true, reconcileMs: 50, backoffBaseMs: 40, backoffMaxMs: 80, startupTimeoutMs: 1500, stallTimeoutMs: 1500, healthyAfterMs: 600000 };
   const controller = new RadioController(pool, serverId, () => new Map([[roomId, "General"]]), sink, log, options);
   controller.start();
   let stamp = Math.floor(Date.now() / 1000);
@@ -159,12 +157,12 @@ export function judge(m) {
   return problems;
 }
 
-async function measure(binary, kind) {
+async function measure(binary, kind, mode = "ffmpeg") {
   const { server, port } = await startStreamServer();
   const id = "w" + Math.random().toString(36).slice(2, 8);
-  const url = "http://127.0.0.1:" + port + (kind === "wav" ? "/wav" : "/http") + "?id=" + id;
-  const marker = "id=" + id;
-  const r = rig(binary, "General");
+  const url = "http://127.0.0.1:" + port + (kind === "wav" ? "/wav" : mode === "bridge" ? "/pcm" : "/http") + "?id=" + id;
+  const marker = mode === "bridge" ? "pipe:0 -vn" : "id=" + id;
+  const r = rig(binary, "General", mode);
   const result = { kind };
   try {
     r.makeAdmin();
@@ -203,7 +201,7 @@ async function measure(binary, kind) {
     server.closeAllConnections?.();
     await r.stop().catch(() => undefined);
   }
-  const failing = rig(binary, "General");
+  const failing = rig(binary, "General", mode);
   try {
     failing.makeAdmin();
     failing.publish(failing.ownerKey, { on: true, url: "http://127.0.0.1:9/fail", volume: 1 });
@@ -215,7 +213,7 @@ async function measure(binary, kind) {
   } finally {
     await failing.stop();
   }
-  const missing = rig("no-such-ffmpeg-installed", "General");
+  const missing = rig("no-such-ffmpeg-installed", "General", mode);
   try {
     missing.makeAdmin();
     missing.publish(missing.ownerKey, { on: true, url, volume: 1 });
@@ -234,15 +232,19 @@ function realDecoder() {
 }
 
 async function main() {
+  const bridgeResult = await measure(fakeBinary, "pcm", "bridge");
+  const bridgeProblems = judge(bridgeResult);
+  console.log(JSON.stringify({ decoder: "fake-ffmpeg fed by the bridge fetch", problems: bridgeProblems, offMs: bridgeResult.offMs, full: { discord: Math.round(bridgeResult.playing.discord.amplitude), zellous: Math.round(bridgeResult.playing.zellous.amplitude) } }));
+  assert.deepEqual(bridgeProblems, [], "radio witness failed in bridge fetch mode: " + bridgeProblems.join("; "));
   const fakeResult = await measure(fakeBinary, "pcm");
   const fakeProblems = judge(fakeResult);
   console.log(JSON.stringify({ decoder: "fake-ffmpeg over http", problems: fakeProblems, offMs: fakeResult.offMs, failure: fakeResult.failure, half: { discord: Math.round(fakeResult.half.discord.amplitude), zellous: Math.round(fakeResult.half.zellous.amplitude) }, full: { discord: Math.round(fakeResult.playing.discord.amplitude), zellous: Math.round(fakeResult.playing.zellous.amplitude) } }));
   assert.deepEqual(fakeProblems, [], "radio witness failed with the stand-in decoder: " + fakeProblems.join("; "));
   const real = realDecoder();
   if (!real) { console.log("RADIO_WITNESS_REAL_DECODER_SKIPPED no ffmpeg on PATH and RADIO_WITNESS_FFMPEG unset"); console.log("RADIO_WITNESS_OK stand-in"); return; }
-  const realResult = await measure(real, "wav");
+  const realResult = await measure(real, "wav", "bridge");
   const realProblems = judge(realResult);
-  console.log(JSON.stringify({ decoder: "real ffmpeg " + execFileSync(real, ["-version"]).toString().split("\n")[0].slice(0, 40), problems: realProblems, offMs: realResult.offMs, full: { discord: Math.round(realResult.playing.discord.amplitude), zellous: Math.round(realResult.playing.zellous.amplitude) } }));
+  console.log(JSON.stringify({ decoder: "real ffmpeg fed by the bridge fetch " + execFileSync(real, ["-version"]).toString().split("\n")[0].slice(0, 40), problems: realProblems, offMs: realResult.offMs, full: { discord: Math.round(realResult.playing.discord.amplitude), zellous: Math.round(realResult.playing.zellous.amplitude) } }));
   assert.deepEqual(realProblems, [], "radio witness failed with real ffmpeg: " + realProblems.join("; "));
   console.log("RADIO_WITNESS_OK stand-in and real ffmpeg");
 }
