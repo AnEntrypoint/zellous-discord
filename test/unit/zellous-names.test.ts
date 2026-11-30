@@ -74,6 +74,16 @@ test("names are cleaned of control characters, brackets and length, and results 
   assert.equal(names.peek(pubkey), "Cached");
 });
 
+test("the subscription is released once the lookup settles so relay request slots are freed", async () => {
+  const released: string[] = [];
+  const opened: string[] = [];
+  const pool: NamePool = { relays: new Map([["r1", { ws: { readyState: 1 } }]]), subscribe: (id, _f, onEvent, onEose) => { opened.push(id); queueMicrotask(() => { onEvent(nick("Freed", 3)); onEose?.("r1"); }); return id; }, unsubscribe: (id) => { released.push(id); } };
+  const names = new ZellousNames(pool, serverId);
+  assert.equal(await names.resolve(pubkey), "Freed");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual(released, opened);
+});
+
 test("a changed nickname shows after the refresh interval", async () => {
   let clock = 1000;
   const first = fakePool([nick("Before", 3)]);
