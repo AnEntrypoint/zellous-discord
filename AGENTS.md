@@ -57,6 +57,6 @@ Supervision: scripts/watchdog.mjs (docs/RUNBOOK.md section 12) restarts a dead o
 
 Relay publishing is also limited host-wide: src/shared-budget.ts keeps a 60 second window shared by every process (RELAY_IP_BUDGET_PER_MINUTE, default 100); tools that publish call it first (docs/RUNBOOK.md section 10).
 
-Voice mixers use the soft limiter in src/voice/limiter.ts (npm run clip:witness). Radio reads owner/admin-signed zellous-radio events and decodes with an operator-installed ffmpeg found on PATH or RADIO_FFMPEG; the bridge never ships, bakes or downloads ffmpeg, and a missing one is the degraded feature radio-decoder-missing, never fatal (docs/SOUNDBOARD_RADIO.md, docs/RUNBOOK.md section 14, npm run radio:witness).
+Voice mixers use the soft limiter in src/voice/limiter.ts (npm run clip:witness). Radio reads owner/admin-signed zellous-radio events and decodes with an operator-installed ffmpeg found on PATH or RADIO_FFMPEG; the bridge never ships, bakes or downloads ffmpeg, and a missing one is the degraded feature radio-decoder-missing, never fatal (docs/SOUNDBOARD_RADIO.md, docs/RUNBOOK.md section 14, npm run radio:witness). Discord /sb list and /sb play use the same decoder and the merged zellous-soundboard events, only for clips with allow "all", only from the bridged served voice channel (npm run sb:witness).
 
 Alert delivery: one GitHub issue per alert kind on AnEntrypoint/zellous-discord (scripts/alert-issues.mjs from cron, the pin-drift workflow for pin drift), deduplicated and closed when the condition clears; docs/RUNBOOK.md section 13.

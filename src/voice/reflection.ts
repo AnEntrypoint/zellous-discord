@@ -11,6 +11,7 @@ import { chmodSync } from "node:fs";
 import { OpusMixer } from "./mixer.js";
 import type { RadioSink } from "../radio/controller.js";
 import { makeRadioSink } from "../radio/sink.js";
+import type { ClipSink } from "../soundboard/player.js";
 import { ZellousVoiceBridge } from "./zellous.js";
 import { ToneInjector } from "./tone.js";
 import { Metrics, type MetricSample } from "../observability.js";
@@ -257,6 +258,26 @@ export class VoiceReflection {
 
   radioSink(): RadioSink {
     return makeRadioSink(() => this.zellousBridge.state().channel, this.toDiscordMixer, this.toZellousMixer);
+  }
+
+  sbVoice(): { check(userId: string): { ok: true; channel: string } | { ok: false; reason: string } } {
+    return {
+      check: (userId: string) => {
+        const channelId = [...this.discordHumans.entries()].find(([, humans]) => humans.has(userId))?.[0];
+        if (!channelId) return { ok: false, reason: "NOT_IN_VOICE" };
+        const name = this.channelName(channelId);
+        if (!name) return { ok: false, reason: "CHANNEL_NOT_BRIDGED" };
+        if (this.zellousBridge.state().channel !== name || this.bridgeChannelId !== channelId) return { ok: false, reason: "CHANNEL_NOT_SERVED" };
+        return { ok: true, channel: name };
+      }
+    };
+  }
+
+  clipSink(): ClipSink {
+    return {
+      push: (sourceId, pcm) => { const a = this.toDiscordMixer.pushPcm(sourceId, pcm, true); const b = this.toZellousMixer.pushPcm(sourceId, pcm, true); return a || b; },
+      drop: (sourceId) => { this.toDiscordMixer.drop(sourceId); this.toZellousMixer.drop(sourceId); }
+    };
   }
 
   zellousVoice() {

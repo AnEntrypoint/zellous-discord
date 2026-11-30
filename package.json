@@ -91,6 +91,7 @@
     "voice:witness": "node scripts/voice-witness.mjs",
     "clip:witness": "node scripts/clip-witness.mjs",
     "radio:witness": "node scripts/radio-witness.mjs",
+    "sb:witness": "node scripts/sb-witness.mjs",
     "voice:rail-witness": "node scripts/voice-rail-witness.mjs",
     "restart:resume": "node scripts/restart-resume-check.mjs",
     "hub:relay-check": "node scripts/hub-relay-check.mjs"
