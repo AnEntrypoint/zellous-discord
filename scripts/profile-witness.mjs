@@ -16,6 +16,10 @@ import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { scratchRoot } from "./lib/env.mjs";
 import { playwriter } from "./playwriter.mjs";
 import { probeStep } from "./profile-probe.mjs";
+import { chooseExpectedName, lookupExpectedName } from "./lib/zellous-name.mjs";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { dtag } from "../dist/nostr.js";
+import { liveClientAuthor, visibleDiscordContent } from "../dist/live/source.js";
 
 const nl = String.fromCharCode(10);
 const channelId = "805320534370943016";
@@ -31,7 +35,89 @@ export function assertProfileRow(row, expected, marker) {
   assert.ok(row.images.includes(expected.avatarUrl), "Zellous row avatar is not the Discord server avatar " + expected.avatarUrl);
 }
 
+export function assertNameRow(content, expectedName, marker, pubkey) {
+  assert.ok(String(content).includes(marker), "marker not in the Discord message");
+  assert.equal(String(content), visibleDiscordContent(expectedName, marker), "Discord attribution is not the Zellous display name " + expectedName);
+  if (expectedName !== liveClientAuthor(pubkey)) assert.ok(!/^\[npub1/.test(String(content)), "npub prefix shown where the author has the name " + expectedName);
+}
+
+function nameSelfTest() {
+  const serverId = "test-server";
+  const pubkey = "5db360ba057d70b60bc3514011c3998e77e8d7ddceaab6ce5a77b5b45371097e";
+  const profile = function(at, body) { return { kind: 0, pubkey, created_at: at, tags: [], content: JSON.stringify(body) }; };
+  const nick = function(at, value) { return { kind: 30078, pubkey, created_at: at, tags: [["d", dtag("nick", serverId)]], content: JSON.stringify({ nick: value }) }; };
+  assert.equal(chooseExpectedName([], pubkey, serverId), liveClientAuthor(pubkey));
+  assert.equal(chooseExpectedName([profile(1, { name: "Ann" })], pubkey, serverId), "Ann");
+  assert.equal(chooseExpectedName([profile(1, { name: "Ann" }), profile(2, { name: "Bea" })], pubkey, serverId), "Bea");
+  assert.equal(chooseExpectedName([profile(1, { display_name: "Dee" })], pubkey, serverId), "Dee");
+  assert.equal(chooseExpectedName([profile(1, { name: "Ann" }), nick(1, "Nic")], pubkey, serverId), "Nic");
+  assert.equal(chooseExpectedName([profile(1, { name: "Ann" }), { ...nick(5, "Nic"), tags: [["d", "zellous-nick:other"]] }], pubkey, serverId), "Ann");
+  const marker = "zdb-name-x";
+  assertNameRow("[Ann] " + marker, "Ann", marker, pubkey);
+  assertNameRow("[" + liveClientAuthor(pubkey) + "] " + marker, liveClientAuthor(pubkey), marker, pubkey);
+  const bad = [
+    ["[" + liveClientAuthor(pubkey) + "] " + marker, "Ann", "npub prefix where a name exists"],
+    ["[Ann] " + marker, "Nic", "profile name where a nick exists"],
+    ["[Ann] other", "Ann", "missing marker"],
+    ["[Ann]" + marker, "Ann", "malformed prefix"]
+  ];
+  for (const [content, expected, label] of bad) {
+    let threw = false;
+    try { assertNameRow(content, expected, marker, pubkey); } catch { threw = true; }
+    assert.ok(threw, label + " did not fail");
+  }
+  return 6 + 2 + bad.length;
+}
+
+async function namesStage(config, rest, serverId, root) {
+  const run = randomUUID().slice(0, 8);
+  const identities = [
+    { label: "profile-name", key: generateSecretKey(), profile: { name: "zdbn-" + run }, nick: null, expectName: "zdbn-" + run },
+    { label: "no-profile", key: generateSecretKey(), profile: null, nick: null, expectName: null },
+    { label: "nick-over-profile", key: generateSecretKey(), profile: { name: "zdbo-" + run }, nick: "zdbnick-" + run, expectName: "zdbnick-" + run }
+  ];
+  const now = Math.floor(Date.now() / 1000);
+  const setup = [];
+  for (const item of identities) {
+    item.pubkey = getPublicKey(item.key);
+    item.marker = "zdb-name-" + item.label + "-" + run;
+    if (item.profile) setup.push(finalizeEvent({ kind: 0, created_at: now, tags: [], content: JSON.stringify(item.profile) }, item.key));
+    if (item.nick) setup.push(finalizeEvent({ kind: 30078, created_at: now, tags: [["d", dtag("nick", serverId)]], content: JSON.stringify({ nick: item.nick, avatar: "" }) }, item.key));
+  }
+  const posts = identities.map(function(item) { return finalizeEvent({ kind: 42, created_at: now + 1, tags: [["e", root, "", "root"]], content: item.marker }, item.key); });
+  const messageIds = [];
+  try {
+    assert.ok(await publish(config, setup) > 0, "no relay accepted the name witness profiles");
+    await sleep(2500);
+    for (const item of identities) item.expected = item.expectName ?? liveClientAuthor(item.pubkey);
+    for (const item of identities) assert.equal(await lookupExpectedName(config, serverId, item.pubkey), item.expected, item.label + ": relays do not hold the planned name");
+    assert.ok(await publish(config, posts) > 0, "no relay accepted the name witness messages");
+    const found = new Map();
+    for (let attempt = 0; attempt < 30 && found.size < identities.length; attempt += 1) {
+      await sleep(2000);
+      const list = await rest("GET", "/channels/" + channelId + "/messages?limit=50");
+      for (const item of identities) {
+        const message = list.find(function(entry) { return String(entry.content).includes(item.marker); });
+        if (message && !found.has(item.label)) { found.set(item.label, message); messageIds.push(String(message.id)); }
+      }
+    }
+    const lines = [];
+    for (const item of identities) {
+      const message = found.get(item.label);
+      assert.ok(message, item.label + ": the Zellous message never reached Discord");
+      assertNameRow(message.content, item.expected, item.marker, item.pubkey);
+      lines.push(item.label + "=" + (item.profile || item.nick ? "named" : "npub-fallback"));
+    }
+    console.log("PROFILE_WITNESS_NAMES_PASS " + lines.join(" "));
+  } finally {
+    for (const id of messageIds) await rest("DELETE", "/channels/" + channelId + "/messages/" + id).catch(function() {});
+    const removals = [...setup, ...posts].map(function(event) { return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", event.id]], content: "witness cleanup" }, identities.find(function(item) { return item.pubkey === event.pubkey; }).key); });
+    await publish(config, removals).catch(function() {});
+  }
+}
+
 function selfTest() {
+  const nameCases = nameSelfTest();
   const config = { discordGuildId: "367741339393327104" };
   const member = { nick: "Nick", avatar: "g1", user: { id: "371753800874065920", username: "user", global_name: "Global", avatar: "u1" } };
   const nick = expectedProfile(config, member.user.id, member);
@@ -84,7 +170,7 @@ function selfTest() {
     try { assertCaseShape(label, member, expected, config.discordGuildId); } catch { threw = true; }
     assert.ok(threw, label + " wrong shape did not fail");
   }
-  console.log("PROFILE_WITNESS_SELF_TEST_PASS cases=" + String(cases.length + 1 + CASES.length + wrong.length));
+  console.log("PROFILE_WITNESS_SELF_TEST_PASS cases=" + String(cases.length + 1 + CASES.length + wrong.length + nameCases));
 }
 
 export const CASES = [
@@ -180,6 +266,7 @@ async function main() {
     mkdirSync(dirname(evidencePath), { recursive: true });
     writeFileSync(evidencePath, JSON.stringify({ at: new Date().toISOString(), guildId: config.discordGuildId, pin: LIVE_WIREWEAVE_PIN, cases: evidence }, null, 2), { mode: 0o600 });
     console.log("PROFILE_WITNESS_EVIDENCE " + evidencePath + " cases=" + String(evidence.length));
+    await namesStage(config, rest, serverId, root);
     console.log("PROFILE_WITNESS_PASS cases=" + String(cases.length));
   } finally {
     await rest("DELETE", "/channels/" + channelId + "/messages/" + created.id).catch(function() {});
@@ -189,4 +276,7 @@ async function main() {
 }
 
 if (process.argv.includes("--self-test")) selfTest();
-else await main();
+else if (process.argv.includes("--names")) {
+  const config = loadConfigFromEnvFile();
+  await namesStage(config, createDiscordRequest(config), resolveServerId(config, ownerHex(config)), channelRoot(resolveServerId(config, ownerHex(config)), channelId));
+} else await main();

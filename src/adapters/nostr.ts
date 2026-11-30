@@ -16,15 +16,19 @@ import { createNodeWireweave } from "../wireweave-node.js";
 import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomRecord, Source } from "../types.js";
 import { voiceBridgePubkey } from "../voice/zellous.js";
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
+import { ZellousNames, type NamePool } from "../live/names.js";
 import { bridgedMessageEvent, BRIDGE_TAG, channelRoot, discordMessageKey, discordProfileEvent, resolveZellousMessage, rootChannelMap } from "../live/source.js";
 
 export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
   private readonly ww: Wireweave;
   private listeners: Array<() => void> = [];
+  private inbound: Promise<void> = Promise.resolve();
+  readonly names: ZellousNames;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore) {
     this.ww = createNodeWireweave(config);
+    this.names = new ZellousNames(this.ww.pool as unknown as NamePool, serverId);
     this.ww.pool.addEventListener("publish-status", (event) => this.countPublish(event.detail));
     this.ww.pool.addEventListener("rate-limited", () => this.metrics.increment("relay.publish.rate_limited"));
     this.ww.channels.load(this.serverId, () => {});
@@ -114,7 +118,9 @@ export class NostrAdapter implements BridgeAdapter {
       this.listeners.push(() => target.removeEventListener(name, listener));
     };
     attach(this.ww.channels, "updated", (detail) => this.roomEvent(detail, "room.upsert"));
-    this.ww.pool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: Event) => { void handler(this.messageEvent(event, "message.create")); });
+    this.ww.pool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: Event) => {
+      this.inbound = this.inbound.then(async () => { await handler(await this.messageEvent(event, "message.create")); }).catch((error) => { this.logger.warn("zellous message handling failed", { message: error instanceof Error ? error.message : String(error) }); });
+    });
     attach(this.ww.chat, "typing", (detail) => this.sideEvent("message.typing", detail));
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
     attach(this.ww.reactions, "updated", (detail) => this.sideEvent("message.reaction", detail));
@@ -177,6 +183,7 @@ export class NostrAdapter implements BridgeAdapter {
   async close(): Promise<void> {
     for (const remove of this.listeners) remove();
     this.listeners = [];
+    this.names.close();
     this.ww.pool.disconnect();
   }
 
@@ -203,7 +210,7 @@ export class NostrAdapter implements BridgeAdapter {
     return [{ kinds: [42], "#e": roots, limit: 200 }];
   }
 
-  private messageEvent(detail: WireDetail, operation: "message.create"): CanonicalEvent {
+  private async messageEvent(detail: WireDetail, operation: "message.create"): Promise<CanonicalEvent> {
     const raw = detail.message ?? detail.list?.at(-1) ?? detail;
     const eventId = String(raw.id ?? "messages");
     const tags = (raw.tags ?? []) as string[][];
@@ -211,7 +218,7 @@ export class NostrAdapter implements BridgeAdapter {
     if (!target) return this.suppressedEvent(eventId, operation);
     if (this.echo.isZellous(eventId) || tags.some(function(tag) { return tag[0] === "t" && tag[1] === BRIDGE_TAG; })) return this.suppressedEvent(eventId, operation);
     const discordId = target.discordId;
-    const username = target.username;
+    const username = target.live ? await this.names.resolve(String(raw.pubkey ?? "")) : target.username;
     const zellousChannelId = "room-" + discordId;
     const room = this.mapping.getRoomByDiscordId(discordId);
     const createdAt = Number(raw.created_at ?? Math.floor(Date.now() / 1000)) * 1000;
