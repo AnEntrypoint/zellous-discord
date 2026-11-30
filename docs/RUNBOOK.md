@@ -261,3 +261,13 @@ What it is: scripts/watchdog.mjs, run once a minute. It checks the number of dis
 Witness: npm run watchdog:probe (window A) runs the same script against a probe instance and checks the whole policy: kill -9, first check waits and the second restarts (new pid, /ready 200); three checks skip under a window lock and two under a restart lock while the probe stays down; a probe that is degraded-idle but ready is left alone (status "degraded-idle", action none); a third restart works, the fourth inside the hour is refused (circuit-open, exit 1, exactly one alert line, probe left down); the revived probe then exports zdb_watchdog_circuit_open 1, zdb_watchdog_cap_hits_total 1 and zdb_watchdog_restarts_last_hour 3 and opens the watchdog_circuit_open alert in 1.5 seconds; a healthy check closes the circuit. Evidence 2026-11-29 23:52Z: logActions wait, restart, skip, skip, skip, wait, restart, skip, skip, wait, restart, wait, circuit-open, circuit-open, none.
 
 Limits: it does not detect a service that answers /ready but is broken (alerts do that), and it cannot restart a host that is down.
+
+Installed on this host, 2026-11-29 23:55:55Z (the only host change of this step), as a block in /config/crontab (the file cron re-reads every 30 seconds; there is no systemd user bus in this s6 container):
+
+```
+# BEGIN zellous-discord-watchdog (installed 2026-11-29 by the bridge; delete everything from BEGIN to END to revert)
+* * * * * cd /config/workspace/zellous-discord && /config/nvm/versions/node/v24.20.0/bin/node scripts/watchdog.mjs > /dev/null 2>> /config/logs/zdb-watchdog.err
+# END zellous-discord-watchdog
+```
+
+First run under cron at 23:57:02Z: data/watchdog.json written at mode 600 with failures 0 and lastOkAt set, no decision lines (the log only gets lines when something is not ok), /config/logs/zdb-watchdog.err empty, and the live service (pid 2429822) untouched. Revert: delete the block from /config/crontab (the file as it was before is saved for this session at /config/tmp/claude-1000/-config-workspace-zellous-discord/25d8e700-40f9-495c-b2d0-05fbf26571ac/scratchpad/crontab.before-watchdog; the backup block above it is a separate block and stays); optionally delete data/watchdog.json and the three /config/logs/zdb-watchdog* files. Where to look: /config/logs/zdb-watchdog.log for restarts and waits, /config/logs/zdb-watchdog-alert.log for the cap alert, zdb_watchdog_* metrics and the watchdog_restarted and watchdog_circuit_open alerts in /health (they appear once the service has been restarted onto a build that exports them).

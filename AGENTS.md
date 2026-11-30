@@ -53,4 +53,4 @@ Relay publishing goes through one token bucket (src/publish-gate.ts, RELAY_PUBLI
 
 Connectivity: /health reports gateway and relays; discord-gateway and relays-below-quorum are degraded features; the bridge pool does not rotate relays; failed Discord voice joins are retried. docs/RUNBOOK.md section 11 and npm run chaos:probe are the evidence.
 
-Supervision: scripts/watchdog.mjs (docs/RUNBOOK.md section 12) restarts a dead or hung service after three failed minutes, never inside a witness window (data/window.lock), at most three times an hour; it is not installed in the host crontab until the owner approves.
+Supervision: scripts/watchdog.mjs (docs/RUNBOOK.md section 12) restarts a dead or hung service after three failed minutes, never inside a witness window (data/window.lock), at most three times an hour; it is installed in the host crontab (block zellous-discord-watchdog in /config/crontab, revert by deleting that block; docs/RUNBOOK.md section 12).
