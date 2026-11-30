@@ -1,0 +1,82 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import type { Event, Filter } from "nostr-tools";
+import { cleanName, pickName, ZellousNames, type NamePool } from "../../src/live/names.js";
+import { liveClientAuthor } from "../../src/live/source.js";
+import { dtag } from "../../src/nostr.js";
+
+const key = generateSecretKey();
+const pubkey = getPublicKey(key);
+const serverId = "a".repeat(64) + ":discord-1";
+const nickD = dtag("nick", serverId);
+
+function fakePool(events: Event[], eose = true) {
+  const subs: Array<{ id: string; filters: Filter[] }> = [];
+  const pool: NamePool = {
+    relays: new Map([["r1", { ws: { readyState: 1 } }]]),
+    subscribe: (id, filters, onEvent, onEose) => {
+      subs.push({ id, filters });
+      queueMicrotask(() => { for (const event of events) onEvent(event); if (eose) onEose?.("r1"); });
+      return id;
+    },
+    unsubscribe: () => undefined
+  };
+  return { pool, subs };
+}
+
+const meta = (name: string, display: string, at: number) => finalizeEvent({ kind: 0, created_at: at, tags: [], content: JSON.stringify({ name, display_name: display }) }, key);
+const nick = (value: string, at: number) => finalizeEvent({ kind: 30078, created_at: at, tags: [["d", nickD]], content: JSON.stringify({ nick: value }) }, key);
+
+test("the server nickname wins over the profile name, which wins over the display name", async () => {
+  const { pool } = fakePool([meta("profileName", "Display", 10), nick("ServerNick", 20)]);
+  assert.equal(await new ZellousNames(pool, serverId).resolve(pubkey), "ServerNick");
+  const second = fakePool([meta("profileName", "Display", 10)]);
+  assert.equal(await new ZellousNames(second.pool, serverId).resolve(pubkey), "profileName");
+  const third = fakePool([meta("", "Display", 10)]);
+  assert.equal(await new ZellousNames(third.pool, serverId).resolve(pubkey), "Display");
+  assert.equal(pickName("", "", "d"), "d");
+});
+
+test("an unnamed or silent author falls back to the npub form and a missing EOSE ends at the wait", async () => {
+  const none = fakePool([]);
+  assert.equal(await new ZellousNames(none.pool, serverId).resolve(pubkey), liveClientAuthor(pubkey));
+  const silent = fakePool([], false);
+  const started = Date.now();
+  assert.equal(await new ZellousNames(silent.pool, serverId, { waitMs: 80 }).resolve(pubkey), liveClientAuthor(pubkey));
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("events from other keys, forged signatures, other servers and stale versions are ignored; newer wins", async () => {
+  const other = generateSecretKey();
+  const foreign = finalizeEvent({ kind: 0, created_at: 50, tags: [], content: JSON.stringify({ name: "Impostor" }) }, other);
+  const forged = meta("Forged", "", 60);
+  forged.content = JSON.stringify({ name: "Tampered" });
+  const wrongServer = finalizeEvent({ kind: 30078, created_at: 70, tags: [["d", dtag("nick", "b".repeat(64) + ":x")]], content: JSON.stringify({ nick: "Elsewhere" }) }, key);
+  const { pool } = fakePool([foreign, forged, wrongServer, meta("Old", "", 5), meta("New", "", 9)]);
+  assert.equal(await new ZellousNames(pool, serverId).resolve(pubkey), "New");
+});
+
+test("names are cleaned of control characters, brackets and length, and results are cached", async () => {
+  assert.equal(cleanName("a\u0007b [x]\u202e"), "a b (x)");
+  assert.equal(cleanName("x".repeat(200)).length, 64);
+  assert.equal(cleanName(5), "");
+  const { pool, subs } = fakePool([nick("Cached", 3)]);
+  const names = new ZellousNames(pool, serverId);
+  assert.equal(await names.resolve(pubkey), "Cached");
+  assert.equal(await names.resolve(pubkey), "Cached");
+  assert.equal(subs.length, 1);
+  assert.equal(names.peek(pubkey), "Cached");
+});
+
+test("a changed nickname shows after the refresh interval", async () => {
+  let clock = 1000;
+  const first = fakePool([nick("Before", 3)]);
+  const names = new ZellousNames(first.pool, serverId, { refreshMs: 500, now: () => clock });
+  assert.equal(await names.resolve(pubkey), "Before");
+  const events = [nick("Before", 3), nick("After", 9)];
+  const next: NamePool = { relays: first.pool.relays, subscribe: (id, _f, onEvent, onEose) => { queueMicrotask(() => { for (const event of events) onEvent(event); onEose?.("r1"); }); return id; }, unsubscribe: () => undefined };
+  (names as unknown as { pool: NamePool }).pool = next;
+  clock += 600;
+  assert.equal(await names.resolve(pubkey), "After");
+});

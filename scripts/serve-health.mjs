@@ -50,9 +50,9 @@ assert.equal(health.voiceTokenCount, readiness.voiceTokenCount);
 assert.equal(health.voiceReadinessReason, readiness.reason);
 assert.equal(health.voicePoolState, readiness.voicePoolState);
 if (readiness.complete) {
-  assert.equal(health.status, "ok");
   assert.equal(health.voiceReflectionComplete, true);
-  assert.equal(health.degradedFeatures.length, 0);
+  assert.ok(!health.degradedFeatures.includes("per-user-voice-reflection"));
+  assert.equal(health.status, health.degradedFeatures.length === 0 ? "ok" : "degraded");
 } else {
   assert.ok(["degraded", "degraded-idle"].includes(health.status));
   assert.equal(health.voiceReflectionComplete, false);

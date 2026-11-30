@@ -71,6 +71,7 @@ export interface ZellousMessageTarget {
   root: string;
   discordId: string;
   username: string;
+  live: boolean;
 }
 
 export function resolveZellousMessage(tags: string[][], roots: Map<string, string>, pubkey: string): ZellousMessageTarget | null {
@@ -81,7 +82,7 @@ export function resolveZellousMessage(tags: string[][], roots: Map<string, strin
   const attributed = parseAttribution(tags);
   const username = attributed ?? (attributionTags.length === 0 ? liveClientAuthor(pubkey) : null);
   if (!root || !discordId || !username || username === "bridge") return null;
-  return { root, discordId, username };
+  return { root, discordId, username, live: attributed === null };
 }
 
 export function visibleDiscordContent(username: string, content: string): string {

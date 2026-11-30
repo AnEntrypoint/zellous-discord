@@ -52,7 +52,8 @@ export class ForumBridge {
     private readonly forumIds: () => string[],
     private readonly store: ForumStore,
     private readonly call: DiscordCall = discordRequest,
-    private readonly pause: (ms: number) => Promise<void> = sleep
+    private readonly pause: (ms: number) => Promise<void> = sleep,
+    private readonly names: { resolve(pubkey: string): Promise<string> } | null = null
   ) {
     this.profiles = new ProfileResolver(config, async (userId) => {
       try { return await this.call(config, "GET", "/guilds/" + config.discordGuildId + "/members/" + userId) as DiscordMemberBody; } catch { return null; }
@@ -161,8 +162,10 @@ export class ForumBridge {
     return mirrored;
   }
 
-  private authorOf(event: Event): string {
-    return parseAttribution(event.tags ?? []) ?? liveClientAuthor(String(event.pubkey));
+  private async authorOf(event: Event): Promise<string> {
+    const attributed = parseAttribution(event.tags ?? []);
+    if (attributed) return attributed;
+    return this.names ? await this.names.resolve(String(event.pubkey)) : liveClientAuthor(String(event.pubkey));
   }
 
   async onZellousPost(event: Event): Promise<void> {
@@ -174,7 +177,7 @@ export class ForumBridge {
     this.inflight.add(id);
     try {
       const title = String((event.tags ?? []).find((tag: string[]) => tag[0] === "title")?.[1] ?? "untitled");
-      const username = this.authorOf(event);
+      const username = await this.authorOf(event);
       const content = visibleDiscordContent(username, String(event.content || title));
       const created = await this.call(this.config, "POST", "/channels/" + forumId + "/threads", { name: threadName(title), auto_archive_duration: 10080, message: { content, allowed_mentions: { parse: [] } } }) as { id: string };
       this.store.rememberMirroredMessage(created.id);
@@ -200,7 +203,7 @@ export class ForumBridge {
     }
     this.inflight.add(id);
     try {
-      const username = this.authorOf(event);
+      const username = await this.authorOf(event);
       const created = await this.call(this.config, "POST", "/channels/" + record.threadId + "/messages", { content: visibleDiscordContent(username, String(event.content)), allowed_mentions: { parse: [] } }) as { id: string };
       this.store.rememberMirroredMessage(created.id);
       this.store.rememberReply(id, created.id);

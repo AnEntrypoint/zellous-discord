@@ -72,7 +72,7 @@ export class VoiceReflection {
       this.logger.info(event, detail);
     };
     this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
-    this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz);
+    this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz, 15000, config.voiceAgcTargetRms > 0 ? { targetRms: config.voiceAgcTargetRms, gateRms: 400, maxGain: config.voiceAgcMaxGain } : null);
     this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus), 20, config.voiceProbeHz);
     this.timers.push(setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref());
     this.tone = config.voiceTestToneHz > 0 ? new ToneInjector(this.toZellousMixer, config.voiceTestToneHz, config.voiceTestToneBurstMs, config.voiceTestToneIntervalMs, () => this.zellousBridge.state().connected, join(config.bridgeStateDir, "tone-bursts.jsonl"), () => ({ rtpSent: this.zellousBridge.mediaCounters().sent, syntheticFrames: this.toZellousMixer.counters().syntheticFramesOut })) : null;

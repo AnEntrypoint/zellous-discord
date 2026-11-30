@@ -7,6 +7,7 @@ import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
+import { lookupExpectedName } from "./lib/zellous-name.mjs";
 import { channelRoot, liveClientAuthor, resolveZellousMessage, rootChannelMap, visibleDiscordContent } from "../dist/live/source.js";
 import { Ledger } from "../dist/ledger.js";
 import { MappingStore } from "../dist/mapping.js";
@@ -191,13 +192,15 @@ async function main() {
   await sleep(1500);
   const settled = new Map();
   for (const channel of channels) settled.set(channel.id, await discordRequest("GET", "/channels/" + channel.id + "/messages?limit=50"));
+  const expectedNames = new Map();
+  for (const target of targets) expectedNames.set(target.name, await lookupExpectedName(config, serverId, ui[target.name].pubkey));
   const reflected = targets.map(function(target) {
     const marker = markers[target.name];
     const own = settled.get(target.id).filter(function(message) { return String(message.content).includes(marker); });
     const wrong = targets.filter(function(other) { return other.id !== target.id; }).reduce(function(total, other) { return total + settled.get(other.id).filter(function(message) { return String(message.content).includes(marker); }).length; }, 0);
     assert.equal(own.length, 1, "marker missing or duplicated in its Discord channel: " + target.name);
     assert.equal(wrong, 0, "marker reflected to the wrong Discord channel: " + target.name);
-    const username = liveClientAuthor(ui[target.name].pubkey);
+    const username = expectedNames.get(target.name);
     assert.equal(own[0].content, visibleDiscordContent(username, marker), "visible attribution mismatch: " + target.name);
     const state = uiStates[target.name];
     const stepList = target.name === "inference" ? browser.firstSteps : browser.secondSteps;
