@@ -48,6 +48,8 @@ const entries = [
   { name: "alert-issues", args: ["--self-test"], windows: ["offline"] },
   { name: "clip:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "clip:witness", windows: ["offline"] },
+  { name: "radio:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "radio:witness", windows: ["offline"] },
   { name: "alert-issues:probe",windows: ["chaos"], live: true },
   { name: "alert:probe",windows: ["a"] },
   { name: "backup:check",windows: ["a"] },

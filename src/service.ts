@@ -22,6 +22,8 @@ import { ForumBridge } from "./forum/bridge.js";
 import { ForumStore } from "./forum/store.js";
 import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
+import { RadioController, RADIO_DEFAULTS } from "./radio/controller.js";
+import { zellousVoiceRoomId } from "./voice/presence.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
 import type { Config } from "./config.js";
@@ -40,6 +42,7 @@ export class BridgeService {
   private echo: BridgeEchoStore | null = null;
   private voice: VoiceReflection | null = null;
   private forum: ForumBridge | null = null;
+  private radio: RadioController | null = null;
   private stopping = false;
   private readonly alerts = new AlertEngine();
   private alertTimer: NodeJS.Timeout | null = null;
@@ -77,6 +80,9 @@ export class BridgeService {
     if (this.zellous instanceof NostrAdapter) {
       this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), this.zellous.pool, () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir));
       this.forum.start();
+      const radioRooms = () => new Map(mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
+      this.radio = new RadioController(this.zellous.pool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts });
+      this.radio.start();
     }
     this.metrics.set("service.started", 1);
     this.health = new HealthServer(config.healthPort, this.metrics, () => this.snapshot(), (body) => {
@@ -109,6 +115,7 @@ export class BridgeService {
     };
     if (this.alertTimer) { clearInterval(this.alertTimer); this.alertTimer = null; }
     this.forum?.stop();
+    await this.radio?.stop();
     await Promise.all([
       step("health", this.health ? () => this.health!.stop() : null),
       step("voice", this.voice ? () => this.voice!.stop() : null),
@@ -139,6 +146,7 @@ export class BridgeService {
       ...this.metrics.samples(),
       ...backup,
       ...(this.voice ? this.voice.metricSamples() : []),
+      ...(this.radio ? this.radio.samples() : []),
       ...publishGate.samples(),
       ...this.connectivitySamples(),
       ...alertSamples,
@@ -196,7 +204,7 @@ export class BridgeService {
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
     const gateway = this.discord instanceof DiscordAdapter && !this.stopping ? this.discord.gatewayState() : null;
     const relays = this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.relayState() : null;
-    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays)] : ["uninitialized"];
+    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : [])] : ["uninitialized"];
     const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
       status: healthStatus(features, activity, this.stopping),
@@ -225,6 +233,7 @@ export class BridgeService {
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,
       voiceSessions: this.voice ? this.voice.sessions() : [],
+      radio: this.radio ? this.radio.snapshot() : null,
       rooms: state?.rooms.size ?? 0,
       messages: state?.messages.size ?? 0,
       suppressions: state?.suppressions.size ?? 0,
