@@ -1,5 +1,6 @@
 import type { Event, Filter } from "nostr-tools";
 import { FRAME_BYTES, FRAME_MS, RadioStream, resolveDecoder, type StreamExit } from "./decoder.js";
+import { guardedGet } from "./fetch.js";
 import { checkStreamUrl, type Resolver, systemResolver } from "./net.js";
 import { checkRadioEvent, dTagOf, KIND_APP_DATA, RolesView, type RadioConfig } from "./schema.js";
 
@@ -32,9 +33,10 @@ export interface RadioOptions {
   startupTimeoutMs: number;
   stallTimeoutMs: number;
   reconcileMs: number;
+  fetchMode: "bridge" | "ffmpeg";
 }
 
-export const RADIO_DEFAULTS: RadioOptions = { binary: "ffmpeg", allowPrivate: false, maxConsecutiveFailures: 5, backoffBaseMs: 2000, backoffMaxMs: 60000, failedCooldownMs: 900000, healthyAfterMs: 10000, startupTimeoutMs: 15000, stallTimeoutMs: 10000, reconcileMs: 1000 };
+export const RADIO_DEFAULTS: RadioOptions = { binary: "ffmpeg", allowPrivate: false, maxConsecutiveFailures: 5, backoffBaseMs: 2000, backoffMaxMs: 60000, failedCooldownMs: 900000, healthyAfterMs: 10000, startupTimeoutMs: 15000, stallTimeoutMs: 10000, reconcileMs: 1000, fetchMode: "bridge" };
 
 export interface RadioSnapshot {
   state: RadioState;
@@ -200,7 +202,7 @@ export class RadioController {
   private launch(winner: Winner, key: string, roomId: string): void {
     const binary = resolveDecoder(this.options.binary);
     if (!binary || this.stopped) return;
-    const stream = new RadioStream({ binary, url: winner.config.url, startupTimeoutMs: this.options.startupTimeoutMs, stallTimeoutMs: this.options.stallTimeoutMs, highWaterBytes: FRAME_BYTES * 100, lowWaterBytes: FRAME_BYTES * 40 });
+    const stream = new RadioStream({ binary, url: winner.config.url, startupTimeoutMs: this.options.startupTimeoutMs, stallTimeoutMs: this.options.stallTimeoutMs, highWaterBytes: FRAME_BYTES * 100, lowWaterBytes: FRAME_BYTES * 40, input: this.options.fetchMode === "bridge" ? () => guardedGet(winner.config.url, { allowPrivate: this.options.allowPrivate, connectTimeoutMs: 10000, maxRedirects: 4 }) : undefined });
     this.stream = stream;
     this.streamKey = key;
     this.streamRoom = roomId;

@@ -58,6 +58,7 @@ export interface Config {
   voiceJoins: boolean;
   radioFfmpeg: string;
   radioAllowPrivateHosts: boolean;
+  radioFetchMode: "bridge" | "ffmpeg";
   sbCommands: boolean;
   voiceBridgeOffererPrefix: string;
   voiceTestToneBurstMs: number;
@@ -89,6 +90,7 @@ const schema = z.object({
   VOICE_BRIDGE_OFFERER_PREFIX: z.string().regex(/^[0-9a-f]{0,4}$/).default("fff"),
   VOICE_JOINS: z.enum(["true", "false", "1", "0"]).default("true"),
   RADIO_FFMPEG: z.string().min(1).default("ffmpeg"),
+  RADIO_FETCH_MODE: z.enum(["bridge", "ffmpeg"]).default("bridge"),
   RADIO_ALLOW_PRIVATE_HOSTS: z.enum(["true", "false", "1", "0"]).default("false"),
   SB_COMMANDS: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_STABLE_HUB: z.enum(["true", "false", "1", "0"]).default("true"),
@@ -186,6 +188,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     voiceStableHub: parsed.VOICE_STABLE_HUB === "true" || parsed.VOICE_STABLE_HUB === "1",
     voiceJoins: parsed.VOICE_JOINS === "true" || parsed.VOICE_JOINS === "1",
     radioFfmpeg: parsed.RADIO_FFMPEG,
+    radioFetchMode: parsed.RADIO_FETCH_MODE,
     radioAllowPrivateHosts: parsed.RADIO_ALLOW_PRIVATE_HOSTS === "true" || parsed.RADIO_ALLOW_PRIVATE_HOSTS === "1",
     sbCommands: parsed.SB_COMMANDS === "true" || parsed.SB_COMMANDS === "1",
     voiceBridgeOffererPrefix: parsed.VOICE_BRIDGE_OFFERER_PREFIX,
