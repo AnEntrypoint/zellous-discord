@@ -15,8 +15,13 @@ export class RelayGuestPublisher implements GuestPublisher {
   rosterEvents = 0;
   edgeEvents = 0;
   failures = 0;
+  lastRosterAt = 0;
+  lastRosterRoom = "";
+  readonly startedAt: number;
 
-  constructor(private readonly pool: EventPool, private readonly secretKey: Uint8Array, private readonly serverId: string, private readonly log: PublisherLog, private readonly now: () => number = Date.now, private readonly heartbeatMs: number = GUESTS_HEARTBEAT_MS) {}
+  constructor(private readonly pool: EventPool, private readonly secretKey: Uint8Array, private readonly serverId: string, private readonly log: PublisherLog, private readonly now: () => number = Date.now, private readonly heartbeatMs: number = GUESTS_HEARTBEAT_MS) {
+    this.startedAt = now();
+  }
 
   roster(roomId: string, guests: Guest[]): void {
     const state = this.rooms.get(roomId) ?? { guests: [], lastCreated: 0, heartbeat: null };
@@ -24,11 +29,16 @@ export class RelayGuestPublisher implements GuestPublisher {
     this.rooms.set(roomId, state);
     this.send(roomId, state);
     if (state.heartbeat) clearInterval(state.heartbeat);
-    state.heartbeat = null;
-    if (guests.length > 0) {
-      state.heartbeat = setInterval(() => this.send(roomId, state), this.heartbeatMs);
-      state.heartbeat.unref();
-    }
+    state.heartbeat = setInterval(() => this.send(roomId, state), this.heartbeatMs);
+    state.heartbeat.unref();
+  }
+
+  rosterAgeMs(): number {
+    return this.now() - (this.lastRosterAt || this.startedAt);
+  }
+
+  roomCount(): number {
+    return this.rooms.size;
   }
 
   private send(roomId: string, state: { guests: Guest[]; lastCreated: number }): void {
@@ -36,6 +46,8 @@ export class RelayGuestPublisher implements GuestPublisher {
     state.lastCreated = created;
     this.publish(rosterEvent(this.secretKey, this.serverId, roomId, state.guests, created, this.now()), "roster");
     this.rosterEvents += 1;
+    this.lastRosterAt = this.now();
+    this.lastRosterRoom = roomId;
   }
 
   edge(roomId: string, userId: string, speaking: boolean): void {
@@ -64,7 +76,9 @@ export class RelayGuestPublisher implements GuestPublisher {
     return [
       { name: "guests.roster_events", value: this.rosterEvents, kind: "counter" },
       { name: "guests.edge_events", value: this.edgeEvents, kind: "counter" },
-      { name: "guests.publish_failures", value: this.failures, kind: "counter" }
+      { name: "guests.publish_failures", value: this.failures, kind: "counter" },
+      { name: "guests.rooms", value: this.rooms.size, kind: "gauge" },
+      { name: "guests.roster_age_seconds", value: Math.round(this.rosterAgeMs() / 1000), kind: "gauge" }
     ];
   }
 }

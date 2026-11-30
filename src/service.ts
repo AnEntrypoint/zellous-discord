@@ -28,6 +28,7 @@ import { voiceBridgePubkey } from "./voice/zellous.js";
 import { SoundboardBoard } from "./soundboard/board.js";
 import { GuestPresence } from "./guests/engine.js";
 import { RelayGuestPublisher } from "./guests/publisher.js";
+import { GUESTS_HEARTBEAT_MS } from "./guests/events.js";
 import { profileFromParts } from "./live/profile.js";
 import { bridgeSecretKey, publicKeyHex } from "./identity.js";
 import { SoundEnforcer } from "./soundboard/enforce.js";
@@ -188,6 +189,7 @@ export class BridgeService {
       ...(this.sb ? this.sb.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
+      { name: "guests.enabled", value: this.guestsState === "on" ? 1 : 0, kind: "gauge" },
       ...(this.discord instanceof DiscordAdapter && this.discord.webhooks ? this.discord.webhooks.samples() : []),
       ...(this.guestPublisher ? this.guestPublisher.samples() : []),
       ...(this.sbRegistration ? [{ name: "sb.commands_registered", value: this.sbRegistration.registered ? 1 : 0, kind: "gauge" as const }] : []),
@@ -211,7 +213,8 @@ export class BridgeService {
       return null;
     };
     this.guestPublisher = new RelayGuestPublisher(this.zellous.pool as never, secret, serverId, this.logger!.child("guests"));
-    this.guests = new GuestPresence(roomFor, this.guestPublisher);
+    const roomIds = (): string[] => mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => zellousVoiceRoomId(serverId, String(room.name)));
+    this.guests = new GuestPresence(roomFor, this.guestPublisher, undefined, roomIds);
     this.guests.start();
     const guests = this.guests;
     this.discord.voiceStateHandler = (state) => {
@@ -250,6 +253,10 @@ export class BridgeService {
     const droppedNow = (values["publish.dropped"] ?? 0);
     if (droppedNow > this.droppedSeen) this.logger?.warn("publish queue dropped events", { dropped: droppedNow - this.droppedSeen, total: droppedNow, overflow: values["publish.dropped_overflow"] ?? 0, stale: values["publish.dropped_stale"] ?? 0 });
     this.droppedSeen = droppedNow;
+    if (this.guests && this.guestPublisher && this.guestPublisher.rosterAgeMs() > 3 * GUESTS_HEARTBEAT_MS) {
+      this.logger?.warn("guest roster stale, republishing", { ageMs: this.guestPublisher.rosterAgeMs(), rooms: this.guestPublisher.roomCount() });
+      this.guests.republishAll();
+    }
     const transition = this.alerts.evaluate(Date.now());
     for (const name of transition.opened) this.logger?.warn("alert firing", { alert: name, severity: this.alerts.rule(name)?.severity, describe: this.alerts.rule(name)?.describe });
     for (const name of transition.resolved) this.logger?.info("alert resolved", { alert: name });
@@ -301,7 +308,7 @@ export class BridgeService {
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
       webhooks: this.discord instanceof DiscordAdapter && this.discord.webhooks ? { enabled: true, sent: this.discord.webhooks.sent, fallbacks: this.discord.webhooks.fallbacks, failures: this.discord.webhooks.failures, lastError: this.discord.webhooks.lastError } : { enabled: false },
-      guests: { state: this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0 },
+      guests: { state: this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0, rooms: this.guestPublisher?.roomCount() ?? 0, lastRosterAt: this.guestPublisher?.lastRosterAt ? new Date(this.guestPublisher.lastRosterAt).toISOString() : null, lastRosterRoom: this.guestPublisher?.lastRosterRoom || null, lastRosterAgeMs: this.guestPublisher ? this.guestPublisher.rosterAgeMs() : null, heartbeatMs: GUESTS_HEARTBEAT_MS },
       soundboard: this.sb ? { registration: this.sbRegistration, plays: this.sb.plays, refusals: this.sb.refusals, errors: this.sb.errors } : null,
       rooms: state?.rooms.size ?? 0,
       messages: state?.messages.size ?? 0,
