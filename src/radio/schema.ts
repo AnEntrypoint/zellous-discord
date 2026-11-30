@@ -91,7 +91,7 @@ export function parseRadioContent(raw: string): RadioConfig | null {
   try { data = JSON.parse(raw) as typeof data; } catch { return null; }
   if (data.v !== 1 || typeof data.on !== "boolean" || typeof data.url !== "string" || typeof data.volume !== "number") return null;
   if (!Number.isFinite(data.volume) || data.volume < 0 || data.volume > 1) return null;
-  const name = typeof data.name === "string" ? data.name.slice(0, 64) : "";
+  const name = typeof data.name === "string" ? data.name.slice(0, 32) : "";
   const url = data.url.trim();
   if (url !== "" && !(url.length <= 2048 && /^https?:\/\/[^\s]+$/i.test(url))) return null;
   return { on: data.on, url, name, volume: data.volume };
@@ -119,6 +119,7 @@ export interface Clip {
   sha256: string;
   bytes: number;
   durMs: number;
+  volume: number;
   order: number;
   allow: "all" | "mods" | "admins" | string[];
 }
@@ -136,7 +137,10 @@ export function parseClips(raw: string): Clip[] | null {
     const allow = item.allow === "all" || item.allow === "mods" || item.allow === "admins" ? item.allow : Array.isArray(item.allow) ? stringList(item.allow) : null;
     if (typeof item.id !== "string" || !CLIP_ID.test(item.id) || typeof item.name !== "string" || item.name.length > 32 || typeof item.url !== "string" || !/^https?:\/\//i.test(item.url) || typeof item.sha256 !== "string" || !HEX64.test(item.sha256)) continue;
     if (typeof item.bytes !== "number" || item.bytes < 1 || item.bytes > 1048576 || typeof item.durMs !== "number" || item.durMs < 1 || item.durMs > 15000 || typeof item.order !== "number" || allow === null) continue;
-    out.push({ id: item.id, name: item.name, url: item.url, sha256: item.sha256, bytes: item.bytes, durMs: item.durMs, order: item.order, allow });
+    const volume = item.volume === undefined ? 1 : item.volume;
+    if (typeof volume !== "number" || !Number.isFinite(volume) || volume < 0.05 || volume > 1) continue;
+    if (out.some((existing) => existing.id === item.id)) continue;
+    out.push({ id: item.id, name: item.name.replace(/[\u0000-\u001f\u007f]/g, ""), url: item.url, sha256: item.sha256, bytes: item.bytes, durMs: item.durMs, volume, order: item.order, allow });
   }
   return out;
 }

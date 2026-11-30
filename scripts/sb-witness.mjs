@@ -93,6 +93,7 @@ async function run() {
     entry("beep", "Beep", "/good", good),
     entry("tamper", "Tamper", "/tampered", good),
     { ...entry("big", "Big", "/big", Buffer.alloc(1048577, 1)), bytes: 5000 },
+    { ...entry("quiet", "Quiet", "/good", good), volume: 0.5 },
     entry("admins", "AdminsOnly", "/restricted", good, "admins"),
     entry("secret", "Hidden", "/hidden", good),
     entry("pick", "Picked", "/array", good, [getPublicKey(adminKey)])
@@ -126,6 +127,14 @@ async function run() {
   const result = {};
   try {
     result.list = await say("100", "list");
+    {
+      const quietReply = await say("100", "play", "Quiet");
+      await until(() => player.busy(), 2000);
+      await wait(450);
+      result.quiet = { reply: quietReply, amplitude: amplitudeAt(window("zellous", 250), CLIP_HZ) };
+      await until(() => !player.busy(), 3000);
+      await wait(400);
+    }
     const before = outputs.discord.length;
     result.playReply = await say("100", "play", "Beep");
     result.playStarted = await until(() => player.busy() && outputs.zellous.length > 20, 3000);
@@ -190,6 +199,7 @@ export function judge(m) {
   const problems = [];
   if (!m.playStarted) problems.push("the clip never reached the mixers");
   if (!/^Playing/.test(m.playReply ?? "")) problems.push("the play reply was " + m.playReply);
+  if (!/^Playing/.test(m.quiet?.reply ?? "") || !(m.quiet.amplitude > AMP * 0.35 && m.quiet.amplitude < AMP * 0.65)) problems.push("a clip with volume 0.5 played at " + Math.round(m.quiet?.amplitude ?? 0) + " instead of about " + AMP / 2);
   if (!(m.audible.zellous > AMP * 0.6)) problems.push("the clip is not audible on the Zellous side: " + Math.round(m.audible.zellous));
   if (!(m.audible.discord > AMP * 0.6)) problems.push("the clip is not audible on the Discord side: " + Math.round(m.audible.discord));
   if (m.peak >= 31500) problems.push("peak " + m.peak + " is near full scale");
@@ -216,10 +226,11 @@ async function main() {
 
 function selfTest() {
   const refusals = { notInVoice: "Join the bridged voice channel first.", notServed: "The bridge is not serving your voice channel right now.", notBridged: "Your voice channel is not bridged to Zellous.", adminsOnly: "You are not allowed to play that clip from Discord.", arrayAllow: "You are not allowed to play that clip from Discord.", hiddenByAdmin: "No such clip.", unknown: "No such clip.", forged: "No such clip.", tampered: "That clip could not be played (CLIP_SHA_MISMATCH).", tooBig: "That clip could not be played (CLIP_TOO_LARGE)." };
-  const good = { list: "- Beep [beep]\n- (restricted) AdminsOnly", playReply: "Playing Beep.", playStarted: true, audible: { zellous: 15000, discord: 15000 }, peak: 20000, ended: true, sourcesAfter: 0, framesAfterEnd: 0, refusals, cooldown: "Slow down a moment.", nonAdminHideIgnored: true, privateRefusedReply: "That clip could not be played (CLIP_URL_URL_PRIVATE_ADDRESS).", privateErrors: 1, decoderMissing: "Clips cannot be decoded here: the operator has not installed ffmpeg.", silentAfterRefusals: 0 };
+  const good = { list: "- Beep [beep]\n- (restricted) AdminsOnly", playReply: "Playing Beep.", quiet: { reply: "Playing Quiet.", amplitude: 8000 }, playStarted: true, audible: { zellous: 15000, discord: 15000 }, peak: 20000, ended: true, sourcesAfter: 0, framesAfterEnd: 0, refusals, cooldown: "Slow down a moment.", nonAdminHideIgnored: true, privateRefusedReply: "That clip could not be played (CLIP_URL_URL_PRIVATE_ADDRESS).", privateErrors: 1, decoderMissing: "Clips cannot be decoded here: the operator has not installed ffmpeg.", silentAfterRefusals: 0 };
   assert.deepEqual(judge(good), []);
   const cases = [
     [{ ...good, playStarted: false }, "never played"],
+    [{ ...good, quiet: { reply: "Playing Quiet.", amplitude: 16000 } }, "clip volume ignored"],
     [{ ...good, audible: { zellous: 100, discord: 15000 } }, "silent zellous side"],
     [{ ...good, audible: { zellous: 15000, discord: 100 } }, "silent discord side"],
     [{ ...good, peak: 32000 }, "clipping"],
