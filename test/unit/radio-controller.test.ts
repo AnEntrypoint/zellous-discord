@@ -90,6 +90,23 @@ test("a missing decoder is a named degraded feature, not a failure", async () =>
   }
 });
 
+test("on with an empty url is not played and shows as radio-config-invalid", async () => {
+  const { controller, frames, publish } = setup(fake);
+  try {
+    publish({ on: true, url: "", volume: 1 });
+    await wait(400);
+    assert.deepEqual(controller.features(), ["radio-config-invalid"]);
+    assert.equal(controller.snapshot().invalidConfigs, 1);
+    assert.equal(controller.snapshot().restarts, 0);
+    assert.equal(frames.length, 0);
+    publish({ on: false, url: "", volume: 1 });
+    await wait(100);
+    assert.deepEqual(controller.features(), []);
+  } finally {
+    await controller.stop();
+  }
+});
+
 test("an unreachable stream backs off, stops after the cap and shows in features and samples", async () => {
   const { controller, publish } = setup(fake);
   try {

@@ -27,6 +27,7 @@ export interface MixerCounters {
   output: EnergySnapshot;
   syntheticFramesOut: number;
   limiter: LimiterStats;
+  silencedPackets: number;
   perSource: Record<string, EnergySnapshot & { synthetic: boolean; avgOpusBytes: number; avgPcmBytes: number; lastToc: number }>;
 }
 
@@ -45,6 +46,8 @@ export class OpusMixer {
 
   private syntheticFramesOut = 0;
   private readonly limiter = new SoftLimiter();
+  private readonly silencedUntil = new Map<string, number>();
+  silencedPackets = 0;
 
   constructor(private readonly emit: (opus: Buffer, activeSources: number, realSources: number) => void, private readonly tickMs: number = 20, private readonly probeHz: number = 0) {
     this.outputMeter = new EnergyMeter(probeHz);
@@ -68,7 +71,22 @@ export class OpusMixer {
     this.verifier.delete();
   }
 
+  silence(sourceId: string, ms: number): void {
+    const until = Date.now() + ms;
+    if (until > (this.silencedUntil.get(sourceId) ?? 0)) this.silencedUntil.set(sourceId, until);
+    const source = this.sources.get(sourceId);
+    if (source) source.pcm = Buffer.alloc(0);
+  }
+
+  isSilenced(sourceId: string): boolean {
+    const until = this.silencedUntil.get(sourceId);
+    if (until === undefined) return false;
+    if (Date.now() >= until) { this.silencedUntil.delete(sourceId); return false; }
+    return true;
+  }
+
   push(sourceId: string, opus: Buffer, synthetic: boolean = false): void {
+    if (this.isSilenced(sourceId)) { this.silencedPackets += 1; return; }
     let source = this.sources.get(sourceId);
     if (!source) {
       source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(this.probeHz), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0 };
@@ -148,6 +166,6 @@ export class OpusMixer {
   }
 
   counters(): MixerCounters {
-    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), syntheticFramesOut: this.syntheticFramesOut, limiter: this.limiter.stats(), perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, synthetic: source.synthetic, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc }]; })) };
+    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), syntheticFramesOut: this.syntheticFramesOut, limiter: this.limiter.stats(), silencedPackets: this.silencedPackets, perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, synthetic: source.synthetic, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc }]; })) };
   }
 }

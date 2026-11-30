@@ -78,6 +78,10 @@ export class SoundboardBoard {
     return out;
   }
 
+  lookup(author: string, id: string): BoardClip | null {
+    return this.boards.get(author)?.clips.find((clip) => clip.id === id) ?? null;
+  }
+
   playable(player: PlayerKind): BoardClip[] {
     return this.clips().filter((clip) => canPlayClip(clip, player, this.roles));
   }
