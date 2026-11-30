@@ -77,8 +77,7 @@ export class ZellousNames {
   }
 
   close(): void {
-    for (const entry of this.entries.values()) this.pool.unsubscribe?.(entry.subId);
-    this.entries.clear();
+    for (const entry of this.entries.values()) this.pool.unsubscribe?.(entry.subId);    this.entries.clear();
   }
 
   private ensure(pubkey: string): Entry {
@@ -119,6 +118,7 @@ export class ZellousNames {
       done = true;
       clearTimeout(timer);
       release();
+      setTimeout(() => this.pool.unsubscribe?.(subId), 250).unref?.();
     };
     const timer = setTimeout(finish, this.waitMs);
     timer.unref?.();
