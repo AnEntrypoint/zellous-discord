@@ -9,6 +9,8 @@ import { emptyVoiceProof, mergeVoiceProof, voiceReadiness, type VoiceProof } fro
 import { loadEvidence, saveEvidence, type VoiceEvidence } from "./evidence.js";
 import { chmodSync } from "node:fs";
 import { OpusMixer } from "./mixer.js";
+import type { RadioSink } from "../radio/controller.js";
+import { makeRadioSink } from "../radio/sink.js";
 import { ZellousVoiceBridge } from "./zellous.js";
 import { ToneInjector } from "./tone.js";
 import { Metrics, type MetricSample } from "../observability.js";
@@ -251,6 +253,10 @@ export class VoiceReflection {
       { name: "voice.broken", value: activity.state === "broken" ? 1 : 0, kind: "gauge" },
       { name: "voice.unavailable", value: activity.state === "unavailable" ? 1 : 0, kind: "gauge" }
     ];
+  }
+
+  radioSink(): RadioSink {
+    return makeRadioSink(() => this.zellousBridge.state().channel, this.toDiscordMixer, this.toZellousMixer);
   }
 
   zellousVoice() {

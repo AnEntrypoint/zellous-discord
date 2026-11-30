@@ -8,7 +8,7 @@ const FRAME_BYTES = FRAME_SAMPLES * CHANNELS * 2;
 const MAX_QUEUED_FRAMES = 12;
 
 interface MixerSource {
-  decoder: OpusScript;
+  decoder: OpusScript | null;
   pcm: Buffer;
   meter: EnergyMeter;
   synthetic: boolean;
@@ -55,10 +55,14 @@ export class OpusMixer {
     this.timer = setInterval(() => this.tick(), this.tickMs);
   }
 
+  private stopped = false;
+
   stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    for (const source of this.sources.values()) source.decoder.delete();
+    for (const source of this.sources.values()) source.decoder?.delete();
     this.sources.clear();
     this.encoder.delete();
     this.verifier.delete();
@@ -70,6 +74,7 @@ export class OpusMixer {
       source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(this.probeHz), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0 };
       this.sources.set(sourceId, source);
     }
+    if (!source.decoder) return;
     let decoded: Buffer;
     try { decoded = source.decoder.decode(opus); } catch { return; }
     this.packetsIn += 1;
@@ -83,10 +88,25 @@ export class OpusMixer {
     if (source.pcm.length > limit) source.pcm = source.pcm.subarray(source.pcm.length - limit);
   }
 
+  pushPcm(sourceId: string, pcm: Buffer, synthetic: boolean = true): boolean {
+    let source = this.sources.get(sourceId);
+    if (!source) {
+      source = { decoder: null, pcm: Buffer.alloc(0), meter: new EnergyMeter(this.probeHz), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0 };
+      this.sources.set(sourceId, source);
+    }
+    if (source.decoder) return false;
+    if (source.pcm.length + pcm.length > MAX_QUEUED_FRAMES * FRAME_BYTES) return false;
+    this.packetsIn += 1;
+    source.meter.observe(pcm);
+    source.pcmBytes += pcm.length;
+    source.pcm = Buffer.concat([source.pcm, pcm]);
+    return true;
+  }
+
   drop(sourceId: string): void {
     const source = this.sources.get(sourceId);
     if (!source) return;
-    source.decoder.delete();
+    source.decoder?.delete();
     this.sources.delete(sourceId);
   }
 
