@@ -84,8 +84,11 @@ async function radio() {
     await sleep(40);
   }
   times.off = new Date().toISOString();
-  const after = await health();
-  const decoders = spawnSync("pgrep", ["-af", "ffmpeg.*radio-tone-523"]).stdout.toString().split("\n").filter((line) => line && !line.includes("pgrep")).length;
+  const countDecoders = () => spawnSync("pgrep", ["-f", "bin/ffmpeg .*pipe:0 -vn"]).stdout.toString().split("\n").filter((line) => line.trim()).length;
+  const settled = await until(async () => { const h = await health(); return h && h.radio.state === "off" && countDecoders() === 0 ? h : null; }, 4000, 100);
+  times.settled = new Date().toISOString();
+  const after = settled ?? (await health());
+  const decoders = countDecoders();
   const problems = [];
   for (const name of ["discordToZellous", "zellousToDiscord"]) {
     const value = measured[name];
