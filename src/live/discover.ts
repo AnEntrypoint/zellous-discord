@@ -1,3 +1,4 @@
+import { acquireRelayBudget } from "../relay-budget.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SimplePool, type Event } from "nostr-tools";
@@ -95,6 +96,7 @@ export async function publishOwnerBundle(config: Config, serverId: string): Prom
     }
     const pending = config.nostrRelays.filter(function(url) { return !accepted.has(url); });
     if (pending.length > 0) {
+      await acquireRelayBudget(config, 1);
       const promises = pool.publish(pending, event);
       const timeout = new Promise<PromiseSettledResult<unknown>[]>(function(resolve) { setTimeout(function() { resolve([]); }, 10000); });
       const settled = await Promise.race<PromiseSettledResult<unknown>[]>([Promise.allSettled(promises), timeout]);

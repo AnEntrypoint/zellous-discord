@@ -44,7 +44,7 @@ async function run(label, gateOff) {
   const relay = fakeRelay();
   await new Promise(function(resolve) { relay.server.on("listening", resolve); if (relay.server.address()) resolve(); });
   const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
-    env: { ...process.env, ZDBRIDGE_PROBE: "1", ZDBRIDGE_PROBE_FAULT: "publish-burst", PROBE_BURST_DELAY_MS: "6000", ALERT_TICK_MS: "1000", RELAY_PUBLISH_GATE: gateOff ? "off" : "on", RELAY_PUBLISH_BURST: String(BURST), RELAY_PUBLISH_PER_MINUTE: String(PER_MINUTE), ZELLOUS_RELAYS: "ws://127.0.0.1:" + String(relay.port()), HEALTH_PORT: String(HEALTH_PORT), ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
+    env: { ...process.env, ZDBRIDGE_PROBE: "1", RELAY_BUDGET_FILE: "/tmp/zdb-probe-budget-burst-" + String(process.pid) + ".log", ZDBRIDGE_PROBE_FAULT: "publish-burst", PROBE_BURST_DELAY_MS: "6000", ALERT_TICK_MS: "1000", RELAY_PUBLISH_GATE: gateOff ? "off" : "on", RELAY_PUBLISH_BURST: String(BURST), RELAY_PUBLISH_PER_MINUTE: String(PER_MINUTE), ZELLOUS_RELAYS: "ws://127.0.0.1:" + String(relay.port()), HEALTH_PORT: String(HEALTH_PORT), ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
     stdio: ["ignore", "pipe", "pipe"]
   });
   let output = "";

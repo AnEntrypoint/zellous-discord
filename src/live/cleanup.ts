@@ -1,3 +1,4 @@
+import { acquireRelayBudget } from "../relay-budget.js";
 import { discordFetch } from "../discord-rest.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -134,6 +135,7 @@ export async function relaySnapshotEvents(config: Config, serverId: string): Pro
 }
 
 async function publishEvent(config: Config, pool: SimplePool, event: Event): Promise<number> {
+  await acquireRelayBudget(config, 1);
   const settled = await Promise.allSettled(pool.publish(config.nostrRelays, event));
   return settled.filter(function(entry) { return entry.status === "fulfilled"; }).length;
 }

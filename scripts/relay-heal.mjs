@@ -1,3 +1,4 @@
+import { acquireRelayBudget } from "../dist/relay-budget.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -62,6 +63,7 @@ function selfTest() {
 }
 
 async function attempt(pool, relay, event) {
+  await acquireRelayBudget(loadConfigFromEnvFile(), 1);
   const timeout = new Promise(function(resolve) { setTimeout(function() { resolve("timeout"); }, 15000); });
   return await Promise.race([Promise.allSettled(pool.publish([relay], event)).then(function(settled) { return settled[0].status === "fulfilled" ? "accepted" : "rejected: " + String(settled[0].reason?.message ?? settled[0].reason); }), timeout]);
 }
