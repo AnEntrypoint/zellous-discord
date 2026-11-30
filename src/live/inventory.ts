@@ -57,7 +57,8 @@ export async function nostrInventory(config: Config, serverId: string): Promise<
     const event = await pool.get(config.nostrRelays, channelStateFilter(serverId, ownerPubkey), { maxWait: 8000 });
     if (!event) return [];
     const state = parseChannelState(String(event.content));
-    return state.channels.map((channel) => mapZellousChannelToRoom(channel as ZellousChannelLike, serverId, config.discordGuildId));
+    const categories = state.categories.map((category) => ({ ...(category as Record<string, unknown>), type: "category" }));
+    return [...categories, ...state.channels].map((channel) => mapZellousChannelToRoom(channel as ZellousChannelLike, serverId, config.discordGuildId));
   } finally {
     pool.destroy();
   }
