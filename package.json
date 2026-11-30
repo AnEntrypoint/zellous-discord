@@ -95,6 +95,7 @@
     "radio:live-check": "node scripts/radio-live-check.mjs",
     "sb:live": "node scripts/sb-live-prepare.mjs",
     "voice:level": "node scripts/voice-level-probe.mjs",
+    "agc:witness": "node scripts/agc-witness.mjs",
     "voice:tone-peer": "node scripts/voice-tone-peer.mjs",
     "sb:witness": "node scripts/sb-witness.mjs",
     "sound:witness": "node scripts/sound-witness.mjs",
