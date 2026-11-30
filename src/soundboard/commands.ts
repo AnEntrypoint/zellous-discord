@@ -2,6 +2,7 @@ import type { SoundboardBoard } from "./board.js";
 import type { ClipPlayer } from "./player.js";
 import { decodeClip, fetchBlob } from "./media.js";
 import { resolveDecoder } from "../radio/decoder.js";
+import { applyGain } from "../radio/controller.js";
 import type { BoardClip } from "../radio/schema.js";
 
 export interface SbInteraction {
@@ -105,8 +106,9 @@ export class SbCommands {
     this.lastPlay.set(userId, this.now());
     try {
       const bytes = await (this.options.fetchBlobImpl ?? fetchBlob)(clip.url, clip.sha256, { allowPrivate: this.options.allowPrivate, timeoutMs: this.options.fetchTimeoutMs });
-      const pcm = await (this.options.decodeImpl ?? decodeClip)(binary, bytes);
-      if (pcm.length < 3840) throw new Error("CLIP_TOO_SHORT");
+      const decoded = await (this.options.decodeImpl ?? decodeClip)(binary, bytes);
+      if (decoded.length < 3840) throw new Error("CLIP_TOO_SHORT");
+      const pcm = applyGain(decoded, clip.volume);
       const recheck = this.voice.check(userId);
       if (!recheck.ok) return this.refuse(recheck.reason, REFUSALS[recheck.reason] ?? "Not available.");
       const playing = this.player.play(pcm);
