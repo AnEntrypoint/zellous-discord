@@ -96,7 +96,7 @@ async function child(role, channel, dir, lifeMs) {
 }
 
 function launch(role, channel, dir, lifeMs, sink) {
-  const proc = spawn(process.execPath, [new URL(import.meta.url).pathname, "--role=" + role, "--channel=" + channel, "--dir=" + dir, "--life=" + String(lifeMs)], { stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [new URL(import.meta.url).pathname, "--role=" + role, "--channel=" + channel, "--dir=" + dir, "--life=" + String(lifeMs)], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, RELAY_BUDGET_FILE: join(dir + "-budget.log") } });
   let buffer = "";
   proc.stdout.on("data", function(chunk) {
     buffer += chunk;
