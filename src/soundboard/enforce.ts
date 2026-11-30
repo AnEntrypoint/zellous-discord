@@ -11,7 +11,7 @@ export const SILENCE_MARGIN_MS = 1500;
 export const UNKNOWN_CLIP_MS = 15000;
 export const BUILTIN_IDS = ["airhorn", "rimshot", "applause", "crickets", "trombone", "boom"];
 
-export type RateVerdict = { ok: true } | { ok: false; reason: "cooldown" | "busy" };
+export type RateVerdict = { ok: true } | { ok: false; reason: "cooldown" | "busy"; waitMs: number };
 
 export interface LimiterRules {
   cooldownMs: number;
@@ -30,8 +30,8 @@ export class PlayLimiter {
   check(sender: string, at: number, tolerance: number): RateVerdict {
     this.admitted = this.admitted.filter((time) => at - time < this.rules.windowMs);
     const previous = this.last.get(sender);
-    if (previous !== undefined && at - previous < this.rules.cooldownMs - tolerance) return { ok: false, reason: "cooldown" };
-    if (this.admitted.length >= this.rules.maxPlays) return { ok: false, reason: "busy" };
+    if (previous !== undefined && at - previous < this.rules.cooldownMs - tolerance) return { ok: false, reason: "cooldown", waitMs: Math.max(0, this.rules.cooldownMs - (at - previous)) };
+    if (this.admitted.length >= this.rules.maxPlays) return { ok: false, reason: "busy", waitMs: Math.max(0, this.rules.windowMs - (at - this.admitted[0])) };
     return { ok: true };
   }
 
