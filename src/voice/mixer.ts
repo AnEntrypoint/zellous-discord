@@ -15,6 +15,7 @@ interface MixerSource {
   bytes: number;
   pcmBytes: number;
   lastToc: number;
+  lastPushAt: number;
 }
 
 export interface MixerCounters {
@@ -28,6 +29,7 @@ export interface MixerCounters {
   syntheticFramesOut: number;
   limiter: LimiterStats;
   silencedPackets: number;
+  sweptSources: number;
   perSource: Record<string, EnergySnapshot & { synthetic: boolean; avgOpusBytes: number; avgPcmBytes: number; lastToc: number }>;
 }
 
@@ -49,7 +51,9 @@ export class OpusMixer {
   private readonly silencedUntil = new Map<string, number>();
   silencedPackets = 0;
 
-  constructor(private readonly emit: (opus: Buffer, activeSources: number, realSources: number) => void, private readonly tickMs: number = 20, private readonly probeHz: number = 0) {
+  sweptSources = 0;
+
+  constructor(private readonly emit: (opus: Buffer, activeSources: number, realSources: number) => void, private readonly tickMs: number = 20, private readonly probeHz: number = 0, private readonly idleMs: number = 15000) {
     this.outputMeter = new EnergyMeter(probeHz);
   }
 
@@ -89,13 +93,14 @@ export class OpusMixer {
     if (this.isSilenced(sourceId)) { this.silencedPackets += 1; return; }
     let source = this.sources.get(sourceId);
     if (!source) {
-      source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(this.probeHz), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0 };
+      source = { decoder: new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO), pcm: Buffer.alloc(0), meter: new EnergyMeter(this.probeHz), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0, lastPushAt: Date.now() };
       this.sources.set(sourceId, source);
     }
     if (!source.decoder) return;
     let decoded: Buffer;
     try { decoded = source.decoder.decode(opus); } catch { return; }
     this.packetsIn += 1;
+    source.lastPushAt = Date.now();
     source.meter.observe(decoded);
     source.bytes += opus.length;
     source.pcmBytes += decoded.length;
@@ -109,12 +114,13 @@ export class OpusMixer {
   pushPcm(sourceId: string, pcm: Buffer, synthetic: boolean = true): boolean {
     let source = this.sources.get(sourceId);
     if (!source) {
-      source = { decoder: null, pcm: Buffer.alloc(0), meter: new EnergyMeter(this.probeHz), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0 };
+      source = { decoder: null, pcm: Buffer.alloc(0), meter: new EnergyMeter(this.probeHz), synthetic, bytes: 0, pcmBytes: 0, lastToc: 0, lastPushAt: Date.now() };
       this.sources.set(sourceId, source);
     }
     if (source.decoder) return false;
     if (source.pcm.length + pcm.length > MAX_QUEUED_FRAMES * FRAME_BYTES) return false;
     this.packetsIn += 1;
+    source.lastPushAt = Date.now();
     source.meter.observe(pcm);
     source.pcmBytes += pcm.length;
     source.pcm = Buffer.concat([source.pcm, pcm]);
@@ -128,7 +134,18 @@ export class OpusMixer {
     this.sources.delete(sourceId);
   }
 
+  private sweep(): void {
+    const cutoff = Date.now() - this.idleMs;
+    for (const [id, source] of this.sources) {
+      if (source.lastPushAt >= cutoff || source.pcm.length >= FRAME_BYTES) continue;
+      source.decoder?.delete();
+      this.sources.delete(id);
+      this.sweptSources += 1;
+    }
+  }
+
   private tick(): void {
+    this.sweep();
     const mixed = new Int32Array(FRAME_SAMPLES * CHANNELS);
     const real = new Int32Array(FRAME_SAMPLES * CHANNELS);
     let active = 0;
@@ -166,6 +183,6 @@ export class OpusMixer {
   }
 
   counters(): MixerCounters {
-    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), syntheticFramesOut: this.syntheticFramesOut, limiter: this.limiter.stats(), silencedPackets: this.silencedPackets, perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, synthetic: source.synthetic, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc }]; })) };
+    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), syntheticFramesOut: this.syntheticFramesOut, limiter: this.limiter.stats(), silencedPackets: this.silencedPackets, sweptSources: this.sweptSources, perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, synthetic: source.synthetic, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc }]; })) };
   }
 }

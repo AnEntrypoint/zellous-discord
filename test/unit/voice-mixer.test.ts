@@ -71,3 +71,34 @@ test("mixer reports no audible output for silent input", async () => {
   assert.equal(counters.audibleFramesOut, 0);
   assert.equal(counters.audiblePacketsIn, 0);
 });
+
+test("a source that stopped sending is swept from the mixer and its stats", async () => {
+  const encoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
+  const mixer = new OpusMixer(() => undefined, 5, 0, 120);
+  for (let frame = 0; frame < 6; frame += 1) {
+    mixer.push("gone", Buffer.from(encoder.encode(tone(440), 960)));
+    mixer.push("stays", Buffer.from(encoder.encode(tone(660), 960)));
+  }
+  mixer.start();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(mixer.counters().sources, 2);
+  const feeder = setInterval(() => mixer.push("stays", Buffer.from(encoder.encode(tone(660), 960))), 20);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  clearInterval(feeder);
+  const counters = mixer.counters();
+  mixer.stop();
+  encoder.delete();
+  assert.equal(counters.sources, 1);
+  assert.deepEqual(Object.keys(counters.perSource), ["stays"]);
+  assert.equal(counters.sweptSources, 1);
+});
+
+test("recentRms reads zero once the last audible frame is a second old", async () => {
+  const { EnergyMeter } = await import("../../src/voice/energy.js");
+  const meter = new EnergyMeter(0);
+  meter.observe(tone(440));
+  assert.ok(meter.snapshot().recentRms > 1000);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 1500;
+  try { assert.equal(meter.snapshot().recentRms, 0); assert.ok((meter.snapshot().lastAudibleAgoMs ?? 0) >= 1500); } finally { Date.now = realNow; }
+});

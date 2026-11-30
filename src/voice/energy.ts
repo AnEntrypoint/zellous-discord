@@ -87,6 +87,6 @@ export class EnergyMeter {
   }
 
   snapshot(): EnergySnapshot {
-    return { packets: this.packets, audible: this.audible, peakRms: Math.round(this.peakRms), dominantHz: estimateHz(this.recent), lastAudibleAgoMs: this.lastAudibleAt === 0 ? null : Date.now() - this.lastAudibleAt, probeRatio: this.probeHz > 0 && this.probeTotal > 0 ? Math.round((this.probeTone / this.probeTotal) * 1000) / 1000 : null, recentRms: this.recentLevels.length === 0 ? 0 : Math.round(this.recentLevels.reduce((sum, level) => sum + level, 0) / this.recentLevels.length) };
+    return { packets: this.packets, audible: this.audible, peakRms: Math.round(this.peakRms), dominantHz: estimateHz(this.recent), lastAudibleAgoMs: this.lastAudibleAt === 0 ? null : Date.now() - this.lastAudibleAt, probeRatio: this.probeHz > 0 && this.probeTotal > 0 ? Math.round((this.probeTone / this.probeTotal) * 1000) / 1000 : null, recentRms: this.recentLevels.length === 0 || this.lastAudibleAt === 0 || Date.now() - this.lastAudibleAt > 1000 ? 0 : Math.round(this.recentLevels.reduce((sum, level) => sum + level, 0) / this.recentLevels.length) };
   }
 }

@@ -42,7 +42,7 @@ function readEvents(relays, filter, ms) {
 
 function side(snapshot, name) {
   const entry = snapshot?.voiceAudio?.[name]?.perSource?.radio;
-  return entry ? { rms: entry.recentRms, hz: entry.dominantHz } : null;
+  return entry ? { rms: entry.recentRms, hz: entry.dominantHz, ago: entry.lastAudibleAgoMs } : null;
 }
 
 async function radio() {
@@ -92,6 +92,7 @@ async function radio() {
   const problems = [];
   for (const name of ["discordToZellous", "zellousToDiscord"]) {
     const value = measured[name];
+    if (!value || value.ago === null || value.ago > 1000) problems.push(name + " was silent when judged, last audible " + String(value?.ago) + " ms ago");
     if (!value || !(value.rms > 1500 && value.rms < 3500)) problems.push(name + " level " + String(value?.rms) + " is not about 0.2 of the tone");
     if (!value || value.hz === null || Math.abs(value.hz - TONE_HZ) > TONE_HZ * 0.06) problems.push(name + " frequency " + String(value?.hz));
   }
