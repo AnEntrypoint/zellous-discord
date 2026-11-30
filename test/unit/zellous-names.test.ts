@@ -36,6 +36,11 @@ test("the server nickname wins over the profile name, which wins over the displa
   const third = fakePool([meta("", "Display", 10)]);
   assert.equal(await new ZellousNames(third.pool, serverId).resolve(pubkey), "Display");
   assert.equal(pickName("", "", "d"), "d");
+  assert.equal(pickName("", "", "", "handle"), "handle");
+  const handleOnly = fakePool([finalizeEvent({ kind: 0, created_at: 4, tags: [], content: JSON.stringify({ username: "just_handle" }) }, key)]);
+  assert.equal(await new ZellousNames(handleOnly.pool, serverId).resolve(pubkey), "just_handle");
+  const fullProfile = fakePool([finalizeEvent({ kind: 0, created_at: 4, tags: [], content: JSON.stringify({ name: "Shown", display_name: "Shown", username: "handle" }) }, key)]);
+  assert.equal(await new ZellousNames(fullProfile.pool, serverId).resolve(pubkey), "Shown");
 });
 
 test("an unnamed or silent author falls back to the npub form and a missing EOSE ends at the wait", async () => {

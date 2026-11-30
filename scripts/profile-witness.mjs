@@ -50,6 +50,8 @@ function nameSelfTest() {
   assert.equal(chooseExpectedName([profile(1, { name: "Ann" })], pubkey, serverId), "Ann");
   assert.equal(chooseExpectedName([profile(1, { name: "Ann" }), profile(2, { name: "Bea" })], pubkey, serverId), "Bea");
   assert.equal(chooseExpectedName([profile(1, { display_name: "Dee" })], pubkey, serverId), "Dee");
+  assert.equal(chooseExpectedName([profile(1, { username: "ann_u" })], pubkey, serverId), "ann_u");
+  assert.equal(chooseExpectedName([profile(1, { display_name: "Dee", username: "dee_u" })], pubkey, serverId), "Dee");
   assert.equal(chooseExpectedName([profile(1, { name: "Ann" }), nick(1, "Nic")], pubkey, serverId), "Nic");
   assert.equal(chooseExpectedName([profile(1, { name: "Ann" }), { ...nick(5, "Nic"), tags: [["d", "zellous-nick:other"]] }], pubkey, serverId), "Ann");
   const marker = "zdb-name-x";
@@ -66,7 +68,7 @@ function nameSelfTest() {
     try { assertNameRow(content, expected, marker, pubkey); } catch { threw = true; }
     assert.ok(threw, label + " did not fail");
   }
-  return 6 + 2 + bad.length;
+  return 8 + 2 + bad.length;
 }
 
 async function namesStage(config, rest, serverId, root) {
