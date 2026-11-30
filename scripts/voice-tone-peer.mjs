@@ -7,8 +7,12 @@ import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { Logger } from "../dist/logger.js";
 import { ZellousVoiceBridge } from "../dist/voice/zellous.js";
 
+if (process.env.LIVE_TONE_OK !== "1") { console.error("TONE_PEER_REFUSED this would transmit audio into the live bridged room; only run it when the owner has said in the conversation that a tone may play now, then set LIVE_TONE_OK=1"); process.exit(2); }
 const hz = Number(process.argv[2] ?? 659);
-const seconds = Number(process.argv[3] ?? 120);
+const maxSeconds = 5;
+const seconds = Number(process.argv[3] ?? 3);
+if (!(seconds > 0 && seconds <= maxSeconds)) { console.error("TONE_PEER_REFUSED burst must be 1 to " + String(maxSeconds) + " seconds, got " + String(process.argv[3])); process.exit(2); }
+if (process.env.TONE_ANNOUNCED !== "1") { console.error("TONE_PEER_REFUSED the owner must be told first; announce the " + String(hz) + " Hz, " + String(seconds) + " s burst, then rerun with TONE_ANNOUNCED=1"); process.exit(2); }
 const base = loadConfigFromEnvFile();
 const dir = mkdtempSync(join(process.env.TONE_PEER_DIR ?? tmpdir(), "tone-peer-"));
 process.env.RELAY_BUDGET_FILE = join(dir, "budget.log");

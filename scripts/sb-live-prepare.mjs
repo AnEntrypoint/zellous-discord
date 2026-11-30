@@ -65,6 +65,7 @@ async function put(config, secret, serverId, clips) {
 }
 
 async function add() {
+  if (process.env.LIVE_TONE_OK !== "1") { console.error("SB_LIVE_ADD_REFUSED this would transmit audio into the live bridged room; only run it when the owner has said in the conversation that a tone may play now, then set LIVE_TONE_OK=1"); process.exit(2); }
   const { config, secret, serverId } = context();
   const bytes = makeClip();
   const uploaded = await upload(secret, bytes);

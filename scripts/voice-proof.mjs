@@ -8,6 +8,7 @@ import { scratchRoot } from "./lib/env.mjs";
 const base = process.env.ZDBRIDGE_HEALTH_URL ?? "http://127.0.0.1:8789";
 const windowMs = Number(process.env.VOICE_PROOF_MS ?? 30000);
 const toneHz = Number(process.env.VOICE_PROOF_TONE_HZ ?? 0);
+if (toneHz > 0 && process.env.LIVE_TONE_OK !== "1" && !process.argv.includes("--self-test")) { console.error("VOICE_PROOF_REFUSED a tone proof needs a tone playing in the live room; only with the owner's go-ahead in the conversation, then set LIVE_TONE_OK=1"); process.exit(2); }
 
 function sum(items, field) {
   return items.reduce(function(total, item) { return total + Number(item?.[field] ?? 0); }, 0);
