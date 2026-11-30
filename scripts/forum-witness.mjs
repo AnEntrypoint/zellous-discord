@@ -1,3 +1,4 @@
+import { acquireRelayBudget } from "../dist/relay-budget.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { SimplePool } from "nostr-tools";
@@ -156,6 +157,7 @@ async function main() {
     for (const item of cleanup.deleteEvents) {
       useWebSocketImplementation(globalThis.WebSocket);
       const pool = new SimplePool({ enableReconnect: false });
+      await acquireRelayBudget(config, 1);
       try { await Promise.race([Promise.allSettled(pool.publish(config.nostrRelays, finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", item.id]], content: "" }, item.key))), sleep(8000)]); } finally { pool.destroy(); }
     }
   }

@@ -1,3 +1,4 @@
+import { acquireRelayBudget } from "../relay-budget.js";
 import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent } from "nostr-tools/pure";
@@ -23,6 +24,7 @@ export async function publishChatEvent(config: Config, serverId: string, channel
   const event = finalizeEvent({ kind: 42, created_at: Math.floor(Date.now() / 1000), tags: [["e", hash, "", "root"], attributionTag(username)], content: content.trim() }, secretKey);
   useWebSocketImplementation(globalThis.WebSocket);
   const pool = new SimplePool({ enableReconnect: true });
+  await acquireRelayBudget(config, 1);
   const promises = pool.publish(config.nostrRelays, event);
   const timeout = new Promise<PromiseSettledResult<unknown>[]>(function(resolve) { setTimeout(function() { resolve([]); }, 10000); });
   const settled = await Promise.race<PromiseSettledResult<unknown>[]>([Promise.allSettled(promises), timeout]);

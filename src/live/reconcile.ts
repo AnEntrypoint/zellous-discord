@@ -1,3 +1,4 @@
+import { acquireRelayBudget } from "../relay-budget.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SimplePool } from "nostr-tools";
@@ -57,6 +58,7 @@ function duplicateNames(rooms: RoomRecord[]): string[] {
 
 async function publishEvent(pool: SimplePool, config: Config, content: string, tags: string[][], secretKey: Uint8Array, previousCreatedAt = 0): Promise<{ eventId: string; createdAt: number; accepted: number }> {
   const event = finalizeEvent({ kind: 30078, created_at: replaceableTimestamp(previousCreatedAt), tags, content }, secretKey);
+  await acquireRelayBudget(config, 1);
   const promises = pool.publish(config.nostrRelays, event);
   const settled = await Promise.allSettled(promises);
   return { eventId: event.id, createdAt: event.created_at, accepted: settled.filter(function(entry) { return entry.status === "fulfilled"; }).length };

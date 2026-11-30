@@ -1,5 +1,6 @@
 import type { Event } from "nostr-tools";
 import type { MetricSample } from "./observability.js";
+import type { SharedBudget } from "./shared-budget.js";
 
 export interface GateOptions {
   burst: number;
@@ -26,6 +27,7 @@ export interface GateStats {
   droppedOverflow: number;
   droppedStale: number;
   maxWaitMs: number;
+  sharedBlocked: number;
 }
 
 export interface PublishablePool {
@@ -48,6 +50,8 @@ export function replaceableKey(event: Event): string | null {
 
 export class PublishGate {
   private options: GateOptions;
+  private shared: SharedBudget | null = null;
+  private sharedBlocked = 0;
   private tokens: number;
   private last: number;
   private readonly queue: Entry[] = [];
@@ -64,6 +68,21 @@ export class PublishGate {
     this.options = { ...DEFAULT_GATE, ...options };
     this.tokens = this.options.burst;
     this.last = this.options.now();
+  }
+
+  useShared(shared: SharedBudget | null): void {
+    this.shared = shared;
+  }
+
+  private canSend(): boolean {
+    if (this.tokens < 1) return false;
+    if (this.shared && this.shared.room() < 1) { this.sharedBlocked += 1; return false; }
+    return true;
+  }
+
+  private took(): void {
+    this.tokens -= 1;
+    this.shared?.record(1);
   }
 
   configure(options: Partial<GateOptions>): void {
@@ -89,8 +108,8 @@ export class PublishGate {
 
   submit(event: Event, send: (event: Event) => unknown): boolean {
     this.refill();
-    if (this.queue.length === 0 && this.tokens >= 1) {
-      this.tokens -= 1;
+    if (this.queue.length === 0 && this.canSend()) {
+      this.took();
       this.sent += 1;
       send(event);
       return true;
@@ -116,7 +135,8 @@ export class PublishGate {
   private schedule(): void {
     if (this.timer || this.queue.length === 0) return;
     this.refill();
-    const wait = this.tokens >= 1 ? 0 : Math.ceil(((1 - this.tokens) / (this.options.perMinute / 60)) * 1000);
+    const tokenWait = this.tokens >= 1 ? 0 : Math.ceil(((1 - this.tokens) / (this.options.perMinute / 60)) * 1000);
+    const wait = tokenWait > 0 ? tokenWait : (this.shared && this.shared.room() < 1 ? 1000 : 0);
     this.timer = setTimeout(() => { this.timer = null; this.drain(); }, Math.max(20, wait));
     this.timer.unref();
   }
@@ -133,9 +153,9 @@ export class PublishGate {
         this.onDrop("stale", entry.event);
       }
     }
-    while (this.queue.length > 0 && this.tokens >= 1) {
+    while (this.queue.length > 0 && this.canSend()) {
       const entry = this.queue.shift() as Entry;
-      this.tokens -= 1;
+      this.took();
       this.sent += 1;
       this.maxWaitMs = Math.max(this.maxWaitMs, now - entry.queuedAt);
       entry.send(entry.event);
@@ -145,7 +165,7 @@ export class PublishGate {
 
   stats(): GateStats {
     this.refill();
-    return { tokens: Math.floor(this.tokens * 10) / 10, depth: this.queue.length, sent: this.sent, queued: this.queued, coalesced: this.coalesced, droppedOverflow: this.droppedOverflow, droppedStale: this.droppedStale, maxWaitMs: this.maxWaitMs };
+    return { tokens: Math.floor(this.tokens * 10) / 10, depth: this.queue.length, sent: this.sent, queued: this.queued, coalesced: this.coalesced, droppedOverflow: this.droppedOverflow, droppedStale: this.droppedStale, maxWaitMs: this.maxWaitMs, sharedBlocked: this.sharedBlocked };
   }
 
   samples(): MetricSample[] {
@@ -159,6 +179,8 @@ export class PublishGate {
       { name: "publish.coalesced", value: stats.coalesced, kind: "counter" },
       { name: "publish.dropped_overflow", value: stats.droppedOverflow, kind: "counter" },
       { name: "publish.dropped_stale", value: stats.droppedStale, kind: "counter" },
+      { name: "publish.shared_blocked", value: stats.sharedBlocked, kind: "counter" },
+      { name: "publish.shared_used", value: this.shared ? this.shared.used() : 0, kind: "gauge" },
       { name: "publish.dropped", value: stats.droppedOverflow + stats.droppedStale, kind: "counter" }
     ];
   }

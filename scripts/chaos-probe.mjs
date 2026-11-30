@@ -60,7 +60,7 @@ async function main() {
   for (const name of ["bridge-seed.json", "bridge-ledger.jsonl", "bridge-echoes.json", "forum-map.json", "voice-bridge-key.json"]) if (existsSync(join(config.bridgeStateDir, name))) copyFileSync(join(config.bridgeStateDir, name), join(stateDir, name));
   const rest = createDiscordRequest(config);
   const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
-    env: { ...process.env, ZDBRIDGE_PROBE: "1", ZDBRIDGE_PROBE_FAULT: "chaos", ALERT_TICK_MS: "1000", GATEWAY_RECOVERY_GRACE_MS: "6000", BRIDGE_STATE_DIR: stateDir, ZELLOUS_RELAYS: relays.map(function(relay) { return relay.url; }).join(","), HEALTH_PORT: String(HEALTH_PORT), ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
+    env: { ...process.env, ZDBRIDGE_PROBE: "1", RELAY_BUDGET_FILE: "/tmp/zdb-probe-budget-chaos-" + String(process.pid) + ".log", ZDBRIDGE_PROBE_FAULT: "chaos", ALERT_TICK_MS: "1000", GATEWAY_RECOVERY_GRACE_MS: "6000", BRIDGE_STATE_DIR: stateDir, ZELLOUS_RELAYS: relays.map(function(relay) { return relay.url; }).join(","), HEALTH_PORT: String(HEALTH_PORT), ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
     stdio: ["pipe", "pipe", "pipe"]
   });
   let output = "";
