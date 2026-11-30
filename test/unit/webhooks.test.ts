@@ -32,7 +32,10 @@ test("picture rules: https only, bounded, no whitespace", () => {
   assert.equal(cleanPicture("http://cdn.example/a.png"), "");
   assert.equal(cleanPicture("javascript:alert(1)"), "");
   assert.equal(cleanPicture("https://cdn.example/a b.png"), "");
-  assert.equal(cleanPicture("https://x/" + "a".repeat(600)), "");
+  assert.equal(cleanPicture("https://x/" + "a".repeat(600)).length, 610);
+  assert.equal(cleanPicture("https://x/" + "a".repeat(2000)), "");
+  assert.equal(cleanPicture("https://x/a(b).png"), "");
+  assert.equal(cleanPicture("https://x/a\"b.png"), "");
   assert.equal(cleanPicture(5), "");
 });
 

@@ -35,7 +35,7 @@ export function cleanName(value: unknown): string {
 export function cleanPicture(value: unknown): string {
   if (typeof value !== "string") return "";
   const text = value.trim();
-  if (text.length === 0 || text.length > 512 || !/^https:\/\/[^\s]+$/i.test(text)) return "";
+  if (text.length === 0 || text.length > 1900 || !/^https:\/\/[^\s"'<>()\\]+$/i.test(text)) return "";
   try { return new URL(text).protocol === "https:" ? text : ""; } catch { return ""; }
 }
 
