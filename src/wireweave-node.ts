@@ -54,15 +54,28 @@ class NodeRTCIceCandidate {
 }
 
 class NodeAudioContext {
-  state = "running";
+  state = "suspended";
+  sampleRate = 48000;
+  destination = { connect: () => {}, disconnect: () => {} };
+  resume(): Promise<void> {
+    return Promise.resolve();
+  }
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  createDynamicsCompressor(): { threshold: { value: number }; knee: { value: number }; ratio: { value: number }; attack: { value: number }; release: { value: number }; connect: () => void; disconnect: () => void } {
+    return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 1 }, attack: { value: 0 }, release: { value: 0 }, connect: () => {}, disconnect: () => {} };
+  }
+  createBufferSource(): { buffer: unknown; onended: (() => void) | null; connect: () => void; disconnect: () => void; start: () => void; stop: () => void } {
+    return { buffer: null, onended: null, connect: () => {}, disconnect: () => {}, start: () => {}, stop: () => {} };
+  }
   createMediaStreamDestination(): { stream: NodeMediaStream; connect: () => void } {
     return { stream: new NodeMediaStream(), connect: () => {} };
   }
   createGain(): { gain: { value: number }; connect: () => void; disconnect: () => void } {
     return { gain: { value: 1 }, connect: () => {}, disconnect: () => {} };
   }
-  createMediaStreamSource(): { connect: () => void } {
-    return { connect: () => {} };
+  createMediaStreamSource(): { connect: () => void; disconnect: () => void } {
+    return { connect: () => {}, disconnect: () => {} };
   }
   createAnalyser(): { fftSize: number; frequencyBinCount: number; smoothingTimeConstant: number; getByteFrequencyData: (buffer?: Uint8Array) => void; getByteTimeDomainData: (buffer?: Uint8Array) => void; getFloatTimeDomainData: (buffer?: Float32Array) => void; connect: () => void; disconnect: () => void } {
     return { fftSize: 2048, frequencyBinCount: 1024, smoothingTimeConstant: 0, getByteFrequencyData: () => {}, getByteTimeDomainData: (buffer?: Uint8Array) => { buffer?.fill(128); }, getFloatTimeDomainData: (buffer?: Float32Array) => { buffer?.fill(0); }, connect: () => {}, disconnect: () => {} };

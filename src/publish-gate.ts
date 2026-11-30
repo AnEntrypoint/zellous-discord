@@ -76,13 +76,12 @@ export class PublishGate {
 
   private canSend(): boolean {
     if (this.tokens < 1) return false;
-    if (this.shared && this.shared.room() < 1) { this.sharedBlocked += 1; return false; }
+    if (this.shared && !this.shared.tryRecord(1)) { this.sharedBlocked += 1; return false; }
     return true;
   }
 
   private took(): void {
     this.tokens -= 1;
-    this.shared?.record(1);
   }
 
   configure(options: Partial<GateOptions>): void {
