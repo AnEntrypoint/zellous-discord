@@ -274,6 +274,10 @@ export class VoiceReflection {
     };
   }
 
+  setSpeakingListener(listener: (userId: string, speaking: boolean) => void): void {
+    this.discordPool.onSpeaking = listener;
+  }
+
   silenceZellousPeer(pubkey: string, ms: number): void {
     this.toDiscordMixer.silence(pubkey, ms);
   }

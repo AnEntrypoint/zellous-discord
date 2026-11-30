@@ -1,0 +1,70 @@
+import type { Event } from "nostr-tools/pure";
+import type { Guest, GuestPublisher } from "./engine.js";
+import { edgeEvent, GUESTS_HEARTBEAT_MS, rosterEvent } from "./events.js";
+
+export interface EventPool {
+  publish(event: Event): unknown;
+}
+
+export interface PublisherLog {
+  warn(message: string, detail?: Record<string, unknown>): void;
+}
+
+export class RelayGuestPublisher implements GuestPublisher {
+  private readonly rooms = new Map<string, { guests: Guest[]; lastCreated: number; heartbeat: NodeJS.Timeout | null }>();
+  rosterEvents = 0;
+  edgeEvents = 0;
+  failures = 0;
+
+  constructor(private readonly pool: EventPool, private readonly secretKey: Uint8Array, private readonly serverId: string, private readonly log: PublisherLog, private readonly now: () => number = Date.now, private readonly heartbeatMs: number = GUESTS_HEARTBEAT_MS) {}
+
+  roster(roomId: string, guests: Guest[]): void {
+    const state = this.rooms.get(roomId) ?? { guests: [], lastCreated: 0, heartbeat: null };
+    state.guests = guests;
+    this.rooms.set(roomId, state);
+    this.send(roomId, state);
+    if (state.heartbeat) clearInterval(state.heartbeat);
+    state.heartbeat = null;
+    if (guests.length > 0) {
+      state.heartbeat = setInterval(() => this.send(roomId, state), this.heartbeatMs);
+      state.heartbeat.unref();
+    }
+  }
+
+  private send(roomId: string, state: { guests: Guest[]; lastCreated: number }): void {
+    const created = Math.max(Math.floor(this.now() / 1000), state.lastCreated + 1);
+    state.lastCreated = created;
+    this.publish(rosterEvent(this.secretKey, this.serverId, roomId, state.guests, created, this.now()), "roster");
+    this.rosterEvents += 1;
+  }
+
+  edge(roomId: string, userId: string, speaking: boolean): void {
+    this.publish(edgeEvent(this.secretKey, roomId, userId, speaking, this.now()), "edge");
+    this.edgeEvents += 1;
+  }
+
+  private publish(event: Event, label: string): void {
+    try {
+      const result = this.pool.publish(event) as Promise<unknown> | undefined;
+      if (result && typeof (result as Promise<unknown>).catch === "function") (result as Promise<unknown>).catch((error: unknown) => this.fail(label, error));
+    } catch (error) { this.fail(label, error); }
+  }
+
+  private fail(label: string, error: unknown): void {
+    this.failures += 1;
+    this.log.warn("guest event publish failed", { label, message: error instanceof Error ? error.message : String(error) });
+  }
+
+  stop(): void {
+    for (const state of this.rooms.values()) if (state.heartbeat) clearInterval(state.heartbeat);
+    this.rooms.clear();
+  }
+
+  samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
+    return [
+      { name: "guests.roster_events", value: this.rosterEvents, kind: "counter" },
+      { name: "guests.edge_events", value: this.edgeEvents, kind: "counter" },
+      { name: "guests.publish_failures", value: this.failures, kind: "counter" }
+    ];
+  }
+}
