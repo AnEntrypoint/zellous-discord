@@ -45,6 +45,8 @@ const entries = [
   { name: "chaos:probe",windows: ["chaos"], live: true },
   { name: "watchdog", args: ["--self-test"], windows: ["offline"] },
   { name: "watchdog:probe",windows: ["a"] },
+  { name: "alert-issues", args: ["--self-test"], windows: ["offline"] },
+  { name: "alert-issues:probe",windows: ["chaos"], live: true },
   { name: "alert:probe",windows: ["a"] },
   { name: "backup:check",windows: ["a"] },
   { name: "git check-ignore -v .env",command: "git",commandArgs: ["check-ignore", "-v", ".env"],windows: ["a"] },

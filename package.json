@@ -38,6 +38,8 @@
     "chaos:probe": "node scripts/chaos-probe.mjs",
     "watchdog": "node scripts/watchdog.mjs",
     "watchdog:probe": "node scripts/watchdog-probe.mjs",
+    "alert-issues": "node scripts/alert-issues.mjs",
+    "alert-issues:probe": "node scripts/alert-issues-probe.mjs",
     "alert:probe": "node scripts/alert-probe.mjs",
     "backup": "node dist/cli.js backup",
     "backup:run": "node dist/cli.js backup-run",
