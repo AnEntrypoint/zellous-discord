@@ -143,7 +143,8 @@ export function parseClips(raw: string): Clip[] | null {
   if (data.v !== 1 || !Array.isArray(data.clips)) return null;
   const out: Clip[] = [];
   for (const item of data.clips.slice(0, 24) as Array<Record<string, unknown>>) {
-    const allow = item.allow === "all" || item.allow === "mods" || item.allow === "admins" ? item.allow : Array.isArray(item.allow) ? stringList(item.allow) : null;
+    const listed = Array.isArray(item.allow) ? stringList(item.allow) : null;
+    const allow = item.allow === "all" || item.allow === "mods" || item.allow === "admins" ? item.allow : listed === null ? null : listed.length === 0 ? "admins" : listed;
     if (typeof item.id !== "string" || !CLIP_ID.test(item.id) || typeof item.name !== "string" || item.name.length > 32 || typeof item.url !== "string" || !/^https?:\/\//i.test(item.url) || typeof item.sha256 !== "string" || !HEX64.test(item.sha256)) continue;
     if (typeof item.bytes !== "number" || item.bytes < 1 || item.bytes > 1048576 || typeof item.durMs !== "number" || item.durMs < 1 || item.durMs > 15000 || typeof item.order !== "number" || allow === null) continue;
     const volume = item.volume === undefined ? 1 : item.volume;
@@ -165,7 +166,7 @@ export function parseHidden(raw: string): string[] | null {
   let data: { v?: unknown; hidden?: unknown };
   try { data = JSON.parse(raw) as typeof data; } catch { return null; }
   if (data.v !== 1 || !Array.isArray(data.hidden)) return null;
-  return data.hidden.filter((item): item is string => typeof item === "string" && /^[0-9a-f]{64}:[A-Za-z0-9_-]{1,40}$/.test(item));
+  return data.hidden.filter((item): item is string => typeof item === "string" && /^[0-9a-f]{64}:[A-Za-z0-9_-]{1,40}$/.test(item)).slice(0, 200);
 }
 
 export type PlayerKind = { kind: "zellous"; pubkey: string } | { kind: "discord"; userId: string };
