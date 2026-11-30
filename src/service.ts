@@ -26,6 +26,7 @@ import { RadioController, RADIO_DEFAULTS } from "./radio/controller.js";
 import { zellousVoiceRoomId } from "./voice/presence.js";
 import { voiceBridgePubkey } from "./voice/zellous.js";
 import { SoundboardBoard } from "./soundboard/board.js";
+import { SoundEnforcer } from "./soundboard/enforce.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
@@ -49,6 +50,7 @@ export class BridgeService {
   private forum: ForumBridge | null = null;
   private radio: RadioController | null = null;
   private sb: SbCommands | null = null;
+  private enforcer: SoundEnforcer | null = null;
   private sbPlayer: ClipPlayer | null = null;
   private sbRegistration: SbRegistration | null = null;
   private stopping = false;
@@ -96,9 +98,11 @@ export class BridgeService {
       const radioRooms = () => new Map(mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
       this.radio = new RadioController(this.zellous.pool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts });
       this.radio.start();
+      const board = new SoundboardBoard(this.zellous.pool as never, serverId, this.radio.roleView());
+      board.start();
+      this.enforcer = new SoundEnforcer(this.zellous.pool as never, serverId, radioRooms, board, this.radio.roleView(), (pubkey, ms) => this.voice?.silenceZellousPeer(pubkey, ms), this.logger.child("sound"), voiceBridgePubkey(config));
+      this.enforcer.start();
       if (config.sbCommands && this.discord instanceof DiscordAdapter) {
-        const board = new SoundboardBoard(this.zellous.pool as never, serverId, this.radio.roleView());
-        board.start();
         this.sbPlayer = new ClipPlayer(this.voice!.clipSink());
         this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config) });
         const sb = this.sb;
@@ -139,6 +143,7 @@ export class BridgeService {
     this.forum?.stop();
     await this.radio?.stop();
     this.sbPlayer?.stop();
+    this.enforcer?.stop();
     await Promise.all([
       step("health", this.health ? () => this.health!.stop() : null),
       step("voice", this.voice ? () => this.voice!.stop() : null),
@@ -171,6 +176,7 @@ export class BridgeService {
       ...(this.voice ? this.voice.metricSamples() : []),
       ...(this.radio ? this.radio.samples() : []),
       ...(this.sb ? this.sb.samples() : []),
+      ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.sbRegistration ? [{ name: "sb.commands_registered", value: this.sbRegistration.registered ? 1 : 0, kind: "gauge" as const }] : []),
       ...publishGate.samples(),
       ...this.connectivitySamples(),

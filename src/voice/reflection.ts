@@ -238,6 +238,7 @@ export class VoiceReflection {
       { name: "voice.frames.zellous_to_discord", value: live.zellousToDiscordFrames, kind: "counter" },
       { name: "voice.audible_frames.discord_to_zellous", value: live.discordToZellousAudible, kind: "counter" },
       { name: "voice.audible_frames.zellous_to_discord", value: live.zellousToDiscordAudible, kind: "counter" },
+      { name: "voice.silenced_packets.to_discord", value: this.toDiscordMixer.counters().silencedPackets, kind: "counter" },
       { name: "voice.limiter.limited_frames.to_discord", value: this.toDiscordMixer.counters().limiter.limitedFrames, kind: "counter" },
       { name: "voice.limiter.limited_frames.to_zellous", value: this.toZellousMixer.counters().limiter.limitedFrames, kind: "counter" },
       { name: "voice.limiter.over_samples.to_discord", value: this.toDiscordMixer.counters().limiter.overSamples, kind: "counter" },
@@ -271,6 +272,10 @@ export class VoiceReflection {
         return { ok: true, channel: name };
       }
     };
+  }
+
+  silenceZellousPeer(pubkey: string, ms: number): void {
+    this.toDiscordMixer.silence(pubkey, ms);
   }
 
   clipSink(): ClipSink {

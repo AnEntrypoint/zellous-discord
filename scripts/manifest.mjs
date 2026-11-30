@@ -53,6 +53,8 @@ const entries = [
   { name: "radio:witness", windows: ["offline"] },
   { name: "sb:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "sb:witness", windows: ["offline"] },
+  { name: "sound:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "sound:witness", windows: ["offline"] },
   { name: "alert-issues:probe",windows: ["chaos"], live: true },
   { name: "alert:probe",windows: ["a"] },
   { name: "backup:check",windows: ["a"] },

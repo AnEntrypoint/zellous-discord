@@ -48,6 +48,7 @@ export interface RadioSnapshot {
   queuedMs: number;
   playingSinceMs: number | null;
   configuredOn: number;
+  invalidConfigs: number;
 }
 
 export function applyGain(frame: Buffer, volume: number): Buffer {
@@ -148,6 +149,10 @@ export class RadioController {
       }
     }
     this.winners = next;
+  }
+
+  invalidConfigs(): number {
+    return [...this.winners.values()].filter((winner) => winner.config.on && winner.config.url === "").length;
   }
 
   configuredOn(): number {
@@ -276,6 +281,7 @@ export class RadioController {
     const out: string[] = [];
     if (this.configuredOn() > 0 && !resolveDecoder(this.options.binary)) out.push("radio-decoder-missing");
     if (this.state === "failed") out.push("radio-stream-failed");
+    if (this.invalidConfigs() > 0) out.push("radio-config-invalid");
     return out;
   }
 
@@ -293,7 +299,8 @@ export class RadioController {
       framesPlayed: this.framesPlayed,
       queuedMs: this.stream ? Math.round(this.stream.queuedBytes() / FRAME_BYTES * FRAME_MS) : 0,
       playingSinceMs: this.playingSince === null ? null : this.clock() - this.playingSince,
-      configuredOn: this.configuredOn()
+      configuredOn: this.configuredOn(),
+      invalidConfigs: this.invalidConfigs()
     };
   }
 
@@ -301,6 +308,7 @@ export class RadioController {
     return [
       { name: "radio.playing", value: this.state === "playing" ? 1 : 0, kind: "gauge" },
       { name: "radio.configured_on", value: this.configuredOn(), kind: "gauge" },
+      { name: "radio.config_invalid", value: this.invalidConfigs(), kind: "gauge" },
       { name: "radio.decoder_missing", value: this.features().includes("radio-decoder-missing") ? 1 : 0, kind: "gauge" },
       { name: "radio.stream_failed", value: this.state === "failed" ? 1 : 0, kind: "gauge" },
       { name: "radio.restarts", value: this.restarts, kind: "counter" },
