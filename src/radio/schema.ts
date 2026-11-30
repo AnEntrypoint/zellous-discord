@@ -137,6 +137,13 @@ export interface BoardClip extends Clip {
   author: string;
 }
 
+export function clipUrlAllowed(raw: string): boolean {
+  let url: URL;
+  try { url = new URL(raw); } catch { return false; }
+  if (url.protocol === "https:") return true;
+  return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+}
+
 export function parseClips(raw: string): Clip[] | null {
   let data: { v?: unknown; clips?: unknown };
   try { data = JSON.parse(raw) as typeof data; } catch { return null; }
@@ -145,7 +152,7 @@ export function parseClips(raw: string): Clip[] | null {
   for (const item of data.clips.slice(0, 24) as Array<Record<string, unknown>>) {
     const listed = Array.isArray(item.allow) ? stringList(item.allow) : null;
     const allow = item.allow === "all" || item.allow === "mods" || item.allow === "admins" ? item.allow : listed === null ? null : listed.length === 0 ? "admins" : listed;
-    if (typeof item.id !== "string" || !CLIP_ID.test(item.id) || typeof item.name !== "string" || item.name.length > 32 || typeof item.url !== "string" || !/^https?:\/\//i.test(item.url) || typeof item.sha256 !== "string" || !HEX64.test(item.sha256)) continue;
+    if (typeof item.id !== "string" || !CLIP_ID.test(item.id) || typeof item.name !== "string" || item.name.length > 32 || typeof item.url !== "string" || !clipUrlAllowed(item.url) || typeof item.sha256 !== "string" || !HEX64.test(item.sha256)) continue;
     if (typeof item.bytes !== "number" || item.bytes < 1 || item.bytes > 1048576 || typeof item.durMs !== "number" || item.durMs < 1 || item.durMs > 15000 || typeof item.order !== "number" || allow === null) continue;
     const volume = item.volume === undefined ? 1 : item.volume;
     if (typeof volume !== "number" || !Number.isFinite(volume) || volume < 0.05 || volume > 1) continue;
