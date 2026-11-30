@@ -17,6 +17,7 @@ export interface EnergySnapshot {
   dominantHz: number | null;
   lastAudibleAgoMs: number | null;
   probeRatio: number | null;
+  recentRms: number;
 }
 
 export function goertzelPower(pcm: Buffer, hz: number): { tone: number; total: number } {
@@ -61,6 +62,7 @@ export class EnergyMeter {
   private peakRms = 0;
   private lastAudibleAt = 0;
   private recent: Array<{ crossings: number; samples: number }> = [];
+  private recentLevels: number[] = [];
   private probeTone = 0;
   private probeTotal = 0;
 
@@ -80,9 +82,11 @@ export class EnergyMeter {
     }
     this.recent.push(leftCrossings(pcm));
     if (this.recent.length > WINDOW_FRAMES) this.recent.shift();
+    this.recentLevels.push(rms);
+    if (this.recentLevels.length > WINDOW_FRAMES) this.recentLevels.shift();
   }
 
   snapshot(): EnergySnapshot {
-    return { packets: this.packets, audible: this.audible, peakRms: Math.round(this.peakRms), dominantHz: estimateHz(this.recent), lastAudibleAgoMs: this.lastAudibleAt === 0 ? null : Date.now() - this.lastAudibleAt, probeRatio: this.probeHz > 0 && this.probeTotal > 0 ? Math.round((this.probeTone / this.probeTotal) * 1000) / 1000 : null };
+    return { packets: this.packets, audible: this.audible, peakRms: Math.round(this.peakRms), dominantHz: estimateHz(this.recent), lastAudibleAgoMs: this.lastAudibleAt === 0 ? null : Date.now() - this.lastAudibleAt, probeRatio: this.probeHz > 0 && this.probeTotal > 0 ? Math.round((this.probeTone / this.probeTotal) * 1000) / 1000 : null, recentRms: this.recentLevels.length === 0 ? 0 : Math.round(this.recentLevels.reduce((sum, level) => sum + level, 0) / this.recentLevels.length) };
   }
 }
