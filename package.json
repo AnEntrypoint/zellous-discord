@@ -89,6 +89,7 @@
     "health": "node dist/cli.js health",
     "serve": "node dist/cli.js serve",
     "voice:witness": "node scripts/voice-witness.mjs",
+    "clip:witness": "node scripts/clip-witness.mjs",
     "voice:rail-witness": "node scripts/voice-rail-witness.mjs",
     "restart:resume": "node scripts/restart-resume-check.mjs",
     "hub:relay-check": "node scripts/hub-relay-check.mjs"
@@ -111,5 +112,8 @@
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "typescript-eslint": "8.74.0"
+  },
+  "optionalDependencies": {
+    "ffmpeg-static": "5.3.0"
   }
 }
