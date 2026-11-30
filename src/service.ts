@@ -26,6 +26,10 @@ import { RadioController, RADIO_DEFAULTS } from "./radio/controller.js";
 import { zellousVoiceRoomId } from "./voice/presence.js";
 import { voiceBridgePubkey } from "./voice/zellous.js";
 import { SoundboardBoard } from "./soundboard/board.js";
+import { GuestPresence } from "./guests/engine.js";
+import { RelayGuestPublisher } from "./guests/publisher.js";
+import { profileFromParts } from "./live/profile.js";
+import { bridgeSecretKey, publicKeyHex } from "./identity.js";
 import { SoundEnforcer } from "./soundboard/enforce.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
@@ -51,6 +55,9 @@ export class BridgeService {
   private radio: RadioController | null = null;
   private sb: SbCommands | null = null;
   private enforcer: SoundEnforcer | null = null;
+  private guests: GuestPresence | null = null;
+  private guestPublisher: RelayGuestPublisher | null = null;
+  private guestsState = "off";
   private sbPlayer: ClipPlayer | null = null;
   private sbRegistration: SbRegistration | null = null;
   private stopping = false;
@@ -102,6 +109,7 @@ export class BridgeService {
       board.start();
       this.enforcer = new SoundEnforcer(this.zellous.pool as never, serverId, radioRooms, board, this.radio.roleView(), (pubkey, ms) => this.voice?.silenceZellousPeer(pubkey, ms), this.logger.child("sound"), voiceBridgePubkey(config));
       this.enforcer.start();
+      this.startGuests(config, serverId, mapping);
       if (config.sbCommands && this.discord instanceof DiscordAdapter) {
         this.sbPlayer = new ClipPlayer(this.voice!.clipSink());
         this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config) });
@@ -144,6 +152,8 @@ export class BridgeService {
     await this.radio?.stop();
     this.sbPlayer?.stop();
     this.enforcer?.stop();
+    this.guests?.stop();
+    this.guestPublisher?.stop();
     await Promise.all([
       step("health", this.health ? () => this.health!.stop() : null),
       step("voice", this.voice ? () => this.voice!.stop() : null),
@@ -177,6 +187,8 @@ export class BridgeService {
       ...(this.radio ? this.radio.samples() : []),
       ...(this.sb ? this.sb.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
+      ...(this.guests ? this.guests.samples() : []),
+      ...(this.guestPublisher ? this.guestPublisher.samples() : []),
       ...(this.sbRegistration ? [{ name: "sb.commands_registered", value: this.sbRegistration.registered ? 1 : 0, kind: "gauge" as const }] : []),
       ...publishGate.samples(),
       ...this.connectivitySamples(),
@@ -186,6 +198,28 @@ export class BridgeService {
       { name: "ledger.rooms", value: state?.rooms.size ?? 0, kind: "gauge" },
       { name: "ledger.messages", value: state?.messages.size ?? 0, kind: "gauge" }
     ];
+  }
+
+  private startGuests(config: Config, serverId: string, mapping: MappingStore): void {
+    if (!config.voiceGuests) { this.guestsState = "disabled"; return; }
+    if (!(this.discord instanceof DiscordAdapter) || !(this.zellous instanceof NostrAdapter) || !this.voice) { this.guestsState = "unavailable"; return; }
+    const secret = bridgeSecretKey(config);
+    if (publicKeyHex(secret) !== ownerHex(config)) { this.guestsState = "signer-not-owner"; this.logger?.warn("voice guests disabled: the bridge key is not the server owner, clients would ignore the events"); return; }
+    const roomFor = (channelId: string): string | null => {
+      for (const room of mapping.allRooms()) if (room.type === "voice" && room.discordId === channelId && room.name) return zellousVoiceRoomId(serverId, String(room.name));
+      return null;
+    };
+    this.guestPublisher = new RelayGuestPublisher(this.zellous.pool as never, secret, serverId, this.logger!.child("guests"));
+    this.guests = new GuestPresence(roomFor, this.guestPublisher);
+    this.guests.start();
+    const guests = this.guests;
+    this.discord.voiceStateHandler = (state) => {
+      if (!state.channelId) { guests.leave(state.userId); return; }
+      const profile = profileFromParts(config.discordGuildId, state.userId, state.hint);
+      guests.join(state.channelId, { id: state.userId, name: profile.name, avatar: profile.avatarUrl, selfMute: state.selfMute, selfDeaf: state.selfDeaf });
+    };
+    this.voice.setSpeakingListener((userId, speaking) => guests.setSpeaking(userId, speaking));
+    this.guestsState = "on";
   }
 
   private watchdogSamples(): MetricSample[] {
@@ -265,6 +299,7 @@ export class BridgeService {
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
+      guests: { state: this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0 },
       soundboard: this.sb ? { registration: this.sbRegistration, plays: this.sb.plays, refusals: this.sb.refusals, errors: this.sb.errors } : null,
       rooms: state?.rooms.size ?? 0,
       messages: state?.messages.size ?? 0,

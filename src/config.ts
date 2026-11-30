@@ -56,6 +56,7 @@ export interface Config {
   voiceKeepalive: boolean;
   voiceStableHub: boolean;
   voiceJoins: boolean;
+  voiceGuests: boolean;
   voiceAgcTargetRms: number;
   voiceAgcMaxGain: number;
   radioFfmpeg: string;
@@ -99,6 +100,7 @@ const schema = z.object({
   VOICE_KEEPALIVE: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_DIAG: z.enum(["true", "false", "1", "0"]).default("false"),
   VOICE_PROBE_HZ: z.coerce.number().min(0).max(20000).default(0),
+  VOICE_GUESTS: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_AGC_TARGET_RMS: z.coerce.number().min(0).max(12000).default(4500),
   VOICE_AGC_MAX_GAIN: z.coerce.number().min(1).max(8).default(3),
   VOICE_TEST_TONE_HZ: z.coerce.number().min(0).max(20000).default(0),
@@ -186,6 +188,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     voiceIdentityCapacity: voiceTokens.length,
     privilegedIntentsEnabled: parsed.DISCORD_PRIVILEGED_INTENTS === "true" || parsed.DISCORD_PRIVILEGED_INTENTS === "1",
     voiceTestToneHz: parsed.VOICE_TEST_TONE_HZ,
+    voiceGuests: parsed.VOICE_GUESTS === "true" || parsed.VOICE_GUESTS === "1",
     voiceAgcTargetRms: parsed.VOICE_AGC_TARGET_RMS,
     voiceAgcMaxGain: parsed.VOICE_AGC_MAX_GAIN,
     voiceProbeHz: parsed.VOICE_PROBE_HZ,

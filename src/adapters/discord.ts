@@ -7,7 +7,7 @@ import type { Logger } from "../logger.js";
 import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresenceToPresence, mapGatewayMessageToDiscordLike, mapMessageToDiscordPayload, roomToDiscordCreate, roomToDiscordPatch, stableDiscordVersion, type DiscordChannelLike, type GatewayMessageLike } from "../mappers.js";
 import { discordRequestWithToken } from "../discord-rest.js";
 import { discordChannelId, discordMessagePubkey } from "../live/source.js";
-import { hintFromGatewayMessage, ProfileResolver, type DiscordMemberBody, type DiscordProfile } from "../live/profile.js";
+import { hintFromGatewayMessage, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
 import type { MappingStore } from "../mapping.js";
 import type { BridgeEchoStore } from "../sync/echo.js";
 import type { ActorRef, AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, MessageRecord, RoomRecord, Source } from "../types.js";
@@ -42,6 +42,14 @@ export async function discordRequest(config: Config, method: string, path: strin
   return await discordRequestWithToken(config.discordToken.reveal(), method, path, body);
 }
 
+export interface GuestVoiceState {
+  userId: string;
+  channelId: string | null;
+  selfMute: boolean;
+  selfDeaf: boolean;
+  hint: ProfileHint;
+}
+
 export class DiscordAdapter implements BridgeAdapter {
   readonly source: Source = "discord";
   private client: Client | null = null;
@@ -52,6 +60,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private lastReadyAt: number | null = null;
   private handler: ((event: CanonicalEvent) => Promise<void>) | null = null;
   interactionHandler: ((interaction: Interaction) => Promise<void>) | null = null;
+  voiceStateHandler: ((state: GuestVoiceState) => void) | null = null;
   private recoveringSince: number | null = null;
   private rebuilding = false;
   private rebuilds = 0;
@@ -160,7 +169,7 @@ export class DiscordAdapter implements BridgeAdapter {
       if (!presence) return;
       await publish(this.presenceEvent(presence));
     });
-    client.on(Events.VoiceStateUpdate, async (oldState: VoiceState, newState: VoiceState) => { const state = newState ?? oldState; if (!state) return; if (oldState?.channelId === newState?.channelId) return; await publish(this.voiceEvent(state)); });
+    client.on(Events.VoiceStateUpdate, async (oldState: VoiceState, newState: VoiceState) => { const state = newState ?? oldState; if (!state) return; this.emitGuestState(newState ?? null, oldState ?? null); if (oldState?.channelId === newState?.channelId) return; await publish(this.voiceEvent(state)); });
     client.on(Events.InteractionCreate, (interaction: Interaction) => {
       const handle = this.interactionHandler;
       if (!handle) return;
@@ -171,7 +180,7 @@ export class DiscordAdapter implements BridgeAdapter {
     for (let attempt = 0; attempt < 40 && !(client.isReady() && client.guilds.cache.get(this.config.discordGuildId)); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 500));
     if (client.isReady()) { ready = true; this.recoveringSince = null; }
     const guild = client.guilds.cache.get(this.config.discordGuildId);
-    for (const state of guild?.voiceStates.cache.values() ?? []) if (state.channelId && !state.member?.user?.bot) await publish(this.voiceEvent(state));
+    for (const state of guild?.voiceStates.cache.values() ?? []) if (state.channelId && !state.member?.user?.bot) { this.emitGuestState(state, null); await publish(this.voiceEvent(state)); }
   }
 
   private async watch(): Promise<void> {
@@ -333,6 +342,18 @@ export class DiscordAdapter implements BridgeAdapter {
       suppressionKey: null,
       tracing: [this.source]
     });
+  }
+
+  private emitGuestState(next: VoiceState | null, previous: VoiceState | null): void {
+    const handler = this.voiceStateHandler;
+    if (!handler) return;
+    const state = next ?? previous;
+    const member = state?.member;
+    const userId = String(state?.id ?? member?.user?.id ?? "");
+    if (!state || !userId || member?.user?.bot) return;
+    try {
+      handler({ userId, channelId: next?.channelId ?? null, selfMute: Boolean(next?.selfMute), selfDeaf: Boolean(next?.selfDeaf), hint: { username: member?.user?.username ?? null, globalName: member?.user?.globalName ?? null, userAvatar: member?.user?.avatar ?? null, memberKnown: Boolean(member), nick: member?.nickname ?? null, guildAvatar: member?.avatar ?? null } });
+    } catch (error) { this.logger.warn("guest voice state handler failed", { message: error instanceof Error ? error.message : String(error) }); }
   }
 
   private voiceEvent(state: VoiceState): CanonicalEvent {

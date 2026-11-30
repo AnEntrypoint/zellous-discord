@@ -6,6 +6,7 @@ import { Client, GatewayIntentBits } from "discord.js";
 import type { Config } from "../config.js";
 import { discordFetch } from "../discord-rest.js";
 import { FrameClock, ssrcFor } from "./frame-clock.js";
+import { SpeakingDetector } from "../guests/speaking.js";
 import type { VoiceFrame } from "../types.js";
 
 interface VoiceConnectionLike {
@@ -92,6 +93,9 @@ export class DiscordVoicePool {
   private duplicateIndexes: number[] = [];
 
   onEvent: (event: string, detail: Record<string, unknown>) => void = () => undefined;
+  onSpeaking: (userId: string, speaking: boolean) => void = () => undefined;
+  private readonly speaking = new SpeakingDetector((userId, on) => this.onSpeaking(userId, on));
+  private speakingTimer: NodeJS.Timeout | null = null;
   reconnectBaseMs = 2000;
   reconnectMaxMs = 30000;
 
@@ -299,6 +303,7 @@ export class DiscordVoicePool {
     session.humanUserIds.delete(humanUserId);
     const subscription = session.subscriptions.get(humanUserId);
     if (subscription) { subscription.stream.destroy(); session.subscriptions.delete(humanUserId); }
+    this.speaking.forget(humanUserId);
     if (session.humanUserIds.size > 0) return null;
     this.closeSession(session);
     return session.identity;
@@ -315,7 +320,9 @@ export class DiscordVoicePool {
     const opus = session.connection.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.Manual } });
     session.subscriptions.set(userId, { stream: opus, onFrame });
     const clock = new FrameClock(ssrcFor(userId));
+    if (!this.speakingTimer) { this.speakingTimer = setInterval(() => this.speaking.sweep(), 100); this.speakingTimer.unref(); }
     opus.on("data", (packet: Buffer) => {
+      this.speaking.packet(userId, packet.length);
       onFrame({
         voiceId: userId,
         direction: "discord-to-zellous",
