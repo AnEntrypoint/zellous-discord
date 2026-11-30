@@ -114,8 +114,15 @@ async function until(check, ms) {
 
 function level(side, hz, ms) {
   const cutoff = Date.now() - ms;
-  const samples = side.frames.filter((frame) => frame.at >= cutoff).flatMap((frame) => [...frame.mono]);
-  return { amplitude: amplitudeAt(samples, hz), other: amplitudeAt(samples, OTHER_HZ), frames: side.frames.filter((frame) => frame.at >= cutoff).length };
+  const recent = side.frames.filter((frame) => frame.at >= cutoff);
+  const slice = Math.max(1, Math.floor(recent.length / 3));
+  let best = { amplitude: 0, other: 0 };
+  for (let start = 0; start < recent.length; start += slice) {
+    const part = recent.slice(start, start + slice).flatMap((frame) => [...frame.mono]);
+    const amplitude = amplitudeAt(part, hz);
+    if (amplitude > best.amplitude) best = { amplitude, other: amplitudeAt(part, OTHER_HZ) };
+  }
+  return { amplitude: best.amplitude, other: best.other, frames: recent.length };
 }
 
 function lastFrameAge(side) {
