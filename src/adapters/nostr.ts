@@ -76,6 +76,7 @@ export class NostrAdapter implements BridgeAdapter {
 
   async apply(event: CanonicalEvent): Promise<ApplyResult> {
     const room = event.payload.room as RoomRecord | undefined;
+    if (room?.type === "category" && event.operation.startsWith("room.")) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
     if (event.operation === "room.create" || event.operation === "room.upsert") {
       if (room) {
         const existing = (this.ww.channels.channels ?? []).find((channel) => channel.id === room.zellousId || channel.name === room.name);
