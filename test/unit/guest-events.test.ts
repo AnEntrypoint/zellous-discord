@@ -39,7 +39,7 @@ test("events are signed by the key, carry the exact d, s, r, u and ms tags and v
   assert.deepEqual(edgeEvent(key, "r", "7", false, 5000).tags[2], ["s", "0"]);
 });
 
-test("the publisher raises created_at per publish, heartbeats while guests are present and stops after an empty roster", async () => {
+test("the publisher raises created_at per publish, heartbeats while guests are present and keeps heartbeating the empty roster", async () => {
   const key = generateSecretKey();
   const sent: Array<{ kind: number; created_at: number; content: string }> = [];
   let clock = 1_800_000_000_000;
@@ -54,8 +54,10 @@ test("the publisher raises created_at per publish, heartbeats while guests are p
   publisher.roster("room", []);
   const after = sent.length;
   await new Promise((resolve) => setTimeout(resolve, 130));
-  assert.equal(sent.length, after);
   assert.equal(JSON.parse(sent[after - 1].content).guests.length, 0);
+  await new Promise((resolve) => setTimeout(resolve, 130));
+  assert.ok(sent.length >= after + 2, "the empty roster stopped heartbeating");
+  assert.equal(JSON.parse(sent[sent.length - 1].content).guests.length, 0);
   publisher.edge("room", "1", true);
   assert.equal(sent[sent.length - 1].kind, 20043);
   assert.equal(publisher.edgeEvents, 1);
