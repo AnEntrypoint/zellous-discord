@@ -83,6 +83,8 @@ test("clips: limits, allow rules, hide list parsing", () => {
   assert.deepEqual(clips?.[1].allow, [member]);
   const vols = parseClips(JSON.stringify({ v: 1, clips: [{ ...clip, id: "v1", volume: 0.5 }, { ...clip, id: "v2", volume: 0.01 }, { ...clip, id: "v3", volume: 2 }, { ...clip, id: "v1", name: "dup" }, { ...clip, id: "ctl", name: "a\u0007b" }] }));
   assert.deepEqual(vols?.map((item) => [item.id, item.volume, item.name]), [["v1", 0.5, "Boom"], ["ctl", 1, "ab"]]);
+  const arrays = parseClips(JSON.stringify({ v: 1, clips: [{ ...clip, id: "e1", allow: [] }, { ...clip, id: "e2", allow: ["nothex", 3] }, { ...clip, id: "e3", allow: [member] }] }));
+  assert.deepEqual(arrays?.map((item) => [item.id, item.allow]), [["e1", "admins"], ["e2", "admins"], ["e3", [member]]]);
   assert.deepEqual(parseHidden(JSON.stringify({ v: 1, hidden: [owner + ":boom", "junk"] })), [owner + ":boom"]);
   const roles = rolesWith([admin]);
   const base = { author: owner, allow: "all" as const };

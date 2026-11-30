@@ -100,7 +100,7 @@ export class BridgeService {
         const board = new SoundboardBoard(this.zellous.pool as never, serverId, this.radio.roleView());
         board.start();
         this.sbPlayer = new ClipPlayer(this.voice!.clipSink());
-        this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 5000, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config) });
+        this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config) });
         const sb = this.sb;
         this.discord.interactionHandler = (interaction) => sb.handle(interaction as unknown as SbInteraction);
         if (process.env.ZDBRIDGE_PROBE !== "1") void registerSbCommands(config.discordToken.reveal(), config.discordGuildId).then((result) => { this.sbRegistration = result; if (result.registered) this.logger?.info("sb commands registered"); else this.logger?.warn("sb commands not registered", { error: result.error }); });
