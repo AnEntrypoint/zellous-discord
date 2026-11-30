@@ -75,7 +75,7 @@ async function metric(name) {
 
 function radioSide(snapshot, side) {
   const entry = snapshot?.voiceAudio?.[side]?.perSource?.radio;
-  return entry ? { rms: entry.recentRms, hz: entry.dominantHz, audible: entry.audible } : null;
+  return entry ? { rms: entry.recentRms, hz: entry.dominantHz, audible: entry.audible, ago: entry.lastAudibleAgoMs } : null;
 }
 
 async function untilTrue(check, ms, step = 50) {
@@ -152,12 +152,13 @@ export function judge(m) {
   const problems = [];
   for (const side of ["discordToZellous", "zellousToDiscord"]) {
     const full = m.full[side];
-    if (!full || !(full.rms > 1500)) problems.push("no decoded radio energy in the " + side + " mixer: " + JSON.stringify(full));
+    if (!full || full.ago === null || full.ago > 1000) problems.push("the " + side + " mixer was silent when judged, last audible " + String(full?.ago) + " ms ago");
+    else if (!full || !(full.rms > 1500)) problems.push("no decoded radio energy in the " + side + " mixer: " + JSON.stringify(full));
     else if (full.hz === null || Math.abs(full.hz - TONE_HZ) > TONE_HZ * 0.06) problems.push("the " + side + " mixer carries " + String(full.hz) + " Hz, not " + String(TONE_HZ));
     const half = m.half[side];
     const ratio = full && half && full.rms > 0 ? half.rms / full.rms : 0;
     if (!(ratio > 0.4 && ratio < 0.6)) problems.push("volume 0.5 changed the " + side + " level by " + ratio.toFixed(2));
-    if (m.afterNonAdmin[side] === null || m.afterNonAdmin[side].rms < (half?.rms ?? 0) * 0.8) problems.push("a non-admin event changed the " + side + " audio");
+    if (m.afterNonAdmin[side] === null || m.afterNonAdmin[side].ago === null || m.afterNonAdmin[side].ago > 1000 || m.afterNonAdmin[side].rms < (half?.rms ?? 0) * 0.8) problems.push("a non-admin event changed the " + side + " audio");
   }
   if (m.nonAdminAccepted) problems.push("a non-admin config was accepted");
   if (m.offMs === null || m.offMs > 2000) problems.push("off took " + String(m.offMs) + " ms after the bridge accepted it");
@@ -247,16 +248,18 @@ async function peerWatch(minutes) {
 }
 
 function selfTest() {
-  const side = { rms: 5000, hz: 523, audible: 100 };
-  const half = { rms: 2500, hz: 523, audible: 100 };
+  const side = { rms: 5000, hz: 523, audible: 100, ago: 20 };
+  const half = { rms: 2500, hz: 523, audible: 100, ago: 20 };
   const good = { full: { discordToZellous: side, zellousToDiscord: side }, half: { discordToZellous: half, zellousToDiscord: half }, afterNonAdmin: { discordToZellous: half, zellousToDiscord: half }, nonAdminAccepted: false, offMs: 300, sourcesAfterOff: 0, failure: { state: "failed", features: ["radio-stream-failed"], metric: 1, restarts: 5, restartsLater: 5 } };
   assert.deepEqual(judge(good), []);
   const cases = [
     [{ ...good, full: { ...good.full, zellousToDiscord: null } }, "no energy on one side"],
-    [{ ...good, full: { ...good.full, discordToZellous: { rms: 5000, hz: 900, audible: 9 } } }, "wrong frequency"],
+    [{ ...good, full: { ...good.full, discordToZellous: { rms: 5000, hz: 900, audible: 9, ago: 20 } } }, "wrong frequency"],
     [{ ...good, half: { discordToZellous: side, zellousToDiscord: half } }, "volume not scaled"],
     [{ ...good, afterNonAdmin: { discordToZellous: { ...half, rms: 0 }, zellousToDiscord: half } }, "non-admin changed audio"],
     [{ ...good, nonAdminAccepted: true }, "non-admin accepted"],
+    [{ ...good, full: { ...good.full, discordToZellous: { ...side, ago: 5000 } } }, "stale level judged as playing"],
+    [{ ...good, afterNonAdmin: { ...good.afterNonAdmin, zellousToDiscord: { ...half, ago: 4000 } } }, "stale level after non-admin"],
     [{ ...good, offMs: 3500 }, "slow off"],
     [{ ...good, offMs: null }, "never off"],
     [{ ...good, sourcesAfterOff: 1 }, "source left"],
