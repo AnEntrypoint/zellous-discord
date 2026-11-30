@@ -205,7 +205,7 @@ async function main() {
     assertAttribution(own[0], username, marker);
     const state = uiStates[target.name];
     const stepList = target.name === "inference" ? browser.firstSteps : browser.secondSteps;
-    return { name: target.name, channelId: target.id, root: target.root, marker, uiEventId: ui[target.name].id, uiPubkey: ui[target.name].pubkey, username, discordMessageId: String(own[0].id), discordContent: String(own[0].content), ownCount: own.length, wrongChannelCount: wrong, relayCount: 1, relayRoot: relay[target.name].root, syntheticTagCount: relay[target.name].syntheticTagCount, activeChannelId: state.active, placeholder: state.placeholder, domVisible: state.domVisible, typedInDom: state.domVisible, pressedEnter: stepList.includes("press") };
+    return { name: target.name, channelId: target.id, root: target.root, marker, uiEventId: ui[target.name].id, uiPubkey: ui[target.name].pubkey, username, discordMessageId: String(own[0].id), discordContent: visibleDiscordContent(username, marker), discordForm: own[0].webhook_id ? "webhook" : "prefix", ownCount: own.length, wrongChannelCount: wrong, relayCount: 1, relayRoot: relay[target.name].root, syntheticTagCount: relay[target.name].syntheticTagCount, activeChannelId: state.active, placeholder: state.placeholder, domVisible: state.domVisible, typedInDom: state.domVisible, pressedEnter: stepList.includes("press") };
   });
   const unknownPosts = [...settled.values()].reduce(function(total, messages) { return total + messages.filter(function(message) { return String(message.content).includes("zdb-ui-unknown-"); }).length; }, 0);
   assert.equal(unknownPosts, 0, "unknown root posted to Discord");

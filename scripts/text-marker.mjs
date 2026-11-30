@@ -77,7 +77,7 @@ async function main() {
     await sleep(1500);
   }
   const zellousInDiscord = discordMessages.filter(function(message) { return message.content.includes(zellousMarker); });
-  const bareZellousInDiscord = discordMessages.filter(function(message) { return message.content === zellousMarker; });
+  const bareZellousInDiscord = discordMessages.filter(function(message) { return message.content === zellousMarker && !message.webhook_id; });
   assert.equal(zellousInDiscord.length, 1, "Zellous-origin marker missing or duplicated in Discord");
   assert.equal(bareZellousInDiscord.length, 0, "Zellous-origin marker missing visible attribution");
   assertAttribution(zellousInDiscord[0], zellousUsername, zellousMarker);
