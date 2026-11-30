@@ -207,6 +207,7 @@ export function roomToZellousChannel(room: RoomRecord): Record<string, unknown> 
 export interface GatewayMessageLike {
   id?: string;
   nonce?: string | number | null;
+  webhookId?: string | null;
   content?: string | null;
   channelId?: string;
   channel?: { id?: string } | null;

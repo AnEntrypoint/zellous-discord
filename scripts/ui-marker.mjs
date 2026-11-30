@@ -8,6 +8,7 @@ import { useWebSocketImplementation } from "nostr-tools/pool";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { lookupExpectedName } from "./lib/zellous-name.mjs";
+import { assertAttribution } from "./lib/attribution.mjs";
 import { channelRoot, liveClientAuthor, resolveZellousMessage, rootChannelMap, visibleDiscordContent } from "../dist/live/source.js";
 import { Ledger } from "../dist/ledger.js";
 import { MappingStore } from "../dist/mapping.js";
@@ -201,7 +202,7 @@ async function main() {
     assert.equal(own.length, 1, "marker missing or duplicated in its Discord channel: " + target.name);
     assert.equal(wrong, 0, "marker reflected to the wrong Discord channel: " + target.name);
     const username = expectedNames.get(target.name);
-    assert.equal(own[0].content, visibleDiscordContent(username, marker), "visible attribution mismatch: " + target.name);
+    assertAttribution(own[0], username, marker);
     const state = uiStates[target.name];
     const stepList = target.name === "inference" ? browser.firstSteps : browser.secondSteps;
     return { name: target.name, channelId: target.id, root: target.root, marker, uiEventId: ui[target.name].id, uiPubkey: ui[target.name].pubkey, username, discordMessageId: String(own[0].id), discordContent: String(own[0].content), ownCount: own.length, wrongChannelCount: wrong, relayCount: 1, relayRoot: relay[target.name].root, syntheticTagCount: relay[target.name].syntheticTagCount, activeChannelId: state.active, placeholder: state.placeholder, domVisible: state.domVisible, typedInDom: state.domVisible, pressedEnter: stepList.includes("press") };

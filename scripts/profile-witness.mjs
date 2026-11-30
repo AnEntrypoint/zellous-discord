@@ -16,6 +16,7 @@ import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { scratchRoot } from "./lib/env.mjs";
 import { playwriter } from "./playwriter.mjs";
 import { probeStep } from "./profile-probe.mjs";
+import { assertAttribution } from "./lib/attribution.mjs";
 import { chooseExpectedName, lookupExpectedName } from "./lib/zellous-name.mjs";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { dtag } from "../dist/nostr.js";
@@ -35,10 +36,12 @@ export function assertProfileRow(row, expected, marker) {
   assert.ok(row.images.includes(expected.avatarUrl), "Zellous row avatar is not the Discord server avatar " + expected.avatarUrl);
 }
 
-export function assertNameRow(content, expectedName, marker, pubkey) {
-  assert.ok(String(content).includes(marker), "marker not in the Discord message");
-  assert.equal(String(content), visibleDiscordContent(expectedName, marker), "Discord attribution is not the Zellous display name " + expectedName);
-  if (expectedName !== liveClientAuthor(pubkey)) assert.ok(!/^\[npub1/.test(String(content)), "npub prefix shown where the author has the name " + expectedName);
+export function assertNameRow(message, expectedName, marker, pubkey, options = {}) {
+  const row = typeof message === "string" ? { content: message } : message;
+  assert.ok(String(row.content).includes(marker), "marker not in the Discord message");
+  const seen = assertAttribution(row, expectedName, marker, { avatar: options.avatar === true, requireWebhook: options.requireWebhook === true });
+  if (expectedName !== liveClientAuthor(pubkey)) assert.ok(!/^npub1/.test(seen.name), "npub shown as the author where the author has the name " + expectedName);
+  return seen;
 }
 
 function nameSelfTest() {
@@ -56,6 +59,12 @@ function nameSelfTest() {
   assert.equal(chooseExpectedName([profile(1, { name: "Ann" }), { ...nick(5, "Nic"), tags: [["d", "zellous-nick:other"]] }], pubkey, serverId), "Ann");
   const marker = "zdb-name-x";
   assertNameRow("[Ann] " + marker, "Ann", marker, pubkey);
+  assertNameRow({ content: marker, webhook_id: "1", author: { username: "Ann", avatar: "abc" } }, "Ann", marker, pubkey, { avatar: true, requireWebhook: true });
+  for (const [row, label] of [[{ content: marker, webhook_id: "1", author: { username: "Bea", avatar: "abc" } }, "wrong webhook name"], [{ content: "[Ann] " + marker, webhook_id: "1", author: { username: "Ann", avatar: "abc" } }, "prefix text inside a webhook post"], [{ content: marker, webhook_id: "1", author: { username: "Ann", avatar: null } }, "missing avatar"]]) {
+    let threw = false;
+    try { assertNameRow(row, "Ann", marker, pubkey, { avatar: true }); } catch { threw = true; }
+    assert.ok(threw, label + " did not fail");
+  }
   assertNameRow("[" + liveClientAuthor(pubkey) + "] " + marker, liveClientAuthor(pubkey), marker, pubkey);
   const bad = [
     ["[" + liveClientAuthor(pubkey) + "] " + marker, "Ann", "npub prefix where a name exists"],
@@ -68,15 +77,15 @@ function nameSelfTest() {
     try { assertNameRow(content, expected, marker, pubkey); } catch { threw = true; }
     assert.ok(threw, label + " did not fail");
   }
-  return 8 + 2 + bad.length;
+  return 8 + 2 + 4 + bad.length;
 }
 
 async function namesStage(config, rest, serverId, root) {
   const run = randomUUID().slice(0, 8);
   const identities = [
-    { label: "profile-name", key: generateSecretKey(), profile: { name: "zdbn-" + run }, nick: null, expectName: "zdbn-" + run },
+    { label: "profile-name", key: generateSecretKey(), profile: { name: "zdbn-" + run, picture: "https://cdn.discordapp.com/embed/avatars/2.png" }, nick: null, expectName: "zdbn-" + run, avatar: true },
     { label: "no-profile", key: generateSecretKey(), profile: null, nick: null, expectName: null },
-    { label: "nick-over-profile", key: generateSecretKey(), profile: { name: "zdbo-" + run }, nick: "zdbnick-" + run, expectName: "zdbnick-" + run }
+    { label: "nick-over-profile", key: generateSecretKey(), profile: { name: "zdbo-" + run }, nick: "zdbnick-" + run, nickAvatar: "https://cdn.discordapp.com/embed/avatars/3.png", expectName: "zdbnick-" + run, avatar: true }
   ];
   const now = Math.floor(Date.now() / 1000);
   const setup = [];
@@ -84,7 +93,7 @@ async function namesStage(config, rest, serverId, root) {
     item.pubkey = getPublicKey(item.key);
     item.marker = "zdb-name-" + item.label + "-" + run;
     if (item.profile) setup.push(finalizeEvent({ kind: 0, created_at: now, tags: [], content: JSON.stringify(item.profile) }, item.key));
-    if (item.nick) setup.push(finalizeEvent({ kind: 30078, created_at: now, tags: [["d", dtag("nick", serverId)]], content: JSON.stringify({ nick: item.nick, avatar: "" }) }, item.key));
+    if (item.nick) setup.push(finalizeEvent({ kind: 30078, created_at: now, tags: [["d", dtag("nick", serverId)]], content: JSON.stringify({ nick: item.nick, avatar: item.nickAvatar ?? "" }) }, item.key));
   }
   const posts = identities.map(function(item) { return finalizeEvent({ kind: 42, created_at: now + 1, tags: [["e", root, "", "root"]], content: item.marker }, item.key); });
   const messageIds = [];
@@ -104,13 +113,22 @@ async function namesStage(config, rest, serverId, root) {
       }
     }
     const lines = [];
+    let webhookRows = 0;
     for (const item of identities) {
       const message = found.get(item.label);
       assert.ok(message, item.label + ": the Zellous message never reached Discord");
-      assertNameRow(message.content, item.expected, item.marker, item.pubkey);
+      assertNameRow(message, item.expected, item.marker, item.pubkey, { avatar: item.avatar === true, requireWebhook: process.env.WEBHOOK_REQUIRED === "1" });
+      if (message.webhook_id) webhookRows += 1;
       lines.push(item.label + "=" + (item.profile || item.nick ? "named" : "npub-fallback"));
     }
-    console.log("PROFILE_WITNESS_NAMES_PASS " + lines.join(" "));
+    await sleep(4000);
+    for (const item of identities) {
+      const echoed = (await relayEvents(config, root, item.marker)).length;
+      assert.equal(echoed, 1, item.label + ": the Zellous message exists " + String(echoed) + " times on the relays, the bridge echoed it back");
+    }
+    const after = await rest("GET", "/channels/" + channelId + "/messages?limit=50");
+    for (const item of identities) assert.equal(after.filter(function(entry) { return String(entry.content).includes(item.marker); }).length, 1, item.label + ": duplicated in Discord");
+    console.log("PROFILE_WITNESS_NAMES_PASS " + lines.join(" ") + " webhookRows=" + String(webhookRows));
   } finally {
     for (const id of messageIds) await rest("DELETE", "/channels/" + channelId + "/messages/" + id).catch(function() {});
     const removals = [...setup, ...posts].map(function(event) { return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", event.id]], content: "witness cleanup" }, identities.find(function(item) { return item.pubkey === event.pubkey; }).key); });
@@ -207,6 +225,15 @@ export function assertCaseShape(label, member, expected, guildId) {
   if (member.avatar) assert.ok(expected.avatarUrl.includes(guildPath + member.avatar), label + ": the avatar is not the guild avatar");
   else if (member.user.avatar) assert.ok(expected.avatarUrl.includes(userPath + member.user.avatar), label + ": the avatar is not the user avatar");
   else assert.match(expected.avatarUrl, /\/embed\/avatars\/[0-5]\.png$/, label + ": the avatar is not a Discord default");
+}
+
+async function relayEvents(config, root, marker) {
+  useWebSocketImplementation(globalThis.WebSocket);
+  const pool = new SimplePool({ enableReconnect: true });
+  try {
+    const found = await pool.querySync(config.nostrRelays, { kinds: [42], "#e": [root], since: Math.floor(Date.now() / 1000) - 300, limit: 100 }, { maxWait: 8000 });
+    return found.filter(function(event) { return String(event.content).includes(marker); });
+  } finally { pool.destroy(); }
 }
 
 async function publish(config, events) {

@@ -218,7 +218,8 @@ export class NostrAdapter implements BridgeAdapter {
     if (!target) return this.suppressedEvent(eventId, operation);
     if (this.echo.isZellous(eventId) || tags.some(function(tag) { return tag[0] === "t" && tag[1] === BRIDGE_TAG; })) return this.suppressedEvent(eventId, operation);
     const discordId = target.discordId;
-    const username = target.live ? await this.names.resolve(String(raw.pubkey ?? "")) : target.username;
+    const resolved = target.live ? await this.names.resolveProfile(String(raw.pubkey ?? "")) : { name: target.username, avatar: "" };
+    const username = resolved.name;
     const zellousChannelId = "room-" + discordId;
     const room = this.mapping.getRoomByDiscordId(discordId);
     const createdAt = Number(raw.created_at ?? Math.floor(Date.now() / 1000)) * 1000;
@@ -228,7 +229,7 @@ export class NostrAdapter implements BridgeAdapter {
       discordId: null,
       zellousEventId: eventId,
       roomId: "room-" + discordId,
-      author: { source: this.source, sourceUserId, bridgePubkey: sourceUserId, displayName: username, avatarUrl: null },
+      author: { source: this.source, sourceUserId, bridgePubkey: sourceUserId, displayName: username, avatarUrl: resolved.avatar || null },
       content: String(raw.content ?? ""),
       createdAt,
       editedAt: null,

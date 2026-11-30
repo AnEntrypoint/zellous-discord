@@ -84,6 +84,15 @@ test("the subscription is released once the lookup settles so relay request slot
   assert.deepEqual(released, opened);
 });
 
+test("the picture comes from the nick avatar first, then the kind 0 picture, https only", async () => {
+  const withBoth = fakePool([finalizeEvent({ kind: 0, created_at: 4, tags: [], content: JSON.stringify({ name: "P", picture: "https://cdn.example/profile.png" }) }, key), finalizeEvent({ kind: 30078, created_at: 5, tags: [["d", nickD]], content: JSON.stringify({ nick: "N", avatar: "https://cdn.example/nick.png" }) }, key)]);
+  assert.deepEqual(await new ZellousNames(withBoth.pool, serverId).resolveProfile(pubkey), { name: "N", avatar: "https://cdn.example/nick.png" });
+  const profileOnly = fakePool([finalizeEvent({ kind: 0, created_at: 4, tags: [], content: JSON.stringify({ name: "P", picture: "https://cdn.example/profile.png" }) }, key)]);
+  assert.deepEqual(await new ZellousNames(profileOnly.pool, serverId).resolveProfile(pubkey), { name: "P", avatar: "https://cdn.example/profile.png" });
+  const insecure = fakePool([finalizeEvent({ kind: 0, created_at: 4, tags: [], content: JSON.stringify({ name: "P", picture: "http://cdn.example/p.png" }) }, key)]);
+  assert.deepEqual(await new ZellousNames(insecure.pool, serverId).resolveProfile(pubkey), { name: "P", avatar: "" });
+});
+
 test("a changed nickname shows after the refresh interval", async () => {
   let clock = 1000;
   const first = fakePool([nick("Before", 3)]);
