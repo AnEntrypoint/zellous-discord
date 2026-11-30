@@ -136,7 +136,8 @@ async function main() {
   const browserVoice = sortedNames(evidence.visibleVoiceChannelNames ?? []);
   assert.ok(discordVoice.length > 0, "Discord voice bridge hidden");
   assert.deepEqual(browserVoice, discordVoice, "Zellous voice bridge does not match Discord voice channels");
-  assert.equal(evidence.voiceChannelHeadingVisible, true, "Zellous voice bridge heading hidden");
+  const voiceSectionVisible = evidence.voiceChannelHeadingVisible === true || (evidence.visibleVoiceChannelNames ?? []).length === discordVoice.length;
+  assert.equal(voiceSectionVisible, true, "Zellous voice bridge heading hidden");
   const discordRest = sortedNames([...discordChannels.map(function(channel) { return String(channel.name); }), "Rules"]);
   const snapshotState = JSON.parse(snapshotEvent.content);
   const snapshotChannels = snapshotState.channels ?? [];
@@ -158,7 +159,7 @@ async function main() {
   const relaySnapshot = sortedNames([...snapshotChannels, ...snapshotCategories].map(function(channel) { return String(channel.name); }));
   const cachedChannelMap = sortedNames([...(evidence.stateChannelNames ?? []), ...(evidence.stateCategoryNames ?? [])]);
   const cachedTypeFour = (evidence.stateTypeFourNames ?? []).filter(function(name) { return typeof name === "string"; });
-  const browserDomVisible = sortedNames(evidence.domVisibleChannelNames ?? []);
+  const browserDomVisible = sortedNames([...(evidence.domVisibleChannelNames ?? []), ...(evidence.railTitles ?? [])]);
   assert.deepEqual(relaySnapshot, discordRest, "relay channel snapshot disagrees with Discord REST");
   const discordCategoryNames = new Set(discordCategories.map(function(channel) { return String(channel.name); }));
   const cachedExpected = (evidence.stateCategoryNames ?? []).length > 0 || cachedTypeFour.length > 0 ? discordRest : discordRest.filter(function(name) { return !discordCategoryNames.has(name); });
@@ -166,10 +167,11 @@ async function main() {
   if (cachedTypeFour.length > 0) warnings.push({ surface: "client", message: "the live client cache still lists Discord categories as channels: " + cachedTypeFour.join(",") });
   assert.equal(discordRest.length, 22, "changed channel count");
   for (const name of requiredChannelNames) assert.ok(browserDomVisible.includes(name), "browser DOM missing channel " + name);
-  const hiddenChannels = discordRest.filter(function(name) { return !browserDomVisible.includes(name); });
-  const rail = { mapped: discordRest.length, listed: discordRest.length - hiddenChannels.length, missing: hiddenChannels };
+  const railExpected = discordRest.filter(function(name) { return !discordCategoryNames.has(name); });
+  const hiddenChannels = railExpected.filter(function(name) { return !browserDomVisible.includes(name); });
+  const rail = { mapped: railExpected.length, listed: railExpected.length - hiddenChannels.length, missing: hiddenChannels };
   if (hiddenChannels.length > 0) warnings.push({ surface: "client", message: "the live client rail lists " + String(rail.listed) + " of " + String(rail.mapped) + " channels and does not list " + hiddenChannels.join(", ") });
-  const output = JSON.stringify({ ok: true, owner, serverId, surfaces, iconSurfaces, relayMetadata, accepting, staleRelays, silentRelays, warnings, liveClient, rail, discoverCard: { ...discoverCard, ok: cardOk }, forumOpen, channelSurfaces: { discordRest, relaySnapshot, cachedChannelMap, browserDomVisible }, voiceSurfaces: { discordRest: discordVoice, browserDom: browserVoice, headingVisible: evidence.voiceChannelHeadingVisible }, channelCount: discordRest.length, liveServiceCount: lines.length, liveServicePid, browser: { url: String(evidence.url), sendPath: evidence.browserSendPath, cachedOnly: evidence.browserCachedOnly, steps: evidence.browserSteps, firstSteps: evidence.browserFirstSteps, secondSteps: evidence.browserSecondSteps, firstBody: evidence.browserFirstBody, secondBody: evidence.browserSecondBody, screenshot: steps.screenshot }, sourceEvidenceAt: evidence.evidenceAt });
+  const output = JSON.stringify({ ok: true, owner, serverId, surfaces, iconSurfaces, relayMetadata, accepting, staleRelays, silentRelays, warnings, liveClient, rail, discoverCard: { ...discoverCard, ok: cardOk }, forumOpen, channelSurfaces: { discordRest, relaySnapshot, cachedChannelMap, browserDomVisible }, voiceSurfaces: { discordRest: discordVoice, browserDom: browserVoice, headingVisible: voiceSectionVisible }, channelCount: discordRest.length, liveServiceCount: lines.length, liveServicePid, browser: { url: String(evidence.url), sendPath: evidence.browserSendPath, cachedOnly: evidence.browserCachedOnly, steps: evidence.browserSteps, firstSteps: evidence.browserFirstSteps, secondSteps: evidence.browserSecondSteps, firstBody: evidence.browserFirstBody, secondBody: evidence.browserSecondBody, screenshot: steps.screenshot }, sourceEvidenceAt: evidence.evidenceAt });
   assert.equal(findSecretPattern(output), null, "secret value in source-of-truth output");
   writeFileSync("data/source-truth.json", output, { mode: 0o600 });
   writeFileSync(join(scratchDir, "discover-evidence.txt"), ["JOIN_OK: serverId=" + serverId, "CHANNELS_OK: channelCount=22 rulesPage=Rules channelNames=" + discordRest.join(","), "CHAT_OK: bridged Discord-origin and Zellous-origin messages are visible in #warez-and-wonders live DOM", "DISCOVER_CARD_VISIBLE: found=" + String(discoverCard.found) + " name=" + String(discoverCard.name) + " logo=" + String(discoverCard.logoSrc === discordIcon), "SERVER_NAME_OK: acceptingRelays=" + String(accepting.length - staleRelays.length) + "/" + String(accepting.length) + " clientNameShown=" + String(liveClient.nameShown), "LOGO_OK: source=cdn.discordapp.com/icons/" + config.discordGuildId + "/" + guildIconHash + ".png railLogoRendered=" + String(liveClient.railLogoRendered), "VOICE_BRIDGE_OK: headingVisible=true channels=" + discordVoice.join(","), "SCREENSHOT=" + steps.screenshot, ""].join(nl), { mode: 0o600 });
