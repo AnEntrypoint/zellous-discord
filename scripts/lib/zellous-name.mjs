@@ -16,11 +16,11 @@ export function chooseExpectedName(events, pubkey, serverId) {
     let body;
     try { body = JSON.parse(event.content); } catch { continue; }
     if (!body || typeof body !== "object") continue;
-    if (event.kind === 0 && (!profile || event.created_at > profile.at)) profile = { at: event.created_at, name: clean(body.name), displayName: clean(body.display_name) };
+    if (event.kind === 0 && (!profile || event.created_at > profile.at)) profile = { at: event.created_at, name: clean(body.name), displayName: clean(body.display_name), username: clean(body.username) };
     const d = (event.tags ?? []).find(function(tag) { return tag[0] === "d"; })?.[1];
     if (event.kind === 30078 && d === nickD && (!nick || event.created_at > nick.at)) nick = { at: event.created_at, value: clean(body.nick) };
   }
-  return (nick?.value || profile?.name || profile?.displayName || "") || liveClientAuthor(pubkey);
+  return (nick?.value || profile?.name || profile?.displayName || profile?.username || "") || liveClientAuthor(pubkey);
 }
 
 export async function lookupExpectedName(config, serverId, pubkey) {

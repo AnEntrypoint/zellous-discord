@@ -18,7 +18,7 @@ export interface NameOptions {
 
 interface Entry {
   nick: { at: number; value: string } | null;
-  profile: { at: number; name: string; displayName: string } | null;
+  profile: { at: number; name: string; displayName: string; username: string } | null;
   subId: string;
   fetchedAt: number;
   settled: Promise<void>;
@@ -32,8 +32,8 @@ export function cleanName(value: unknown): string {
   return value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, " ").replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim().slice(0, 64);
 }
 
-export function pickName(nick: string, profileName: string, displayName: string): string {
-  return nick || profileName || displayName;
+export function pickName(nick: string, profileName: string, displayName: string, username: string = ""): string {
+  return nick || profileName || displayName || username;
 }
 
 export class ZellousNames {
@@ -57,7 +57,7 @@ export class ZellousNames {
   peek(pubkey: string): string | null {
     const entry = this.entries.get(pubkey);
     if (!entry) return null;
-    return pickName(entry.nick?.value ?? "", entry.profile?.name ?? "", entry.profile?.displayName ?? "") || null;
+    return pickName(entry.nick?.value ?? "", entry.profile?.name ?? "", entry.profile?.displayName ?? "", entry.profile?.username ?? "") || null;
   }
 
   async resolve(pubkey: string): Promise<string> {
@@ -138,7 +138,7 @@ export class ZellousNames {
     if (!body || typeof body !== "object") return;
     if (event.kind === KIND_METADATA) {
       if (entry.profile && entry.profile.at >= event.created_at) return;
-      entry.profile = { at: event.created_at, name: cleanName(body.name), displayName: cleanName(body.display_name) };
+      entry.profile = { at: event.created_at, name: cleanName(body.name), displayName: cleanName(body.display_name), username: cleanName(body.username) };
     } else if (event.kind === KIND_APP_DATA) {
       const d = (event.tags ?? []).find((tag) => tag[0] === "d")?.[1];
       if (d !== this.nickD) return;
