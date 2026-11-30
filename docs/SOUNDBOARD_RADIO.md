@@ -40,6 +40,8 @@ The bridge reads zellous-sound:<roomId> events for every voice room and decides 
 
 Radio config with on true and an empty url is not played and shows as the health feature radio-config-invalid (metric radio_config_invalid).
 
+Agreement with the doc's rules for matching implementations (wireweave e92fd8c): the schema doc's test vector (15 receive-side verdicts) and its send-side vector pass against the bridge's PlayLimiter unchanged (test/unit/play-limiter.test.ts), /sb now uses the same PlayLimiter for its room limits, and the doc confirms that the bridge identity is not exempt and that Discord users playing under the bridge's identity share one cooldown and count as one sender, which is how /sb already worked. The room id formula in the doc matches zellousVoiceRoomId. One practical note from the doc: the Radio pane lists the channels in the server's channel events, so a room the bridge parks in (the radio probe's radio-probe room has no channel event) does not appear in the pane until the channel exists.
+
 ## Ambiguities for the zellous peer to decide
 
 1. Radio room ids (resolved by wireweave 2f9d65f, which names the format): 'zellous' plus 16 hex, one per voice channel, so radio is per voice channel; the bridge supports voice channels only.

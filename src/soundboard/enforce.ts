@@ -13,15 +13,25 @@ export const BUILTIN_IDS = ["airhorn", "rimshot", "applause", "crickets", "tromb
 
 export type RateVerdict = { ok: true } | { ok: false; reason: "cooldown" | "busy" };
 
+export interface LimiterRules {
+  cooldownMs: number;
+  windowMs: number;
+  maxPlays: number;
+}
+
+export const SCHEMA_RULES: LimiterRules = { cooldownMs: PLAY_COOLDOWN_MS, windowMs: ROOM_WINDOW_MS, maxPlays: ROOM_MAX_PLAYS };
+
 export class PlayLimiter {
   private readonly last = new Map<string, number>();
   private admitted: number[] = [];
 
+  constructor(private readonly rules: LimiterRules = SCHEMA_RULES) {}
+
   check(sender: string, at: number, tolerance: number): RateVerdict {
-    this.admitted = this.admitted.filter((time) => at - time < ROOM_WINDOW_MS);
+    this.admitted = this.admitted.filter((time) => at - time < this.rules.windowMs);
     const previous = this.last.get(sender);
-    if (previous !== undefined && at - previous < PLAY_COOLDOWN_MS - tolerance) return { ok: false, reason: "cooldown" };
-    if (this.admitted.length >= ROOM_MAX_PLAYS) return { ok: false, reason: "busy" };
+    if (previous !== undefined && at - previous < this.rules.cooldownMs - tolerance) return { ok: false, reason: "cooldown" };
+    if (this.admitted.length >= this.rules.maxPlays) return { ok: false, reason: "busy" };
     return { ok: true };
   }
 

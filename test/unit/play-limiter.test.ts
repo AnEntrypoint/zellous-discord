@@ -30,3 +30,18 @@ test("a refused play does not count against anyone", () => {
   assert.equal(limiter.check("a", 500, 1000).ok, false);
   assert.equal(limiter.check("a", 1500, 1000).ok, true);
 });
+
+test("the schema doc test vector gives the documented verdicts in order", () => {
+  const limiter = new PlayLimiter();
+  const vector: Array<[string, number, string]> = [["A", 0, "ok"], ["A", 1400, "cooldown"], ["A", 1500, "ok"], ["B", 1600, "ok"], ["A", 4000, "ok"], ["B", 4100, "ok"], ["C", 5000, "ok"], ["A", 6600, "busy"], ["B", 6700, "busy"], ["C", 7600, "busy"], ["D", 8000, "busy"], ["A", 9900, "busy"], ["D", 10000, "ok"], ["A", 10001, "busy"], ["B", 10100, "busy"]];
+  for (const [sender, at, expected] of vector) {
+    const verdict = limiter.check(sender, at, 1000);
+    assert.equal(verdict.ok ? "ok" : verdict.reason, expected, sender + "@" + String(at));
+    if (verdict.ok) limiter.admit(sender, at);
+  }
+  const sending = new PlayLimiter();
+  assert.equal(sending.check("A", 0, 0).ok, true);
+  sending.admit("A", 0);
+  assert.equal(sending.check("A", 2400, 0).ok, false);
+  assert.equal(sending.check("A", 2500, 0).ok, true);
+});
