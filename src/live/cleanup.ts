@@ -9,7 +9,7 @@ import type { Config } from "../config.js";
 import { ownerHex, requireOwnerKey } from "../identity.js";
 import { mapDiscordChannelToRoom, type DiscordChannelLike } from "../mappers.js";
 import { channelStateContent, dtag, replaceableTimestamp } from "../nostr.js";
-import { ownerChannels } from "./discover.js";
+import { ownerCategories, ownerChannels } from "./discover.js";
 
 const DISCORD_EPOCH_MS = 1420070400000n;
 const BRIDGE_CREATED_AFTER_MS = BigInt(Date.parse("2026-11-01T00:00:00.000Z"));
@@ -143,7 +143,7 @@ async function publishEvent(config: Config, pool: SimplePool, event: Event): Pro
 function buildSnapshotContent(channels: DiscordChannelLike[], config: Config, serverId: string): string {
   const rooms = channels.map(function(channel) { return mapDiscordChannelToRoom(channel, serverId, config.discordGuildId); });
   const zellousChannels = ownerChannels(rooms);
-  const categories = rooms.filter(function(room) { return room.type === "category"; }).map(function(room) { return { id: room.discordId ?? room.roomId, name: room.name, position: room.position }; });
+  const categories = ownerCategories(rooms);
   return channelStateContent(zellousChannels, categories);
 }
 

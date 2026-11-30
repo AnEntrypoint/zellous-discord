@@ -80,6 +80,8 @@ const roomTypeToDiscordType: Record<RoomType, number> = {
   page: 0
 };
 
+const threadTypes = new Set([10, 11, 12]);
+
 export const ALL_ROOM_TYPES: RoomType[] = ["category", "text", "announcement", "forum", "thread", "stage", "voice"];
 
 export function mapDiscordChannelToRoom(channel: DiscordChannelLike, serverId: string, guildId: string, version = 1): RoomRecord {
@@ -96,7 +98,7 @@ export function mapDiscordChannelToRoom(channel: DiscordChannelLike, serverId: s
     name: channel.name,
     topic: channel.topic ?? null,
     discordType: channel.type,
-    categoryId: null,
+    categoryId: discordTypeToRoomType[channel.type] !== "category" && !threadTypes.has(channel.type) ? (channel.parent_id ?? null) : null,
     channelHash: channelHash(serverId, channel.id),
     nsfw: channel.nsfw ?? false,
     bitrate: channel.bitrate ?? null,
@@ -125,7 +127,7 @@ export function mapZellousChannelToRoom(channel: ZellousChannelLike, serverId: s
     serverId,
     guildId,
     type: (channel.type as RoomType) ?? "text",
-    parentId: channel.parentChannelId ?? null,
+    parentId: channel.parentChannelId ?? (channel.categoryId && /^\d{17,20}$/.test(channel.categoryId) ? channel.categoryId : null),
     position: channel.position ?? 0,
     name: channel.name,
     topic: channel.topic ?? null,
@@ -188,7 +190,7 @@ export function roomToZellousChannel(room: RoomRecord): Record<string, unknown> 
     type: room.type,
     categoryId: room.categoryId,
     position: room.position,
-    parentChannelId: room.parentId,
+    parentChannelId: room.categoryId ? null : room.parentId,
     topic: room.topic,
     nsfw: room.nsfw,
     bitrate: room.bitrate,

@@ -36,8 +36,12 @@ function pageChannel(): Record<string, unknown> {
   return { id: "rules", name: "Rules", type: "page", categoryId: null, position: 0, parentChannelId: null, topic: null, nsfw: false, bitrate: null, userLimit: null, rateLimitPerUser: null, permissionOverwrites: [], archived: false, locked: false, autoArchiveDuration: null, invitable: null, contentVersion: 1, tombstone: false };
 }
 
+export function ownerCategories(rooms: RoomRecord[]): Record<string, unknown>[] {
+  return rooms.filter(function(room) { return room.type === "category"; }).map(function(room) { return { id: room.discordId ?? room.roomId, name: room.name, position: room.position }; });
+}
+
 export function ownerChannels(rooms: RoomRecord[]): Record<string, unknown>[] {
-  const channels = rooms.map(function(room) { return roomToZellousChannel(room); });
+  const channels = rooms.filter(function(room) { return room.type !== "category"; }).map(function(room) { return roomToZellousChannel(room); });
   if (!channels.some(function(channel) { return channel.type === "text"; })) channels.push({ id: "general", name: "general", type: "text", categoryId: null, position: 0, parentChannelId: null, topic: null, nsfw: false, bitrate: null, userLimit: null, rateLimitPerUser: null, permissionOverwrites: [], archived: false, locked: false, autoArchiveDuration: null, invitable: null, contentVersion: 1, tombstone: false });
   if (!channels.some(function(channel) { return channel.type === "page"; })) channels.push(pageChannel());
   return channels;
@@ -47,7 +51,7 @@ export function buildOwnerBundle(config: Config, serverId: string, rooms: RoomRe
   const owner = ownerHex(config);
   if (publicKeyHex(secretKey) !== owner) throw new Error("owner private key does not match ZELLOUS_SERVER_OWNER_HEX");
   const channels = ownerChannels(rooms);
-  const categories = rooms.filter(function(room) { return room.type === "category"; }).map(function(room) { return { id: room.discordId ?? room.roomId, name: room.name, position: room.position }; });
+  const categories = ownerCategories(rooms);
   const adminPubkey = publicKeyHex(deriveSecretKey(loadOrCreateSeed(config.bridgeStateDir), "discover-admin"));
   const listing = {
     v: 1,
