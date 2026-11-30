@@ -46,6 +46,7 @@ function side(snapshot, name) {
 }
 
 async function radio() {
+  if (process.env.LIVE_TONE_OK !== "1") { console.error("RADIO_LIVE_CHECK_REFUSED this would transmit audio into the live bridged room; only run it when the owner has said in the conversation that a tone may play now, then set LIVE_TONE_OK=1"); process.exit(2); }
   const config = loadConfigFromEnvFile();
   const secret = requireOwnerKey(config);
   const serverId = resolveServerId(config, ownerHex(config));
