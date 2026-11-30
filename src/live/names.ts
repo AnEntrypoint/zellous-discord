@@ -17,8 +17,8 @@ export interface NameOptions {
 }
 
 interface Entry {
-  nick: { at: number; value: string } | null;
-  profile: { at: number; name: string; displayName: string; username: string } | null;
+  nick: { at: number; value: string; avatar: string } | null;
+  profile: { at: number; name: string; displayName: string; username: string; picture: string } | null;
   subId: string;
   fetchedAt: number;
   settled: Promise<void>;
@@ -30,6 +30,13 @@ const KIND_APP_DATA = 30078;
 export function cleanName(value: unknown): string {
   if (typeof value !== "string") return "";
   return value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, " ").replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim().slice(0, 64);
+}
+
+export function cleanPicture(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (text.length === 0 || text.length > 512 || !/^https:\/\/[^\s]+$/i.test(text)) return "";
+  try { return new URL(text).protocol === "https:" ? text : ""; } catch { return ""; }
 }
 
 export function pickName(nick: string, profileName: string, displayName: string, username: string = ""): string {
@@ -58,6 +65,16 @@ export class ZellousNames {
     const entry = this.entries.get(pubkey);
     if (!entry) return null;
     return pickName(entry.nick?.value ?? "", entry.profile?.name ?? "", entry.profile?.displayName ?? "", entry.profile?.username ?? "") || null;
+  }
+
+  peekAvatar(pubkey: string): string {
+    const entry = this.entries.get(pubkey);
+    return entry?.nick?.avatar || entry?.profile?.picture || "";
+  }
+
+  async resolveProfile(pubkey: string): Promise<{ name: string; avatar: string }> {
+    const name = await this.resolve(pubkey);
+    return { name, avatar: this.peekAvatar(pubkey) };
   }
 
   async resolve(pubkey: string): Promise<string> {
@@ -138,12 +155,12 @@ export class ZellousNames {
     if (!body || typeof body !== "object") return;
     if (event.kind === KIND_METADATA) {
       if (entry.profile && entry.profile.at >= event.created_at) return;
-      entry.profile = { at: event.created_at, name: cleanName(body.name), displayName: cleanName(body.display_name), username: cleanName(body.username) };
+      entry.profile = { at: event.created_at, name: cleanName(body.name), displayName: cleanName(body.display_name), username: cleanName(body.username), picture: cleanPicture(body.picture) };
     } else if (event.kind === KIND_APP_DATA) {
       const d = (event.tags ?? []).find((tag) => tag[0] === "d")?.[1];
       if (d !== this.nickD) return;
       if (entry.nick && entry.nick.at >= event.created_at) return;
-      entry.nick = { at: event.created_at, value: cleanName(body.nick) };
+      entry.nick = { at: event.created_at, value: cleanName(body.nick), avatar: cleanPicture(body.avatar) };
     }
   }
 }

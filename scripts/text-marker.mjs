@@ -9,6 +9,7 @@ import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { channelHash } from "../dist/nostr.js";
 import { publishChatEvent } from "../dist/live/chat.js";
+import { assertAttribution } from "./lib/attribution.mjs";
 import { ATTRIBUTION_PREFIX, parseAttribution, visibleDiscordContent } from "../dist/live/source.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
@@ -79,7 +80,7 @@ async function main() {
   const bareZellousInDiscord = discordMessages.filter(function(message) { return message.content === zellousMarker; });
   assert.equal(zellousInDiscord.length, 1, "Zellous-origin marker missing or duplicated in Discord");
   assert.equal(bareZellousInDiscord.length, 0, "Zellous-origin marker missing visible attribution");
-  assert.equal(zellousInDiscord[0].content, visibleZellousMarker, "Zellous-origin Discord attribution mismatch");
+  assertAttribution(zellousInDiscord[0], zellousUsername, zellousMarker);
   const after = await discordRequest("GET", "/guilds/" + config.discordGuildId + "/channels");
   const afterCount = after.length;
   assert.equal(beforeCount, afterCount, "channel count changed");

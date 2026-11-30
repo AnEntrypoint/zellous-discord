@@ -7,6 +7,7 @@ import type { Logger } from "../logger.js";
 import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresenceToPresence, mapGatewayMessageToDiscordLike, mapMessageToDiscordPayload, roomToDiscordCreate, roomToDiscordPatch, stableDiscordVersion, type DiscordChannelLike, type GatewayMessageLike } from "../mappers.js";
 import { discordRequestWithToken } from "../discord-rest.js";
 import { discordChannelId, discordMessagePubkey } from "../live/source.js";
+import { WebhookSender } from "../live/webhooks.js";
 import { hintFromGatewayMessage, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
 import type { MappingStore } from "../mapping.js";
 import type { BridgeEchoStore } from "../sync/echo.js";
@@ -61,6 +62,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private handler: ((event: CanonicalEvent) => Promise<void>) | null = null;
   interactionHandler: ((interaction: Interaction) => Promise<void>) | null = null;
   voiceStateHandler: ((state: GuestVoiceState) => void) | null = null;
+  readonly webhooks: WebhookSender | null;
   private recoveringSince: number | null = null;
   private rebuilding = false;
   private rebuilds = 0;
@@ -79,6 +81,7 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   constructor(private readonly config: Config, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore) {
+    this.webhooks = config.discordWebhooks ? new WebhookSender((method, path, body) => discordRequest(config, method, path, body), logger) : null;
     this.profiles = new ProfileResolver(config, async (userId) => {
       try { return await discordRequest(config, "GET", "/guilds/" + config.discordGuildId + "/members/" + userId) as DiscordMemberBody; } catch { return null; }
     });
@@ -106,6 +109,13 @@ export class DiscordAdapter implements BridgeAdapter {
         if (room && room.discordId) await discordRequest(this.config, "DELETE", "/channels/" + room.discordId);
       }
     } else if (event.operation === "message.create" || event.operation === "message.correction" || event.operation === "message.attachment") {
+      if (message && this.webhooks && event.operation === "message.create" && message.author.source === "zellous" && !message.replyTo) {
+        const webhookId = await this.webhooks.post(messageChannelId(message, this.mapping, roomRef), { username: message.author.displayName, avatarUrl: message.author.avatarUrl ?? "", content: message.content });
+        if (webhookId !== null) {
+          if (webhookId) this.echo.rememberDiscord(webhookId);
+          return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: false };
+        }
+      }
       if (message) {
         const nonce = "zdb-" + createHash("sha256").update(message.zellousEventId ?? event.sourceId).digest("hex").slice(0, 16);
         this.echo.rememberNonce(nonce);
@@ -232,7 +242,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private isBridgeEcho(message: GatewayMessageLike): boolean {
     const id = String(message.id ?? "");
     const nonce = String(message.nonce ?? "");
-    return this.echo.isDiscord(id) || this.echo.isNonce(nonce) || nonce.startsWith("zdb-");
+    return this.echo.isDiscord(id) || this.echo.isNonce(nonce) || nonce.startsWith("zdb-") || (this.webhooks?.ownsWebhook(message.webhookId ?? null) ?? false);
   }
 
   private async fetchMessageContent(channelId: string, messageId: string): Promise<string> {
