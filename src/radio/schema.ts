@@ -17,6 +17,7 @@ export type RadioVerdict = { ok: true; roomId: string; signer: string; createdAt
 export interface RolesState {
   admins: string[];
   mods: string[];
+  editors: string[];
 }
 
 export function verifiedSignature(event: Event): boolean {
@@ -38,7 +39,7 @@ export function tagValue(event: Pick<Event, "tags">, name: string): string | nul
 }
 
 export class RolesView {
-  private state: RolesState = { admins: [], mods: [] };
+  private state: RolesState = { admins: [], mods: [], editors: [] };
   private stamp = 0;
   private readonly creator: string;
 
@@ -57,7 +58,7 @@ export class RolesView {
     if (!signedByOwner && !signedByAdmin) return false;
     if (!verifiedSignature(event)) return false;
     this.stamp = event.created_at;
-    this.state = { admins, mods: stringList(data.mods) };
+    this.state = { admins, mods: stringList(data.mods), editors: stringList((data as { editors?: unknown }).editors) };
     return true;
   }
 
@@ -73,8 +74,16 @@ export class RolesView {
     return this.isAdmin(pubkey) || this.state.mods.includes(pubkey);
   }
 
+  rank(pubkey: string): number {
+    if (this.isOwner(pubkey)) return 4;
+    if (this.state.admins.includes(pubkey)) return 3;
+    if (this.state.mods.includes(pubkey)) return 2;
+    if (this.state.editors.includes(pubkey)) return 1;
+    return 0;
+  }
+
   snapshot(): RolesState {
-    return { admins: [...this.state.admins], mods: [...this.state.mods] };
+    return { admins: [...this.state.admins], mods: [...this.state.mods], editors: [...this.state.editors] };
   }
 }
 
@@ -143,6 +152,13 @@ export function parseClips(raw: string): Clip[] | null {
     out.push({ id: item.id, name: item.name.replace(/[\u0000-\u001f\u007f]/g, ""), url: item.url, sha256: item.sha256, bytes: item.bytes, durMs: item.durMs, volume, order: item.order, allow });
   }
   return out;
+}
+
+export function parseMuted(raw: string): string[] | null {
+  let data: { v?: unknown; muted?: unknown };
+  try { data = JSON.parse(raw) as typeof data; } catch { return null; }
+  if (data.v !== 1 || !Array.isArray(data.muted)) return null;
+  return data.muted.filter((item): item is string => typeof item === "string" && HEX64.test(item)).slice(0, 200);
 }
 
 export function parseHidden(raw: string): string[] | null {
