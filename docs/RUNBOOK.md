@@ -276,3 +276,31 @@ Installed on this host, 2026-11-29 23:55:55Z (the only host change of this step)
 ```
 
 First run under cron at 23:57:02Z: data/watchdog.json written at mode 600 with failures 0 and lastOkAt set, no decision lines (the log only gets lines when something is not ok), /config/logs/zdb-watchdog.err empty, and the live service (pid 2429822) untouched. Revert: delete the block from /config/crontab (the file as it was before is saved for this session at /config/tmp/claude-1000/-config-workspace-zellous-discord/25d8e700-40f9-495c-b2d0-05fbf26571ac/scratchpad/crontab.before-watchdog; the backup block above it is a separate block and stays); optionally delete data/watchdog.json and the three /config/logs/zdb-watchdog* files. Where to look: /config/logs/zdb-watchdog.log for restarts and waits, /config/logs/zdb-watchdog-alert.log for the cap alert, zdb_watchdog_* metrics and the watchdog_restarted and watchdog_circuit_open alerts in /health (they appear once the service has been restarted onto a build that exports them).
+
+## 13. Alert delivery: one GitHub issue per alert kind
+
+Decision (owner, 2026-11-30): alerts go to GitHub issues on AnEntrypoint/zellous-discord; GitHub notifies the repository owner, so there is no new destination or credential. The host uses the GitHub CLI login that already exists for this repository (account lanmower, config at /config/.gmweb/cache/.config/gh, which cron reaches through GH_CONFIG_DIR); nothing was added to disk.
+
+scripts/alert-issues.mjs runs once a minute from cron and reads four conditions, each mapped to one alert kind and one open issue:
+
+| Kind (label alert:<kind>) | Condition | Source |
+|---|---|---|
+| relays-below-quorum | the service's relays_below_quorum alert (fewer than 3 open relays for a minute) | /health alerts |
+| gateway-down | the service's discord_gateway_down alert (gateway recovering or down for a minute) | /health alerts |
+| watchdog-cap | the watchdog hit its restart cap (circuitOpenAt set) | data/watchdog.json, last line of /config/logs/zdb-watchdog-alert.log |
+| backup-failed | the last backup run failed, none is recorded, or it is older than 36 hours | backups/last-run.json |
+| pin-drift | live Pages serves a different wireweave commit than LIVE_WIREWEAVE_PIN | the pin-drift workflow (every 4 hours, GitHub-side) |
+
+Dedup and lifecycle (scripts/lib/issues.mjs, unit-tested with a fake GitHub): while a condition fires there is exactly one open issue for its kind, found by its label; it is created once, edited (never duplicated) when its details change (a hash of the details is kept in the issue body; volatile numbers such as seconds are not part of it) or after 6 hours as a liveness refresh, and left alone otherwise, so a steady alert makes no GitHub call at all. A condition that is clear for 5 consecutive checks closes the issue with a "Cleared at" comment (the pin-drift workflow closes after 1 clear check). Firing again opens a new issue. A second open issue of the same kind (for example after the state file data/alert-issues.json is lost) is closed as a duplicate of the lowest number. When the service cannot be reached the relay and gateway conditions are unknown: nothing is opened or closed on them (a dead service is the watchdog's job and ends in watchdog-cap if it cannot be restarted). Issues are titled "[alert] ..." and carry the labels alert and alert:<kind>.
+
+Installed on this host, 2026-11-30 (block in /config/crontab, revert by deleting it):
+
+```
+# BEGIN zellous-discord-alert-issues (installed 2026-11-30 by the bridge; delete everything from BEGIN to END to revert)
+* * * * * cd /config/workspace/zellous-discord && GH_CONFIG_DIR=/config/.gmweb/cache/.config/gh /config/nvm/versions/node/v24.20.0/bin/node scripts/alert-issues.mjs >> /config/logs/zdb-alert-issues.log 2>> /config/logs/zdb-alert-issues.err
+# END zellous-discord-alert-issues
+```
+
+The log only gets a line when something changes. npm run alert-issues -- --dry-run prints the conditions without touching GitHub.
+
+Witness: npm run alert-issues:probe (window "chaos", real GitHub issues under the labels alert-probe and alert-probe:<kind>, titles "[PROBE]") drives the four host kinds from a fake health endpoint, a temp watchdog state and a temp backup directory: the first run created four issues, one per kind (#14 to #17 on 2026-11-30 00:30Z); two repeat runs changed nothing; a changed detail edited only the relay issue; deleting the state file created no duplicates and no edits; with the service unreachable nothing was opened or closed on the relay and gateway kinds; two clear checks closed all four with a "Cleared at" comment and none stayed open. Findings of the first probe runs, fixed: the backup issue was edited every minute because its details carried the age in seconds (now hours), a lost state file rewrote every issue (the issue's own update time is adopted), and the harness had blocked its own fake health server with a synchronous spawn (no product bug). The pin-drift workflow is witnessed by dispatching it with simulate=true (a "[DRY RUN]" issue under alert-dry-run:pin-drift).

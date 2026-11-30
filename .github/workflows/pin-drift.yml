@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       simulate:
-        description: "dry run: pretend live Pages drifted and open a throwaway dry-run issue"
+        description: "dry run: pretend live Pages drifted and open a throwaway [DRY RUN] issue"
         type: boolean
         default: false
 permissions:
@@ -19,24 +19,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - id: check
+      - name: open, update or close the single pin-drift issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN_DRIFT_SIMULATE: ${{ inputs.simulate && '1' || '' }}
+        run: |
+          if [ -n "$PIN_DRIFT_SIMULATE" ]; then
+            node scripts/alert-issues.mjs --standalone --pin-drift --only=pin-drift --clear-checks=1 --label-prefix=alert-dry-run: --base-label=alert-dry-run "--title-prefix=[DRY RUN] "
+          else
+            node scripts/alert-issues.mjs --standalone --pin-drift --only=pin-drift --clear-checks=1
+          fi
+      - name: fail the run on drift
         shell: bash
         env:
           PIN_DRIFT_SIMULATE: ${{ inputs.simulate && '1' || '' }}
         run: node scripts/pin-drift.mjs | tee drift.txt
-      - if: failure() && steps.check.conclusion == 'failure'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SIMULATED: ${{ inputs.simulate && '1' || '' }}
-        run: |
-          label=pin-drift
-          title="Live Pages left the wireweave pin"
-          if [ -n "$SIMULATED" ]; then label=pin-drift-dry-run; title="DRY RUN: live Pages left the wireweave pin (simulated, safe to close)"; fi
-          existing=$(gh issue list --state open --label "$label" --json number --jq length)
-          if [ "$existing" = "0" ]; then
-            gh label create "$label" --color B60205 --description "live Pages left the wireweave pin" 2>/dev/null || true
-            gh issue create --label "$label" --title "$title" --body "$(cat drift.txt)"
-          else
-            echo "an open $label issue already exists"
-          fi

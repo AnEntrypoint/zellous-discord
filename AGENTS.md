@@ -56,3 +56,5 @@ Connectivity: /health reports gateway and relays; discord-gateway and relays-bel
 Supervision: scripts/watchdog.mjs (docs/RUNBOOK.md section 12) restarts a dead or hung service after three failed minutes, never inside a witness window (data/window.lock), at most three times an hour; it is installed in the host crontab (block zellous-discord-watchdog in /config/crontab, revert by deleting that block; docs/RUNBOOK.md section 12).
 
 Relay publishing is also limited host-wide: src/shared-budget.ts keeps a 60 second window shared by every process (RELAY_IP_BUDGET_PER_MINUTE, default 100); tools that publish call it first (docs/RUNBOOK.md section 10).
+
+Alert delivery: one GitHub issue per alert kind on AnEntrypoint/zellous-discord (scripts/alert-issues.mjs from cron, the pin-drift workflow for pin drift), deduplicated and closed when the condition clears; docs/RUNBOOK.md section 13.
