@@ -84,6 +84,7 @@ export class RadioController {
   private pacer: NodeJS.Timeout | null = null;
   private nextDue = 0;
   private subscribed = "";
+  onRoles: () => void = () => undefined;
   private busy = false;
   private blockedReason: string | null = null;
   private stopped = false;
@@ -102,7 +103,7 @@ export class RadioController {
   }
 
   start(): void {
-    this.pool.subscribe("zdb-roles-" + this.serverId, [{ kinds: [KIND_APP_DATA], "#d": ["zellous-roles:" + this.serverId] }], (event) => { if (this.roles.apply(event)) this.recompute(); });
+    this.pool.subscribe("zdb-roles-" + this.serverId, [{ kinds: [KIND_APP_DATA], "#d": ["zellous-roles:" + this.serverId] }], (event) => { if (this.roles.apply(event)) { this.recompute(); this.onRoles(); } });
     this.attach();
     this.reconcileTimer = setInterval(() => { this.attach(); void this.reconcile(); }, this.options.reconcileMs);
     this.reconcileTimer.unref();

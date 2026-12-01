@@ -21,6 +21,8 @@ export const AUDIO_SETTINGS: SettingDef[] = [
   { key: "opusBitrateDiscordToZellous", type: "int", default: 0, min: 6000, max: 510000, zeroMeansFollow: true, unit: "bit/s", group: "opus", description: "Opus bitrate of the mix sent to Zellous; 0 follows the Discord bitrate limit read from REST (the guild tier maximum: 96000, 128000, 256000 or 384000; 96000 when unknown)" },
   { key: "opusBitrateZellousToDiscord", type: "int", default: 0, min: 6000, max: 510000, zeroMeansFollow: true, unit: "bit/s", group: "opus", description: "Opus bitrate of the mix sent to Discord; 0 follows the Discord bitrate limit read from REST (the guild tier maximum), not the lower value a channel is currently set to" },
   { key: "opusComplexity", type: "int", default: 10, min: 0, max: 10, unit: "", group: "opus", description: "encoder complexity, 10 is the best quality" },
+  { key: "opusStereo", type: "bool", default: true, unit: "", group: "opus", description: "stereo output; off forces the encoder to mono (a room quality policy can override it)" },
+  { key: "roomPolicyApplyTo", type: "enum", default: "zellous", values: ["zellous", "both", "off"], unit: "", group: "opus", description: "which mix a Zellous room quality policy from the owner or an admin applies to: zellous is the mix sent into the Zellous room, both adds the mix sent to Discord, off ignores policies" },
   { key: "opusFec", type: "bool", default: true, unit: "", group: "opus", description: "in-band forward error correction" },
   { key: "opusPacketLossPct", type: "int", default: 5, min: 0, max: 100, unit: "%", group: "opus", description: "expected packet loss the encoder plans for; FEC only spends bits when this is above 0" },
   { key: "opusDtx", type: "bool", default: false, unit: "", group: "opus", description: "discontinuous transmission, off keeps a steady stream" },
@@ -81,6 +83,22 @@ export function crossCheck(values: Record<string, SettingValue>): string[] {
 
 export type SettingSource = "default" | "env" | "runtime";
 
+export interface PolicyApplied {
+  roomId: string;
+  bitrateKbps: number;
+  stereo: boolean;
+  fec: boolean;
+  signer: string;
+  createdAt: number;
+}
+
+export interface EffectiveEncode {
+  bitrate: number;
+  forceMono: boolean;
+  fec: boolean;
+  source: { bitrate: "policy" | "setting" | "discord-limit" | "default"; stereo: "policy" | "setting" | "default"; fec: "policy" | "setting" | "default" };
+}
+
 export class AudioSettings {
   private readonly base: Record<string, SettingValue> = {};
   private readonly baseSource: Record<string, SettingSource> = {};
@@ -88,6 +106,7 @@ export class AudioSettings {
   private readonly listeners = new Set<(changed: string[]) => void>();
   private channelBitrate = 0;
   private tierLimit = 0;
+  private policy: PolicyApplied | null = null;
   version = 1;
   updatedAt: string | null = null;
   changes = 0;
@@ -177,10 +196,41 @@ export class AudioSettings {
     return this.channelBitrate;
   }
 
+  setPolicy(policy: PolicyApplied | null): void {
+    const same = JSON.stringify(policy) === JSON.stringify(this.policy);
+    if (same) return;
+    this.policy = policy;
+    this.bump(["roomPolicy"]);
+  }
+
+  private policyFor(direction: "d2z" | "z2d"): PolicyApplied | null {
+    const applyTo = this.text("roomPolicyApplyTo");
+    if (!this.policy || applyTo === "off") return null;
+    if (direction === "z2d" && applyTo !== "both") return null;
+    return this.policy;
+  }
+
+  effectiveEncode(direction: "d2z" | "z2d"): EffectiveEncode {
+    const policy = this.policyFor(direction);
+    const key = direction === "d2z" ? "opusBitrateDiscordToZellous" : "opusBitrateZellousToDiscord";
+    const configured = this.num(key);
+    const overridden = (name: string): boolean => name in this.overrides || this.baseSource[name] === "env";
+    let bitrate: number;
+    let bitrateSource: EffectiveEncode["source"]["bitrate"];
+    if (policy) { bitrate = policy.bitrateKbps * 1000; bitrateSource = "policy"; }
+    else if (configured > 0) { bitrate = configured; bitrateSource = "setting"; }
+    else if (this.tierLimit > 0) { bitrate = this.tierLimit; bitrateSource = "discord-limit"; }
+    else { bitrate = 96000; bitrateSource = "default"; }
+    return {
+      bitrate: Math.min(510000, Math.max(6000, bitrate)),
+      forceMono: policy ? !policy.stereo : !this.bool("opusStereo"),
+      fec: policy ? policy.fec : this.bool("opusFec"),
+      source: { bitrate: bitrateSource, stereo: policy ? "policy" : (overridden("opusStereo") ? "setting" : "default"), fec: policy ? "policy" : (overridden("opusFec") ? "setting" : "default") }
+    };
+  }
+
   effectiveBitrate(direction: "d2z" | "z2d"): number {
-    const configured = this.num(direction === "d2z" ? "opusBitrateDiscordToZellous" : "opusBitrateZellousToDiscord");
-    const wanted = configured > 0 ? configured : (this.tierLimit > 0 ? this.tierLimit : 96000);
-    return Math.min(510000, Math.max(6000, wanted));
+    return this.effectiveEncode(direction).bitrate;
   }
 
   onChange(listener: (changed: string[]) => void): () => void {
@@ -238,7 +288,7 @@ export class AudioSettings {
   }
 
   health(): Record<string, unknown> {
-    return { version: this.version, updatedAt: this.updatedAt, persisted: this.path !== null, discordChannelBitrate: this.channelBitrate || null, discordBitrateLimit: this.tierLimit || null, effectiveBitrate: { discordToZellous: this.effectiveBitrate("d2z"), zellousToDiscord: this.effectiveBitrate("z2d") }, frameMs: 20, overridden: Object.keys(this.overrides), values: this.merged(), changes: this.changes, rejected: this.rejected };
+    return { version: this.version, updatedAt: this.updatedAt, persisted: this.path !== null, discordChannelBitrate: this.channelBitrate || null, discordBitrateLimit: this.tierLimit || null, effectiveBitrate: { discordToZellous: this.effectiveBitrate("d2z"), zellousToDiscord: this.effectiveBitrate("z2d") }, effective: { discordToZellous: this.effectiveEncode("d2z"), zellousToDiscord: this.effectiveEncode("z2d") }, policy: this.policy ? { ...this.policy, appliesTo: this.text("roomPolicyApplyTo") } : null, frameMs: 20, overridden: Object.keys(this.overrides), values: this.merged(), changes: this.changes, rejected: this.rejected };
   }
 
   samples(): MetricSample[] {
@@ -255,6 +305,12 @@ export class AudioSettings {
     out.push({ name: "audio.opus_bitrate_effective_zellous_to_discord", value: this.effectiveBitrate("z2d"), kind: "gauge" });
     out.push({ name: "audio.discord_channel_bitrate", value: this.channelBitrate, kind: "gauge" });
     out.push({ name: "audio.discord_bitrate_limit", value: this.tierLimit, kind: "gauge" });
+    for (const [label, direction] of [["discord_to_zellous", "d2z"], ["zellous_to_discord", "z2d"]] as const) {
+      const effective = this.effectiveEncode(direction);
+      out.push({ name: "audio.effective_stereo_" + label, value: effective.forceMono ? 0 : 1, kind: "gauge" });
+      out.push({ name: "audio.effective_fec_" + label, value: effective.fec ? 1 : 0, kind: "gauge" });
+      out.push({ name: "audio.effective_from_policy_" + label, value: effective.source.bitrate === "policy" ? 1 : 0, kind: "gauge" });
+    }
     return out;
   }
 }
