@@ -46,6 +46,20 @@ export async function discordRequest(config: Config, method: string, path: strin
 
 export type GuestVoiceState = GuestVoiceStateOut;
 
+export interface VoiceSeen {
+  userId: string;
+  channelId: string | null;
+  channelName: string | null;
+  channelType: number | null;
+  selfMute: boolean;
+  selfDeaf: boolean;
+  serverMute: boolean;
+  serverDeaf: boolean;
+  bot: boolean | null;
+  memberKnown: boolean;
+  hint: ProfileHint;
+}
+
 export class DiscordAdapter implements BridgeAdapter {
   readonly source: Source = "discord";
   private client: Client | null = null;
@@ -174,7 +188,7 @@ export class DiscordAdapter implements BridgeAdapter {
       if (!presence) return;
       await publish(this.presenceEvent(presence));
     });
-    client.on(Events.VoiceStateUpdate, async (oldState: VoiceState, newState: VoiceState) => { const state = newState ?? oldState; if (!state) return; this.emitGuestState(newState ?? null, oldState ?? null); if (oldState?.channelId === newState?.channelId) return; await publish(this.voiceEvent(state)); });
+    client.on(Events.VoiceStateUpdate, async (oldState: VoiceState, newState: VoiceState) => { const state = newState ?? oldState; if (!state) return; this.voiceStateUpdates += 1; this.lastVoiceStateUpdateAt = Date.now(); this.emitGuestState(newState ?? null, oldState ?? null); if (oldState?.channelId === newState?.channelId) return; await publish(this.voiceEvent(state)); });
     client.on(Events.InteractionCreate, (interaction: Interaction) => {
       const handle = this.interactionHandler;
       if (!handle) return;
@@ -349,12 +363,44 @@ export class DiscordAdapter implements BridgeAdapter {
     });
   }
 
+  voiceStateUpdates = 0;
+  lastVoiceStateUpdateAt = 0;
+  memberFetches = 0;
+
   private emitGuestState(next: VoiceState | null, previous: VoiceState | null): void {
     const handler = this.voiceStateHandler;
     if (!handler) return;
+    const candidate = next ?? previous;
+    if (next && next.channelId && candidate && !candidate.member && candidate.id) {
+      this.memberFetches += 1;
+      void next.guild.members.fetch(candidate.id).then((member) => {
+        const state = guestVoiceState({ id: next.id, channelId: next.channelId, selfMute: next.selfMute, selfDeaf: next.selfDeaf, serverMute: next.serverMute, serverDeaf: next.serverDeaf, member } as never, null);
+        if (state) handler(state);
+      }).catch((error: unknown) => {
+        this.logger.warn("guest member fetch failed, showing the user without a profile", { message: error instanceof Error ? error.message : String(error) });
+        const state = guestVoiceState(next as never, previous as never);
+        if (state) handler(state);
+      });
+      return;
+    }
     const state = guestVoiceState(next as never, previous as never);
     if (!state) return;
     try { handler(state); } catch (error) { this.logger.warn("guest voice state handler failed", { message: error instanceof Error ? error.message : String(error) }); }
+  }
+
+  voiceStateSnapshot(): VoiceSeen[] {
+    const guild = this.client?.guilds.cache.get(this.config.discordGuildId);
+    const out: VoiceSeen[] = [];
+    for (const state of guild?.voiceStates.cache.values() ?? []) {
+      const member = state.member;
+      out.push({ userId: state.id, channelId: state.channelId, channelName: state.channel?.name ?? null, channelType: state.channel?.type ?? null, selfMute: Boolean(state.selfMute), selfDeaf: Boolean(state.selfDeaf), serverMute: Boolean(state.serverMute), serverDeaf: Boolean(state.serverDeaf), bot: member ? Boolean(member.user?.bot) : null, memberKnown: Boolean(member), hint: { username: member?.user?.username ?? null, globalName: member?.user?.globalName ?? null, userAvatar: member?.user?.avatar ?? null, memberKnown: Boolean(member), nick: member?.nickname ?? null, guildAvatar: member?.avatar ?? null } });
+    }
+    return out;
+  }
+
+  voiceChannelList(): Array<{ id: string; name: string; type: number }> {
+    const guild = this.client?.guilds.cache.get(this.config.discordGuildId);
+    return [...(guild?.channels.cache.values() ?? [])].filter((channel) => channel.isVoiceBased()).map((channel) => ({ id: channel.id, name: channel.name, type: Number(channel.type) }));
   }
 
   private voiceEvent(state: VoiceState): CanonicalEvent {

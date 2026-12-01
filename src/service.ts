@@ -66,6 +66,10 @@ export class BridgeService {
   private guestPublisher: RelayGuestPublisher | null = null;
   private guestsState = "off";
   private audio: AudioSettings | null = null;
+  private voiceSeen: Record<string, unknown> | null = null;
+  private voiceSeenCounts = new Map<string, { humans: number; bots: number }>();
+  private voiceSeenTotals = { humans: 0, bots: 0, unknown: 0, cache: 0 };
+  private guestReconcileTimer: NodeJS.Timeout | null = null;
   private quality: QualityPolicy | null = null;
   private voiceChannelBitrates = new Map<string, number>();
   private discordTierLimit = 0;
@@ -174,6 +178,7 @@ export class BridgeService {
     };
     if (this.alertTimer) { clearInterval(this.alertTimer); this.alertTimer = null; }
     if (this.bitrateTimer) { clearInterval(this.bitrateTimer); this.bitrateTimer = null; }
+    if (this.guestReconcileTimer) { clearInterval(this.guestReconcileTimer); this.guestReconcileTimer = null; }
     this.forum?.stop();
     await this.radio?.stop();
     this.sbPlayer?.stop();
@@ -216,6 +221,7 @@ export class BridgeService {
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
       ...(this.audio ? this.audio.samples() : []),
+      ...this.voiceSeenSamples(),
       ...(this.quality ? this.quality.samples() : []),
       { name: "guests.enabled", value: this.guestsState === "on" ? 1 : 0, kind: "gauge" },
       ...(this.discord instanceof DiscordAdapter && this.discord.webhooks ? this.discord.webhooks.samples() : []),
@@ -229,6 +235,25 @@ export class BridgeService {
       { name: "ledger.rooms", value: state?.rooms.size ?? 0, kind: "gauge" },
       { name: "ledger.messages", value: state?.messages.size ?? 0, kind: "gauge" }
     ];
+  }
+
+  private voiceSeenSamples(): MetricSample[] {
+    const out: MetricSample[] = [
+      { name: "voice.humans_seen", value: this.voiceSeenTotals.humans, kind: "gauge" },
+      { name: "voice.bots_seen", value: this.voiceSeenTotals.bots, kind: "gauge" },
+      { name: "voice.unknown_members_seen", value: this.voiceSeenTotals.unknown, kind: "gauge" },
+      { name: "voice.state_cache_size", value: this.voiceSeenTotals.cache, kind: "gauge" }
+    ];
+    if (this.discord instanceof DiscordAdapter) {
+      out.push({ name: "voice.state_updates", value: this.discord.voiceStateUpdates, kind: "counter" });
+      out.push({ name: "voice.state_update_age_seconds", value: this.discord.lastVoiceStateUpdateAt ? Math.round((Date.now() - this.discord.lastVoiceStateUpdateAt) / 1000) : -1, kind: "gauge" });
+      out.push({ name: "voice.member_fetches", value: this.discord.memberFetches, kind: "counter" });
+    }
+    for (const [id, counts] of this.voiceSeenCounts) {
+      out.push({ name: "voice.humans_seen_channel_" + id, value: counts.humans, kind: "gauge" });
+      out.push({ name: "voice.bots_seen_channel_" + id, value: counts.bots, kind: "gauge" });
+    }
+    return out;
   }
 
   private startBitrateWatch(config: Config, mapping: MappingStore): void {
@@ -262,17 +287,50 @@ export class BridgeService {
     const secret = bridgeSecretKey(config);
     if (publicKeyHex(secret) !== ownerHex(config)) { this.guestsState = "signer-not-owner"; this.logger?.warn("voice guests disabled: the bridge key is not the server owner, clients would ignore the events"); return; }
     const roomFor = (channelId: string): string | null => {
-      for (const room of mapping.allRooms()) if (room.type === "voice" && room.discordId === channelId && room.name) return zellousVoiceRoomId(serverId, String(room.name));
+      for (const room of mapping.allRooms()) if ((room.type === "voice" || room.type === "stage") && room.discordId === channelId && room.name) return zellousVoiceRoomId(serverId, String(room.name));
       return null;
     };
     this.guestPublisher = new RelayGuestPublisher(this.zellous.pool as never, secret, serverId, this.logger!.child("guests"));
-    const roomIds = (): string[] => mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => zellousVoiceRoomId(serverId, String(room.name)));
+    const roomIds = (): string[] => mapping.allRooms().filter((room) => (room.type === "voice" || room.type === "stage") && room.name).map((room) => zellousVoiceRoomId(serverId, String(room.name)));
     this.guests = new GuestPresence(roomFor, this.guestPublisher, undefined, roomIds);
     this.guests.start();
     const guests = this.guests;
     this.discord.voiceStateHandler = guestVoiceHandler(guests, (userId, hint) => profileFromParts(config.discordGuildId, userId, hint));
     this.voice.setSpeakingListener((userId, speaking) => guests.setSpeaking(userId, speaking));
     this.guestsState = "on";
+    const discord = this.discord;
+    const reconcile = (): void => {
+      try {
+        const snapshot = discord.voiceStateSnapshot();
+        const mapped = new Map<string, { name: string; type: string }>();
+        for (const room of mapping.allRooms()) if ((room.type === "voice" || room.type === "stage") && room.discordId) mapped.set(String(room.discordId), { name: String(room.name), type: String(room.type) });
+        const channels = new Map<string, { id: string; name: string | null; type: number | null; mapped: boolean; humans: number; bots: number; unknown: number; members: Array<Record<string, unknown>> }>();
+        for (const channel of discord.voiceChannelList()) channels.set(channel.id, { id: channel.id, name: channel.name, type: channel.type, mapped: mapped.has(channel.id), humans: 0, bots: 0, unknown: 0, members: [] });
+        const present: Array<{ channelId: string; info: { id: string; name: string; avatar: string; selfMute: boolean; selfDeaf: boolean } }> = [];
+        let unknown = 0;
+        for (const state of snapshot) {
+          if (!state.channelId) continue;
+          const entry = channels.get(state.channelId) ?? { id: state.channelId, name: state.channelName, type: state.channelType, mapped: mapped.has(state.channelId), humans: 0, bots: 0, unknown: 0, members: [] };
+          channels.set(state.channelId, entry);
+          if (state.bot === true) entry.bots += 1;
+          else if (state.bot === null) { entry.unknown += 1; unknown += 1; }
+          else entry.humans += 1;
+          entry.members.push({ userId: state.userId, bot: state.bot, selfMute: state.selfMute || state.serverMute, selfDeaf: state.selfDeaf || state.serverDeaf, memberKnown: state.memberKnown });
+          if (state.bot === false) {
+            const profile = profileFromParts(config.discordGuildId, state.userId, state.hint);
+            present.push({ channelId: state.channelId, info: { id: state.userId, name: profile.name, avatar: profile.avatarUrl, selfMute: state.selfMute || state.serverMute, selfDeaf: state.selfDeaf || state.serverDeaf } });
+          }
+        }
+        const fixed = guests.reconcile(present);
+        if (fixed.joined + fixed.left + fixed.changed > 0) this.logger?.warn("guest roster reconciled against the voice state cache", { ...fixed });
+        this.voiceSeenCounts = new Map([...channels.values()].map((entry) => [entry.id, { humans: entry.humans, bots: entry.bots }] as [string, { humans: number; bots: number }]));
+        this.voiceSeenTotals = { humans: [...channels.values()].reduce((sum, entry) => sum + entry.humans, 0), bots: [...channels.values()].reduce((sum, entry) => sum + entry.bots, 0), unknown, cache: snapshot.length };
+        this.voiceSeen = { at: new Date().toISOString(), cacheSize: snapshot.length, unknownMembers: unknown, updatesSeen: discord.voiceStateUpdates, lastUpdateAt: discord.lastVoiceStateUpdateAt ? new Date(discord.lastVoiceStateUpdateAt).toISOString() : null, memberFetches: discord.memberFetches, reconciled: { joined: guests.reconcileJoined, left: guests.reconcileLeft, changed: guests.reconcileChanged }, channels: [...channels.values()].map((entry) => ({ ...entry, type: entry.type })) };
+      } catch (error) { this.logger?.warn("voice state reconcile failed", { message: error instanceof Error ? error.message : String(error) }); }
+    };
+    this.guestReconcileTimer = setInterval(reconcile, 15000);
+    this.guestReconcileTimer.unref();
+    setTimeout(reconcile, 4000).unref();
   }
 
   private watchdogSamples(): MetricSample[] {
@@ -350,6 +408,7 @@ export class BridgeService {
       voiceDiscordToZellousAudible: this.voice ? this.voice.liveProofState().discordToZellousAudible : 0,
       voiceZellousToDiscordAudible: this.voice ? this.voice.liveProofState().zellousToDiscordAudible : 0,
       voiceAudio: this.voice ? this.voice.audio() : null,
+      voiceStates: this.voiceSeen,
       audioSettings: this.audio ? { ...this.audio.health(), roomPolicy: this.quality ? this.quality.health() : null } : null,
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },

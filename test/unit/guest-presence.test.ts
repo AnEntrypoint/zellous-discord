@@ -102,3 +102,29 @@ test("a name or avatar change republishes the roster, an identical join does not
   assert.equal(rosters.length, 2);
   assert.equal(rosters[1].guests[0].name, "Renamed");
 });
+
+test("reconcile adds a missed join, fixes drifted flags and removes a missed leave, and does nothing when the roster already matches", () => {
+  const { guests, rosters, info, advance } = rig();
+  const base = info("1");
+  const second = info("2");
+  guests.join("c1", base);
+  advance(500);
+  guests.tick();
+  guests.publishDirty();
+  const before = rosters.length;
+  assert.deepEqual(guests.reconcile([{ channelId: "c1", info: base }]), { joined: 0, left: 0, changed: 0 });
+  guests.publishDirty();
+  assert.equal(rosters.length, before, "an identical reconcile republished the roster");
+  assert.deepEqual(guests.reconcile([{ channelId: "c1", info: base }, { channelId: "c1", info: second }]), { joined: 1, left: 0, changed: 0 });
+  assert.deepEqual(guests.reconcile([{ channelId: "c1", info: { ...base, selfMute: true } }, { channelId: "c1", info: second }]), { joined: 0, left: 0, changed: 1 });
+  assert.deepEqual(guests.reconcile([{ channelId: "c1", info: { ...base, selfMute: true } }]), { joined: 0, left: 1, changed: 0 });
+  guests.publishDirty();
+  const last = rosters[rosters.length - 1];
+  assert.deepEqual(last.guests.map((guest) => [guest.id, guest.selfMute]), [["1", true]]);
+  assert.deepEqual(guests.reconcile([]), { joined: 0, left: 1, changed: 0 });
+  guests.publishDirty();
+  assert.deepEqual(rosters[rosters.length - 1].guests, []);
+  assert.equal(guests.reconcileJoined, 1);
+  assert.equal(guests.reconcileLeft, 2);
+  assert.equal(guests.reconcileChanged, 1);
+});
