@@ -3,8 +3,18 @@ import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
+let radioResampler = "swr";
+
+export function setRadioResampler(value: string): void {
+  radioResampler = value === "soxr" ? "soxr" : "swr";
+}
+
+export function resampleArgs(): string[] {
+  return radioResampler === "soxr" ? ["-af", "aresample=48000:resampler=soxr:precision=28:dither_method=triangular_hp"] : [];
+}
+
 export function pipeArgs(): string[] {
-  return ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-probesize", "65536", "-analyzeduration", "1000000", "-fflags", "+nobuffer", "-i", "pipe:0", "-vn", "-f", "s16le", "-ac", "2", "-ar", "48000", "pipe:1"];
+  return ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-probesize", "65536", "-analyzeduration", "1000000", "-fflags", "+nobuffer", "-i", "pipe:0", "-vn", ...resampleArgs(), "-f", "s16le", "-ac", "2", "-ar", "48000", "pipe:1"];
 }
 
 export const FRAME_BYTES = 960 * 2 * 2;
@@ -23,7 +33,7 @@ export function resolveDecoder(configured: string, pathEnv: string | undefined =
 }
 
 export function decoderArgs(url: string, rwTimeoutMicros: number): string[] {
-  return ["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "http,https,tcp,tls,crypto", "-rw_timeout", String(rwTimeoutMicros), "-probesize", "65536", "-analyzeduration", "1000000", "-fflags", "+nobuffer", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-i", url, "-vn", "-f", "s16le", "-ac", "2", "-ar", "48000", "pipe:1"];
+  return ["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "http,https,tcp,tls,crypto", "-rw_timeout", String(rwTimeoutMicros), "-probesize", "65536", "-analyzeduration", "1000000", "-fflags", "+nobuffer", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-i", url, "-vn", ...resampleArgs(), "-f", "s16le", "-ac", "2", "-ar", "48000", "pipe:1"];
 }
 
 export interface StreamExit {

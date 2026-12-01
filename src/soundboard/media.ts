@@ -2,8 +2,23 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { checkStreamUrl, type Resolver, systemResolver } from "../radio/net.js";
 
-export const MAX_CLIP_BYTES = 1048576;
-export const MAX_CLIP_MS = 15000;
+export const DEFAULT_CLIP_BYTES = 1048576;
+export const DEFAULT_CLIP_MS = 15000;
+let clipBytes = DEFAULT_CLIP_BYTES;
+let clipMs = DEFAULT_CLIP_MS;
+
+export function setClipLimits(ms: number, bytes: number): void {
+  clipMs = ms;
+  clipBytes = bytes;
+}
+
+export function maxClipBytes(): number {
+  return clipBytes;
+}
+
+export function maxClipMs(): number {
+  return clipMs;
+}
 const PCM_BYTES_PER_MS = 192;
 
 export async function fetchBlob(url: string, sha256: string, options: { allowPrivate: boolean; timeoutMs: number; resolver?: Resolver; fetcher?: typeof fetch }): Promise<Buffer> {
@@ -21,7 +36,7 @@ export async function fetchBlob(url: string, sha256: string, options: { allowPri
     }
     if (!response.ok) throw new Error("CLIP_HTTP_" + response.status);
     const declared = Number(response.headers.get("content-length") ?? 0);
-    if (declared > MAX_CLIP_BYTES) throw new Error("CLIP_TOO_LARGE");
+    if (declared > clipBytes) throw new Error("CLIP_TOO_LARGE");
     const chunks: Buffer[] = [];
     let total = 0;
     const reader = response.body?.getReader();
@@ -30,7 +45,7 @@ export async function fetchBlob(url: string, sha256: string, options: { allowPri
       const { done, value } = await reader.read();
       if (done) break;
       total += value.length;
-      if (total > MAX_CLIP_BYTES) { await reader.cancel(); throw new Error("CLIP_TOO_LARGE"); }
+      if (total > clipBytes) { await reader.cancel(); throw new Error("CLIP_TOO_LARGE"); }
       chunks.push(Buffer.from(value));
     }
     const bytes = Buffer.concat(chunks);
@@ -42,7 +57,7 @@ export async function fetchBlob(url: string, sha256: string, options: { allowPri
 
 export function decodeClip(binary: string, bytes: Buffer, timeoutMs: number = 10000): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-vn", "-t", String(MAX_CLIP_MS / 1000), "-f", "s16le", "-ac", "2", "-ar", "48000", "pipe:1"], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(binary, ["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-vn", "-t", String(clipMs / 1000), "-f", "s16le", "-ac", "2", "-ar", "48000", "pipe:1"], { stdio: ["pipe", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
@@ -55,7 +70,7 @@ export function decodeClip(binary: string, bytes: Buffer, timeoutMs: number = 10
     const timer = setTimeout(() => finish(new Error("CLIP_DECODE_TIMEOUT")), timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => {
       total += chunk.length;
-      if (total > MAX_CLIP_MS * PCM_BYTES_PER_MS) { finish(new Error("CLIP_TOO_LONG")); return; }
+      if (total > clipMs * PCM_BYTES_PER_MS) { finish(new Error("CLIP_TOO_LONG")); return; }
       chunks.push(chunk);
     });
     child.stdin.on("error", () => undefined);

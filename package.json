@@ -98,6 +98,7 @@
     "agc:witness": "node scripts/agc-witness.mjs",
     "guests:witness": "node scripts/guests-witness.mjs",
     "guests:probe": "node scripts/guests-probe.mjs",
+    "audio:quality": "node scripts/opus-quality-probe.mjs",
     "voice:tone-peer": "node scripts/voice-tone-peer.mjs",
     "sb:witness": "node scripts/sb-witness.mjs",
     "sound:witness": "node scripts/sound-witness.mjs",
