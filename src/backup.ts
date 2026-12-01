@@ -14,6 +14,7 @@ export const BACKUP_FILES = [
   "wireweave-storage.json",
   "voice-evidence.json",
   "voice-proof.json",
+  "audio-settings.json",
   "discover-events.json",
   "restart-count.json",
   "relay-heal.json",

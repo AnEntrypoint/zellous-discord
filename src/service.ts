@@ -33,6 +33,10 @@ import { guestVoiceHandler } from "./guests/voice-state.js";
 import { profileFromParts } from "./live/profile.js";
 import { bridgeSecretKey, publicKeyHex } from "./identity.js";
 import { SoundEnforcer } from "./soundboard/enforce.js";
+import { AudioSettings } from "./voice/audio-settings.js";
+import { setRadioResampler } from "./radio/decoder.js";
+import { setClipLimits } from "./soundboard/media.js";
+import { discordRequestWithToken } from "./discord-rest.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
@@ -60,6 +64,10 @@ export class BridgeService {
   private guests: GuestPresence | null = null;
   private guestPublisher: RelayGuestPublisher | null = null;
   private guestsState = "off";
+  private audio: AudioSettings | null = null;
+  private voiceChannelBitrates = new Map<string, number>();
+  private discordTierLimit = 0;
+  private bitrateTimer: NodeJS.Timeout | null = null;
   private sbPlayer: ClipPlayer | null = null;
   private sbRegistration: SbRegistration | null = null;
   private stopping = false;
@@ -81,7 +89,13 @@ export class BridgeService {
     this.echo = new BridgeEchoStore(config.bridgeStateDir);
     const startedAt = Date.now();
     const phase = (step: string) => this.logger?.info("bridge service start step", { step, sinceStartMs: Date.now() - startedAt });
-    this.voice = new VoiceReflection(resolvedConfig, serverId, this.logger.child("voice"), (discordId: string) => mapping.allRooms().find((room) => room.discordId === discordId && room.type === "voice")?.name ?? null, () => mapping.allRooms().find((room) => room.type === "voice")?.name ?? null, this.metrics);
+    const audio = new AudioSettings(join(config.bridgeStateDir, "audio-settings.json"), process.env, { agcTargetRms: config.voiceAgcTargetRms, agcMaxGain: config.voiceAgcMaxGain });
+    this.audio = audio;
+    const sideEffects = (): void => { setRadioResampler(audio.text("radioResampler")); setClipLimits(audio.num("clipMaxMs"), audio.num("clipMaxBytes")); };
+    sideEffects();
+    audio.onChange(sideEffects);
+    this.voice = new VoiceReflection(resolvedConfig, serverId, this.logger.child("voice"), (discordId: string) => mapping.allRooms().find((room) => room.discordId === discordId && room.type === "voice")?.name ?? null, () => mapping.allRooms().find((room) => room.type === "voice")?.name ?? null, this.metrics, audio);
+    this.startBitrateWatch(config, mapping);
     void this.voice.start();
     phase("voice constructed");
     if (process.env.ZDBRIDGE_MOCK === "1") {
@@ -125,7 +139,7 @@ export class BridgeService {
       if (!this.voice) return { status: 503, body: { accepted: false, reason: "VOICE_NOT_STARTED" } };
       const snapshot = this.snapshot();
       return this.voice.acceptProof(body, snapshot.degradedFeatures as string[], String(snapshot.status));
-    }, { host: config.healthHost, authToken: config.healthAuthToken?.reveal() ?? null, ready: () => this.readyState(), metricsText: () => this.metricsText() });
+    }, { host: config.healthHost, authToken: config.healthAuthToken?.reveal() ?? null, ready: () => this.readyState(), metricsText: () => this.metricsText(), audio: this.audio });
     await this.health.start();
     this.alertTimer = setInterval(() => this.alertTick(), Number(process.env.ALERT_TICK_MS ?? 30000));
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "publish-burst" && this.zellous instanceof NostrAdapter) setTimeout(() => injectPublishBurst((this.zellous as NostrAdapter).pool), Number(process.env.PROBE_BURST_DELAY_MS ?? 4000)).unref();
@@ -150,6 +164,7 @@ export class BridgeService {
       this.logger?.info("bridge service stop step", { name, ms: Date.now() - begun, sinceStopMs: Date.now() - stopStart });
     };
     if (this.alertTimer) { clearInterval(this.alertTimer); this.alertTimer = null; }
+    if (this.bitrateTimer) { clearInterval(this.bitrateTimer); this.bitrateTimer = null; }
     this.forum?.stop();
     await this.radio?.stop();
     this.sbPlayer?.stop();
@@ -190,6 +205,7 @@ export class BridgeService {
       ...(this.sb ? this.sb.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
+      ...(this.audio ? this.audio.samples() : []),
       { name: "guests.enabled", value: this.guestsState === "on" ? 1 : 0, kind: "gauge" },
       ...(this.discord instanceof DiscordAdapter && this.discord.webhooks ? this.discord.webhooks.samples() : []),
       ...(this.guestPublisher ? this.guestPublisher.samples() : []),
@@ -202,6 +218,31 @@ export class BridgeService {
       { name: "ledger.rooms", value: state?.rooms.size ?? 0, kind: "gauge" },
       { name: "ledger.messages", value: state?.messages.size ?? 0, kind: "gauge" }
     ];
+  }
+
+  private startBitrateWatch(config: Config, mapping: MappingStore): void {
+    const audio = this.audio;
+    if (!audio || process.env.ZDBRIDGE_MOCK === "1" || process.env.ZDBRIDGE_PROBE_DISCORD_MOCK === "1") return;
+    const choose = (): void => {
+      const sessions = this.voice ? (this.voice.sessions() as Array<{ channelId?: string }>) : [];
+      const active = sessions.map((session) => this.voiceChannelBitrates.get(String(session.channelId))).filter((value): value is number => typeof value === "number" && value > 0);
+      const served = mapping.allRooms().filter((room) => room.type === "voice").map((room) => this.voiceChannelBitrates.get(String(room.discordId))).filter((value): value is number => typeof value === "number" && value > 0);
+      const pool = active.length > 0 ? active : served;
+      audio.setDiscordLimits(pool.length > 0 ? Math.min(...pool) : 0, this.discordTierLimit);
+    };
+    const refresh = async (): Promise<void> => {
+      try {
+        const channels = await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId + "/channels") as Array<{ id: string; type: number; bitrate?: number }>;
+        this.voiceChannelBitrates = new Map(channels.filter((channel) => (channel.type === 2 || channel.type === 13) && typeof channel.bitrate === "number").map((channel) => [channel.id, Number(channel.bitrate)] as [string, number]));
+        const guild = await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId) as { premium_tier?: number };
+        this.discordTierLimit = ([96000, 128000, 256000, 384000][Number(guild.premium_tier ?? 0)] ?? 96000);
+        choose();
+      } catch (error) { this.logger?.warn("discord voice channel bitrate read failed", { message: error instanceof Error ? error.message : String(error) }); }
+    };
+    setTimeout(() => { void refresh(); }, 3000).unref();
+    this.bitrateTimer = setInterval(() => { void refresh(); }, 300000);
+    this.bitrateTimer.unref();
+    setInterval(choose, 10000).unref();
   }
 
   private startGuests(config: Config, serverId: string, mapping: MappingStore): void {
@@ -298,6 +339,7 @@ export class BridgeService {
       voiceDiscordToZellousAudible: this.voice ? this.voice.liveProofState().discordToZellousAudible : 0,
       voiceZellousToDiscordAudible: this.voice ? this.voice.liveProofState().zellousToDiscordAudible : 0,
       voiceAudio: this.voice ? this.voice.audio() : null,
+      audioSettings: this.audio ? this.audio.health() : null,
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,

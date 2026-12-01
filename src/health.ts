@@ -7,6 +7,7 @@ export interface HealthOptions {
   authToken?: string | null;
   ready?: () => { ready: boolean; reason?: string };
   metricsText?: () => string;
+  audio?: { describe(): unknown; patch(body: Record<string, unknown>): { ok: boolean; errors: string[]; changed: string[] }; reset(keys?: string[]): { ok: boolean; errors: string[]; changed: string[] }; health(): Record<string, unknown> } | null;
 }
 
 function loopback(address: string | undefined): boolean {
@@ -43,6 +44,25 @@ export class HealthServer {
           const result = this.onVoiceProof(parsed);
           response.writeHead(result.status, { "content-type": "application/json" });
           response.end(JSON.stringify(result.body));
+        });
+        return;
+      }
+      if ((path === "/audio-settings" || path === "/audio-settings/reset") && this.options.audio) {
+        const audio = this.options.audio;
+        const send = (status: number, body: unknown): void => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
+        if (!authorized(request, this.options.authToken ?? null)) { send(401, { error: "UNAUTHORIZED" }); request.resume(); return; }
+        if (request.method === "GET" && path === "/audio-settings") { send(200, { ...audio.health(), settings: audio.describe() }); return; }
+        if (request.method !== "POST") { send(405, { error: "METHOD_NOT_ALLOWED" }); request.resume(); return; }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        request.on("data", (chunk: Buffer) => { size += chunk.length; if (size <= 8192) chunks.push(chunk); });
+        request.on("end", () => {
+          if (size > 8192) { send(413, { error: "TOO_LARGE" }); return; }
+          let body: Record<string, unknown> = {};
+          try { body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}; } catch { send(400, { error: "BAD_JSON" }); return; }
+          if (typeof body !== "object" || body === null || Array.isArray(body)) { send(400, { error: "BAD_BODY" }); return; }
+          const result = path === "/audio-settings/reset" ? audio.reset(Array.isArray(body.keys) ? body.keys.map(String) : undefined) : audio.patch((typeof body.set === "object" && body.set !== null ? body.set : body) as Record<string, unknown>);
+          send(result.ok ? 200 : 400, { ...result, settings: audio.health() });
         });
         return;
       }

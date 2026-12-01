@@ -51,6 +51,7 @@ const entries = [
   { name: "agc:witness", windows: ["offline"] },
   { name: "guests:witness", windows: ["offline"] },
   { name: "guests:probe", windows: ["offline"] },
+  { name: "audio:quality", windows: ["offline"] },
   { name: "radio:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:probe", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:witness", windows: ["offline"] },

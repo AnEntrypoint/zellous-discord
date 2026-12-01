@@ -54,7 +54,7 @@ export interface RadioSnapshot {
 }
 
 export function applyGain(frame: Buffer, volume: number): Buffer {
-  if (volume >= 0.9999) return frame;
+  if (Math.abs(volume - 1) < 0.0001) return frame;
   const out = Buffer.alloc(frame.length);
   for (let offset = 0; offset < frame.length; offset += 2) out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(frame.readInt16LE(offset) * volume))), offset);
   return out;

@@ -11,6 +11,8 @@ import { chmodSync } from "node:fs";
 import { OpusMixer } from "./mixer.js";
 import type { RadioSink } from "../radio/controller.js";
 import { makeRadioSink } from "../radio/sink.js";
+import { applyGain } from "../radio/controller.js";
+import { AudioSettings } from "./audio-settings.js";
 import type { ClipSink } from "../soundboard/player.js";
 import { ZellousVoiceBridge } from "./zellous.js";
 import { ToneInjector } from "./tone.js";
@@ -63,7 +65,7 @@ export class VoiceReflection {
   joinGraceMs = 20000;
   joinRetryBaseMs = 2000;
 
-  constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null, private readonly metrics: Metrics = new Metrics()) {
+  constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null, private readonly metrics: Metrics = new Metrics(), readonly settings: AudioSettings = new AudioSettings(null, {}, { agcTargetRms: config.voiceAgcTargetRms, agcMaxGain: config.voiceAgcMaxGain })) {
     this.discordPool = new DiscordVoicePool(config);
     this.discordPool.onEvent = (event, detail) => {
       if (event === "voice reconnect failed") { this.metrics.increment("voice.discord.reconnect_failures"); this.logger.warn(event, detail); return; }
@@ -72,8 +74,8 @@ export class VoiceReflection {
       this.logger.info(event, detail);
     };
     this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
-    this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz, 15000, config.voiceAgcTargetRms > 0 ? { targetRms: config.voiceAgcTargetRms, gateRms: 400, maxGain: config.voiceAgcMaxGain } : null);
-    this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus), 20, config.voiceProbeHz);
+    this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz, 15000, null, this.settings, "d2z");
+    this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus), 20, config.voiceProbeHz, 15000, null, this.settings, "z2d");
     this.timers.push(setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref());
     this.tone = config.voiceTestToneHz > 0 ? new ToneInjector(this.toZellousMixer, config.voiceTestToneHz, config.voiceTestToneBurstMs, config.voiceTestToneIntervalMs, () => this.zellousBridge.state().connected, join(config.bridgeStateDir, "tone-bursts.jsonl"), () => ({ rtpSent: this.zellousBridge.mediaCounters().sent, syntheticFrames: this.toZellousMixer.counters().syntheticFramesOut })) : null;
     this.tone?.start();
@@ -258,7 +260,7 @@ export class VoiceReflection {
   }
 
   radioSink(): RadioSink {
-    return makeRadioSink(() => this.zellousBridge.state().channel, this.toDiscordMixer, this.toZellousMixer);
+    return makeRadioSink(() => this.zellousBridge.state().channel, this.toDiscordMixer, this.toZellousMixer, () => this.settings.num("radioGain"));
   }
 
   sbVoice(): { check(userId: string): { ok: true; channel: string } | { ok: false; reason: string } } {
@@ -284,7 +286,7 @@ export class VoiceReflection {
 
   clipSink(): ClipSink {
     return {
-      push: (sourceId, pcm) => { const a = this.toDiscordMixer.pushPcm(sourceId, pcm, true); const b = this.toZellousMixer.pushPcm(sourceId, pcm, true); return a || b; },
+      push: (sourceId, pcm) => { const scaled = applyGain(pcm, this.settings.num("clipGain")); const a = this.toDiscordMixer.pushPcm(sourceId, scaled, true); const b = this.toZellousMixer.pushPcm(sourceId, scaled, true); return a || b; },
       drop: (sourceId) => { this.toDiscordMixer.drop(sourceId); this.toZellousMixer.drop(sourceId); }
     };
   }
