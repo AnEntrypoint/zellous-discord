@@ -5,6 +5,8 @@ export const GUESTS_KIND = 30078;
 export const GUEST_EDGE_KIND = 20043;
 export const GUESTS_HEARTBEAT_MS = 45000;
 export const MAX_GUESTS = 99;
+export const EDGE_MAX_PER_SEC = 5;
+export const EDGE_EXPIRY_S = 10;
 export const MAX_GUEST_NAME = 64;
 
 export function guestsDtag(roomId: string): string {
@@ -46,5 +48,5 @@ export function rosterEvent(secretKey: Uint8Array, serverId: string, roomId: str
 }
 
 export function edgeEvent(secretKey: Uint8Array, roomId: string, userId: string, speaking: boolean, ms: number): Event {
-  return finalizeEvent({ kind: GUEST_EDGE_KIND, created_at: Math.floor(ms / 1000), tags: [["r", roomId], ["u", userId], ["s", speaking ? "1" : "0"], ["ms", String(Math.floor(ms))]], content: "" }, secretKey);
+  return finalizeEvent({ kind: GUEST_EDGE_KIND, created_at: Math.floor(ms / 1000), tags: [["r", roomId], ["u", userId], ["s", speaking ? "1" : "0"], ["ms", String(Math.floor(ms))], ["expiration", String(Math.floor(ms / 1000) + EDGE_EXPIRY_S)]], content: "" }, secretKey);
 }

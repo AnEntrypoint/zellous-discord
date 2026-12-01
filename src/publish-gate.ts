@@ -45,6 +45,7 @@ export function replaceableKey(event: Event): string | null {
   const kind = event.kind;
   if (kind === 0 || kind === 3 || (kind >= 10000 && kind < 20000)) return String(kind) + ":" + event.pubkey;
   if (kind >= 30000 && kind < 40000) return String(kind) + ":" + event.pubkey + ":" + String(event.tags.find((tag) => tag[0] === "d")?.[1] ?? "");
+  if (kind === 20043) return "20043:" + event.pubkey + ":" + String(event.tags.find((tag) => tag[0] === "r")?.[1] ?? "") + ":" + String(event.tags.find((tag) => tag[0] === "u")?.[1] ?? "");
   return null;
 }
 
