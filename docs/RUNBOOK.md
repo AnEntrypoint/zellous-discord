@@ -86,7 +86,7 @@ scripts/manifest.mjs is the single list of every witness, red check and gate ste
 Rules (AGENTS.md): one live service; never restart inside a witness window; restart before the window and let the witness run on the process it started with.
 
 1. Make sure the tree is pushed and window A is green: `npm run window:a`.
-2. `npm run build` then `npm run live:restart`. It stops the single service (SIGTERM, then SIGKILL after 15 seconds), starts a new one from dist and waits for /health. Expect about 12 seconds to ready.
+2. `npm run build` then `npm run live:restart` (never held for people in voice: the script prints a LIVE_RESTART_NOTICE line naming who is in voice and restarts anyway; the only checks are the gate and the backup from step 1, and a rejoin takes seconds). It stops the single service (SIGTERM, then SIGKILL after 15 seconds), starts a new one from dist and waits for /health. Expect about 12 seconds to ready.
 3. Record the stop time, the ready time and the new pid in docs/DONE_CHECK.md.
 4. Confirm: `curl -s localhost:8789/ready` is 200; `npm run health` shows status, messages and rooms equal to before; zdb_bridge_restarts_total went up by one; the log has no new error lines; `npm run voice:rail-witness` passes; `npm run profile:witness` and `npm run attribution:witness` pass.
 5. Voice health reads degraded (VOICE_FRAMES_UNPROVEN) after a restart until a human speaks, and persisted voice evidence counts for 30 minutes. That is expected and not a defect.

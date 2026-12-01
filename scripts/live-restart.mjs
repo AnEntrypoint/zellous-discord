@@ -50,7 +50,18 @@ async function healthReady(port, logPath) {
   throw new Error("live service health did not answer; log=" + redactText(readFileSync(logPath, "utf8")).slice(-800));
 }
 
+export function restartNotice(health) {
+  if (!health) return "LIVE_RESTART_NOTICE no health answer before the restart; proceeding";
+  const sessions = Array.isArray(health.voiceSessions) ? health.voiceSessions : [];
+  const humans = Number(health.voiceActivity?.humans ?? 0);
+  const where = sessions.map(function(session) { return String(session.channelId) + ":" + String(session.discordHumanCount ?? 0) + " discord " + String(session.zellousHumanCount ?? 0) + " zellous"; }).join(", ");
+  const guests = Number(health.guests?.present ?? 0);
+  return "LIVE_RESTART_NOTICE in voice now: humans=" + String(humans) + " guestsShown=" + String(guests) + (where ? " channels=[" + where + "]" : "") + " activity=" + String(health.voiceActivity?.state ?? "unknown") + "; restarting anyway, a rejoin takes seconds";
+}
+
 function selfTest() {
+  assert.match(restartNotice({ voiceActivity: { humans: 1, state: "active" }, voiceSessions: [{ channelId: "c1", discordHumanCount: 1, zellousHumanCount: 0 }], guests: { present: 1 } }), /humans=1 guestsShown=1 channels=\[c1:1 discord 0 zellous\].*restarting anyway/);
+  assert.match(restartNotice(null), /proceeding/);
   assertOneService(["996828 node dist/cli.js serve"]);
   let threw = false;
   try { assertOneService([]); } catch { threw = true; }
@@ -73,6 +84,8 @@ else {
   takeLock(restartLock, { what: "live-restart" });
   process.on("exit", function() { dropLock(restartLock); });
   const oldLines = serviceLines();
+  const before = await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(2000) }).then(function(response) { return response.json(); }, function() { return null; });
+  console.log(restartNotice(before));
   for (const line of oldLines) {
     const oldPid = Number(line.trim().split(/\s+/)[0]);
     await stopByPid(oldPid, config.healthPort);
