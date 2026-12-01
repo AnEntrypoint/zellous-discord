@@ -1,6 +1,6 @@
 import type { Event } from "nostr-tools/pure";
 import type { Guest, GuestPublisher } from "./engine.js";
-import { edgeEvent, GUESTS_HEARTBEAT_MS, rosterEvent } from "./events.js";
+import { EDGE_MAX_PER_SEC, edgeEvent, GUESTS_HEARTBEAT_MS, rosterEvent } from "./events.js";
 
 export interface EventPool {
   publish(event: Event): unknown;
@@ -14,6 +14,8 @@ export class RelayGuestPublisher implements GuestPublisher {
   private readonly rooms = new Map<string, { guests: Guest[]; lastCreated: number; heartbeat: NodeJS.Timeout | null }>();
   rosterEvents = 0;
   edgeEvents = 0;
+  edgesDropped = 0;
+  private readonly edgeTimes = new Map<string, number[]>();
   failures = 0;
   lastRosterAt = 0;
   lastRosterRoom = "";
@@ -51,6 +53,11 @@ export class RelayGuestPublisher implements GuestPublisher {
   }
 
   edge(roomId: string, userId: string, speaking: boolean): void {
+    const now = this.now();
+    const recent = (this.edgeTimes.get(userId) ?? []).filter((at) => now - at < 1000);
+    if (recent.length >= EDGE_MAX_PER_SEC) { this.edgesDropped += 1; this.edgeTimes.set(userId, recent); return; }
+    recent.push(now);
+    this.edgeTimes.set(userId, recent);
     this.publish(edgeEvent(this.secretKey, roomId, userId, speaking, this.now()), "edge");
     this.edgeEvents += 1;
   }
@@ -70,6 +77,7 @@ export class RelayGuestPublisher implements GuestPublisher {
   stop(): void {
     for (const state of this.rooms.values()) if (state.heartbeat) clearInterval(state.heartbeat);
     this.rooms.clear();
+    this.edgeTimes.clear();
   }
 
   samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
@@ -77,6 +85,7 @@ export class RelayGuestPublisher implements GuestPublisher {
       { name: "guests.roster_events", value: this.rosterEvents, kind: "counter" },
       { name: "guests.edge_events", value: this.edgeEvents, kind: "counter" },
       { name: "guests.publish_failures", value: this.failures, kind: "counter" },
+      { name: "guests.edges_dropped", value: this.edgesDropped, kind: "counter" },
       { name: "guests.rooms", value: this.rooms.size, kind: "gauge" },
       { name: "guests.roster_age_seconds", value: Math.round(this.rosterAgeMs() / 1000), kind: "gauge" }
     ];

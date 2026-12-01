@@ -33,7 +33,7 @@ test("events are signed by the key, carry the exact d, s, r, u and ms tags and v
   const edge = edgeEvent(key, "zellousabc", "7", true, 1800000000456);
   assert.equal(edge.kind, 20043);
   assert.equal(edge.created_at, 1800000000);
-  assert.deepEqual(edge.tags, [["r", "zellousabc"], ["u", "7"], ["s", "1"], ["ms", "1800000000456"]]);
+  assert.deepEqual(edge.tags, [["r", "zellousabc"], ["u", "7"], ["s", "1"], ["ms", "1800000000456"], ["expiration", "1800000010"]]);
   assert.equal(edge.content, "");
   assert.equal(verifyEvent(edge), true);
   assert.deepEqual(edgeEvent(key, "r", "7", false, 5000).tags[2], ["s", "0"]);
