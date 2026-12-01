@@ -44,7 +44,7 @@ Working: control-plane Gateway login, text and forum reflection with per-server 
 
 ## 8. Restart procedure
 
-Restart only outside a witness window: npm run live:restart stops the single live service, starts a new one from dist and waits for /health. Record stop and ready times in docs/DONE_CHECK.md. After a restart voice health stays degraded until a human speaks.
+Restart only outside a witness window, and never hold it for a voice channel to empty (owner rule, 2026-12-01: "never hold back rollouts"; the checks are the gate and a backup, and live:restart prints a one-line notice of who is in voice and restarts anyway): npm run live:restart stops the single live service, starts a new one from dist and waits for /health. Record stop and ready times in docs/DONE_CHECK.md. After a restart voice health stays degraded until a human speaks.
 
 ## 9. Reversible new-snapshot reconciliation
 
