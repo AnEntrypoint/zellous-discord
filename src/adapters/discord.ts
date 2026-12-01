@@ -1,3 +1,4 @@
+import { guestVoiceState, type GuestVoiceStateOut } from "../guests/voice-state.js";
 import type { GatewayState } from "../connectivity.js";
 import { Client, Events, GatewayIntentBits, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
 import { createHash } from "node:crypto";
@@ -43,13 +44,7 @@ export async function discordRequest(config: Config, method: string, path: strin
   return await discordRequestWithToken(config.discordToken.reveal(), method, path, body);
 }
 
-export interface GuestVoiceState {
-  userId: string;
-  channelId: string | null;
-  selfMute: boolean;
-  selfDeaf: boolean;
-  hint: ProfileHint;
-}
+export type GuestVoiceState = GuestVoiceStateOut;
 
 export class DiscordAdapter implements BridgeAdapter {
   readonly source: Source = "discord";
@@ -357,13 +352,9 @@ export class DiscordAdapter implements BridgeAdapter {
   private emitGuestState(next: VoiceState | null, previous: VoiceState | null): void {
     const handler = this.voiceStateHandler;
     if (!handler) return;
-    const state = next ?? previous;
-    const member = state?.member;
-    const userId = String(state?.id ?? member?.user?.id ?? "");
-    if (!state || !userId || member?.user?.bot) return;
-    try {
-      handler({ userId, channelId: next?.channelId ?? null, selfMute: Boolean(next?.selfMute), selfDeaf: Boolean(next?.selfDeaf), hint: { username: member?.user?.username ?? null, globalName: member?.user?.globalName ?? null, userAvatar: member?.user?.avatar ?? null, memberKnown: Boolean(member), nick: member?.nickname ?? null, guildAvatar: member?.avatar ?? null } });
-    } catch (error) { this.logger.warn("guest voice state handler failed", { message: error instanceof Error ? error.message : String(error) }); }
+    const state = guestVoiceState(next as never, previous as never);
+    if (!state) return;
+    try { handler(state); } catch (error) { this.logger.warn("guest voice state handler failed", { message: error instanceof Error ? error.message : String(error) }); }
   }
 
   private voiceEvent(state: VoiceState): CanonicalEvent {

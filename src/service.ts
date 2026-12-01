@@ -29,6 +29,7 @@ import { SoundboardBoard } from "./soundboard/board.js";
 import { GuestPresence } from "./guests/engine.js";
 import { RelayGuestPublisher } from "./guests/publisher.js";
 import { GUESTS_HEARTBEAT_MS } from "./guests/events.js";
+import { guestVoiceHandler } from "./guests/voice-state.js";
 import { profileFromParts } from "./live/profile.js";
 import { bridgeSecretKey, publicKeyHex } from "./identity.js";
 import { SoundEnforcer } from "./soundboard/enforce.js";
@@ -217,11 +218,7 @@ export class BridgeService {
     this.guests = new GuestPresence(roomFor, this.guestPublisher, undefined, roomIds);
     this.guests.start();
     const guests = this.guests;
-    this.discord.voiceStateHandler = (state) => {
-      if (!state.channelId) { guests.leave(state.userId); return; }
-      const profile = profileFromParts(config.discordGuildId, state.userId, state.hint);
-      guests.join(state.channelId, { id: state.userId, name: profile.name, avatar: profile.avatarUrl, selfMute: state.selfMute, selfDeaf: state.selfDeaf });
-    };
+    this.discord.voiceStateHandler = guestVoiceHandler(guests, (userId, hint) => profileFromParts(config.discordGuildId, userId, hint));
     this.voice.setSpeakingListener((userId, speaking) => guests.setSpeaking(userId, speaking));
     this.guestsState = "on";
   }
