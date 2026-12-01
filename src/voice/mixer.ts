@@ -6,7 +6,7 @@ import type { AudioSettings } from "./audio-settings.js";
 const APPLICATION = { audio: 2049, voip: 2048, lowdelay: 2051 } as const;
 const BANDWIDTH = { narrow: 1101, medium: 1102, wide: 1103, superwide: 1104, full: 1105 } as const;
 const SIGNAL = { auto: -1000, voice: 3001, music: 3002 } as const;
-const CTL = { bandwidth: 4004, bitrate: 4002, vbr: 4006, complexity: 4010, fec: 4012, loss: 4014, dtx: 4016, constraint: 4020, signal: 4024 } as const;
+const CTL = { forceChannels: 4022, bandwidth: 4004, bitrate: 4002, vbr: 4006, complexity: 4010, fec: 4012, loss: 4014, dtx: 4016, constraint: 4020, signal: 4024 } as const;
 
 export interface EncoderTuning {
   bitrate: number;
@@ -18,6 +18,7 @@ export interface EncoderTuning {
   constrained: boolean;
   signal: keyof typeof SIGNAL;
   bandwidth: keyof typeof BANDWIDTH;
+  forceMono?: boolean;
 }
 
 export function applyEncoderTuning(encoder: OpusScript, tuning: EncoderTuning): void {
@@ -30,6 +31,7 @@ export function applyEncoderTuning(encoder: OpusScript, tuning: EncoderTuning): 
   encoder.encoderCTL(CTL.constraint, tuning.constrained ? 1 : 0);
   encoder.encoderCTL(CTL.signal, SIGNAL[tuning.signal]);
   encoder.encoderCTL(CTL.bandwidth, BANDWIDTH[tuning.bandwidth]);
+  encoder.encoderCTL(CTL.forceChannels, tuning.forceMono ? 1 : -1000);
 }
 
 export function createTunedEncoder(application: keyof typeof APPLICATION, tuning: EncoderTuning, channels: number = 2): OpusScript {
@@ -74,7 +76,7 @@ export interface MixerCounters {
   limiter: LimiterStats;
   silencedPackets: number;
   sweptSources: number;
-  encoder: { bitrate: number; rebuilds: number };
+  encoder: { bitrate: number; rebuilds: number; mono: boolean; fec: boolean };
   perSource: Record<string, EnergySnapshot & { synthetic: boolean; avgOpusBytes: number; avgPcmBytes: number; lastToc: number; agcGain: number }>;
 }
 
@@ -87,6 +89,8 @@ export class OpusMixer {
   private prebufferFrames = 0;
   private outputGain = 1;
   encoderBitrate = 0;
+  encoderMono = false;
+  encoderFec = true;
   encoderRebuilds = 0;
   private timer: NodeJS.Timeout | null = null;
   private packetsIn = 0;
@@ -121,9 +125,12 @@ export class OpusMixer {
       this.appliedApplication = application;
       this.encoderRebuilds += 1;
     }
-    this.encoderBitrate = settings.effectiveBitrate(this.direction);
+    const effective = settings.effectiveEncode(this.direction);
+    this.encoderBitrate = effective.bitrate;
+    this.encoderMono = effective.forceMono;
+    this.encoderFec = effective.fec;
     try {
-      applyEncoderTuning(this.encoder, { bitrate: this.encoderBitrate, complexity: settings.num("opusComplexity"), fec: settings.bool("opusFec"), lossPct: settings.num("opusPacketLossPct"), dtx: settings.bool("opusDtx"), vbr: settings.bool("opusVbr"), constrained: settings.bool("opusConstrainedVbr"), signal: settings.text("opusSignal") as keyof typeof SIGNAL, bandwidth: settings.text("opusBandwidth") as keyof typeof BANDWIDTH });
+      applyEncoderTuning(this.encoder, { bitrate: this.encoderBitrate, forceMono: effective.forceMono, complexity: settings.num("opusComplexity"), fec: effective.fec, lossPct: settings.num("opusPacketLossPct"), dtx: settings.bool("opusDtx"), vbr: settings.bool("opusVbr"), constrained: settings.bool("opusConstrainedVbr"), signal: settings.text("opusSignal") as keyof typeof SIGNAL, bandwidth: settings.text("opusBandwidth") as keyof typeof BANDWIDTH });
     } catch { this.verifyFailures += 0; }
     this.queueFrames = settings.num("queueFrames");
     this.prebufferFrames = settings.num("prebufferFrames");
@@ -224,7 +231,7 @@ export class OpusMixer {
     }
   }
 
-  private tick(): void {
+  tick(): void {
     this.applySettings();
     const agc = this.currentAgc();
     this.sweep();
@@ -279,6 +286,6 @@ export class OpusMixer {
   }
 
   counters(): MixerCounters {
-    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), syntheticFramesOut: this.syntheticFramesOut, limiter: this.limiter.stats(), silencedPackets: this.silencedPackets, sweptSources: this.sweptSources, encoder: { bitrate: this.encoderBitrate, rebuilds: this.encoderRebuilds }, perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, synthetic: source.synthetic, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc, agcGain: Math.round(source.agcGain * 100) / 100 }]; })) };
+    return { packetsIn: this.packetsIn, framesOut: this.framesOut, sources: this.sources.size, audiblePacketsIn: this.audiblePacketsIn, audibleFramesOut: this.audibleFramesOut, peakRmsOut: Math.round(this.peakRmsOut), output: this.outputMeter.snapshot(), syntheticFramesOut: this.syntheticFramesOut, limiter: this.limiter.stats(), silencedPackets: this.silencedPackets, sweptSources: this.sweptSources, encoder: { bitrate: this.encoderBitrate, rebuilds: this.encoderRebuilds, mono: this.encoderMono, fec: this.encoderFec }, perSource: Object.fromEntries([...this.sources.entries()].map(([id, source]) => { const snapshot = source.meter.snapshot(); return [id.slice(0, 8), { ...snapshot, synthetic: source.synthetic, avgOpusBytes: snapshot.packets === 0 ? 0 : Math.round(source.bytes / snapshot.packets), avgPcmBytes: snapshot.packets === 0 ? 0 : Math.round(source.pcmBytes / snapshot.packets), lastToc: source.lastToc, agcGain: Math.round(source.agcGain * 100) / 100 }]; })) };
   }
 }

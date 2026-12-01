@@ -36,6 +36,7 @@ import { SoundEnforcer } from "./soundboard/enforce.js";
 import { AudioSettings } from "./voice/audio-settings.js";
 import { setRadioResampler } from "./radio/decoder.js";
 import { setClipLimits } from "./soundboard/media.js";
+import { QualityPolicy } from "./voice/quality-policy.js";
 import { discordRequestWithToken } from "./discord-rest.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
@@ -65,6 +66,7 @@ export class BridgeService {
   private guestPublisher: RelayGuestPublisher | null = null;
   private guestsState = "off";
   private audio: AudioSettings | null = null;
+  private quality: QualityPolicy | null = null;
   private voiceChannelBitrates = new Map<string, number>();
   private discordTierLimit = 0;
   private bitrateTimer: NodeJS.Timeout | null = null;
@@ -121,6 +123,13 @@ export class BridgeService {
       const radioRooms = () => new Map(mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
       this.radio = new RadioController(this.zellous.pool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, fetchMode: config.radioFetchMode });
       this.radio.start();
+      if (this.audio) {
+        const voice = this.voice!;
+        this.quality = new QualityPolicy(this.zellous.pool as never, serverId, radioRooms, this.radio.roleView(), () => { const name = voice.zellousVoice().channel; return name ? zellousVoiceRoomId(serverId, String(name)) : null; }, this.audio, this.logger.child("quality"));
+        this.quality.start();
+        const quality = this.quality;
+        this.radio.onRoles = () => quality.rolesChanged();
+      }
       const board = new SoundboardBoard(this.zellous.pool as never, serverId, this.radio.roleView());
       board.start();
       this.enforcer = new SoundEnforcer(this.zellous.pool as never, serverId, radioRooms, board, this.radio.roleView(), (pubkey, ms) => this.voice?.silenceZellousPeer(pubkey, ms), this.logger.child("sound"), voiceBridgePubkey(config));
@@ -170,6 +179,7 @@ export class BridgeService {
     this.sbPlayer?.stop();
     this.enforcer?.stop();
     this.guests?.stop();
+    this.quality?.stop();
     this.guestPublisher?.stop();
     await Promise.all([
       step("health", this.health ? () => this.health!.stop() : null),
@@ -206,6 +216,7 @@ export class BridgeService {
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
       ...(this.audio ? this.audio.samples() : []),
+      ...(this.quality ? this.quality.samples() : []),
       { name: "guests.enabled", value: this.guestsState === "on" ? 1 : 0, kind: "gauge" },
       ...(this.discord instanceof DiscordAdapter && this.discord.webhooks ? this.discord.webhooks.samples() : []),
       ...(this.guestPublisher ? this.guestPublisher.samples() : []),
@@ -339,7 +350,7 @@ export class BridgeService {
       voiceDiscordToZellousAudible: this.voice ? this.voice.liveProofState().discordToZellousAudible : 0,
       voiceZellousToDiscordAudible: this.voice ? this.voice.liveProofState().zellousToDiscordAudible : 0,
       voiceAudio: this.voice ? this.voice.audio() : null,
-      audioSettings: this.audio ? this.audio.health() : null,
+      audioSettings: this.audio ? { ...this.audio.health(), roomPolicy: this.quality ? this.quality.health() : null } : null,
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,
