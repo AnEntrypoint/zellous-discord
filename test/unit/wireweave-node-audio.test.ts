@@ -28,7 +28,7 @@ test("the pinned wireweave builds its clip bus on the Node context and keeps sen
   const ctx = context();
   createClipBus(ctx, {}).dispose();
   const localStream = { id: "bridge-own-stream", getAudioTracks: () => [{ id: "bridge-track" }] };
-  const session: Record<string, unknown> = { localStream, _ensureAudioCtx: () => ctx, peers: new Map() };
+  const session: Record<string, unknown> = { localStream, _ensureAudioCtx: () => ctx, peers: new Map(), audioSettings: { inputGain: 1, channelMode: "stereo", noiseSuppression: "browser" } };
   assert.ok(buildClipBus(session));
   assert.equal(outStream(session), localStream);
   disposeClipBus(session);
