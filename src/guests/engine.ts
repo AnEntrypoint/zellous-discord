@@ -49,6 +49,9 @@ export class GuestPresence {
   edgesSent = 0;
   edgesCoalesced = 0;
   rostersSent = 0;
+  reconcileJoined = 0;
+  reconcileLeft = 0;
+  reconcileChanged = 0;
 
   private ticks = 0;
 
@@ -155,6 +158,26 @@ export class GuestPresence {
     for (const roomId of this.rosterSent.keys()) this.markRoster(roomId);
   }
 
+  reconcile(present: Array<{ channelId: string; info: GuestInfo }>): { joined: number; left: number; changed: number } {
+    let joined = 0;
+    let left = 0;
+    let changed = 0;
+    const wanted = new Set<string>();
+    for (const item of present) {
+      wanted.add(item.info.id);
+      const existing = this.members.get(item.info.id);
+      if (!existing) joined += 1;
+      else if (existing.channelId !== item.channelId || existing.info.selfMute !== item.info.selfMute || existing.info.selfDeaf !== item.info.selfDeaf || existing.info.name !== item.info.name || existing.info.avatar !== item.info.avatar) changed += 1;
+      else continue;
+      this.join(item.channelId, item.info);
+    }
+    for (const userId of [...this.members.keys()]) if (!wanted.has(userId)) { this.leave(userId); left += 1; }
+    this.reconcileJoined += joined;
+    this.reconcileLeft += left;
+    this.reconcileChanged += changed;
+    return { joined, left, changed };
+  }
+
   count(): number {
     return this.members.size;
   }
@@ -164,7 +187,10 @@ export class GuestPresence {
       { name: "guests.present", value: this.members.size, kind: "gauge" },
       { name: "guests.edges_sent", value: this.edgesSent, kind: "counter" },
       { name: "guests.edges_coalesced", value: this.edgesCoalesced, kind: "counter" },
-      { name: "guests.rosters_sent", value: this.rostersSent, kind: "counter" }
+      { name: "guests.rosters_sent", value: this.rostersSent, kind: "counter" },
+      { name: "guests.reconcile_joined", value: this.reconcileJoined, kind: "counter" },
+      { name: "guests.reconcile_left", value: this.reconcileLeft, kind: "counter" },
+      { name: "guests.reconcile_changed", value: this.reconcileChanged, kind: "counter" }
     ];
   }
 }
