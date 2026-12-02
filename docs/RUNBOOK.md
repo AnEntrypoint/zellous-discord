@@ -420,8 +420,10 @@ What a user sees, both directions:
 | Zellous reply | a small quote line with the parent's name, excerpt and a jump link (webhooks cannot send a native Discord reply) |
 | Discord edit | the old bridged copy is deleted and a replacement marked "(edited)" takes its place at the original time |
 | Delete | Discord delete removes the Zellous copy (a moderator delete of a Zellous message is signed by the owner key); a Zellous delete signed by the author or the owner removes the Discord message and every part of it |
-| Mentions, channels, roles, custom emoji, commands, timestamps | readable text (@name, #channel, @role, :emoji:, /command, UTC time) |
-| Pings from Zellous | none, except aliases listed in BRIDGE_MENTION_MAP (alias=discordUserId, comma separated), typed as @alias |
+| Discord mentions, channels, roles, custom emoji, commands, timestamps | readable text (@name, #channel, @role, :emoji:, /command, UTC time) |
+| Discord member mention | @server-display-name plus a p tag for that member's bridged identity (and for a linked Zellous account), whose kind 0 profile is published so the client can name it; a reply to a Zellous message p-tags its author. Authors are no longer p-tagged on their own messages |
+| Zellous @name | a real ping when the name is a member's server display name, global name or username, matched longest first (names may contain spaces), case-insensitive, ending at a space or punctuation. A p tag for a bridged identity or linked account pings too (added at the end when the text has no matching name, except in replies) and settles a name two members share. Ambiguous and unknown names, @everyone, @here, roles, typed raw ids and text inside code or links never ping; at most 20 pings a message; allowed_mentions lists only the matched members |
+| BRIDGE_MENTION_MAP | optional, comma separated: alias=discordUserId adds an extra @alias; zellousPubkeyHex=discordUserId links a Zellous account to a Discord user in both directions |
 | Reactions | both directions, additions and removals; custom emoji keep name and id (NIP-30 emoji tag). The Zellous client shows one reaction per user per message and does not yet apply another user's removal (client side) |
 | Long Zellous text | split under 2000 characters on a line or word boundary |
 | Bridging failed | a ⚠️ reaction on the author's own message, on the side it came from |
@@ -429,4 +431,4 @@ What a user sees, both directions:
 | Webhooks unavailable or off | a warning in the log and webhooks.mode "degraded-prefix" with a hint in /health; names containing discord or clyde are posted as disc0rd and c1yde |
 | Zellous author with no profile | "Zellous guest xxxx"; a Discord guest with no avatar gets the Discord default avatar |
 
-The pairing of the two copies of each message is kept in data/message-links.json (mode 600, newest 5000, in the backup). Messages bridged before it existed have no pairing, so editing, deleting, replying or reacting to them does not cross. Witness: npm run fidelity:witness posts labelled messages in one bridged channel, checks each row above on the relays and Discord, and removes them.
+The pairing of the two copies of each message is kept in data/message-links.json (mode 600, newest 5000, in the backup). Messages bridged before it existed have no pairing, so editing, deleting, replying or reacting to them does not cross. Mentions have their own witness, npm run mentions:witness, which mentions only bot members so nobody is notified. The member list is read over REST (needs the server members intent), cached for 5 minutes. Witness: npm run fidelity:witness posts labelled messages in one bridged channel, checks each row above on the relays and Discord, and removes them.

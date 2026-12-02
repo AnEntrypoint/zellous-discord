@@ -6,6 +6,7 @@ import type { BridgeEchoStore } from "../sync/echo.js";
 import type { DiscordReaction, MessageRecord, ZellousReaction } from "../types.js";
 import type { WirePool } from "../wireweave-types.js";
 import type { MessageLinks, MessageLink } from "./links.js";
+import { linkedPubkeys } from "./mentions.js";
 import { confirmedPublish } from "./publish-confirm.js";
 import { reactionForZellous, replyPrefix } from "./render.js";
 import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent } from "./source.js";
@@ -57,10 +58,18 @@ export class ZellousWriter {
     const username = message.author.displayName || message.author.sourceUserId;
     const userId = message.author.sourceUserId || username;
     const secretKey = this.keyFor(userId);
-    const extra: string[][] = message.author.bridgePubkey ? [["p", message.author.bridgePubkey]] : [];
+    const extra: string[][] = [];
+    const tagged = new Set<string>();
+    const mention = (pubkey: string) => { if (pubkey && !tagged.has(pubkey)) { tagged.add(pubkey); extra.push(["p", pubkey]); } };
+    for (const ref of message.mentionRefs ?? []) {
+      mention(publicKeyHex(this.keyFor(ref.userId)));
+      for (const linked of linkedPubkeys(this.config.mentionMap, ref.userId)) mention(linked);
+      this.publishProfile(ref.userId, ref.name, ref.avatarUrl);
+    }
     let content = correction ? message.content + " (edited)" : message.content;
     if (message.replyTo) {
       const parent = this.links.byDiscord(message.replyTo);
+      if (parent?.origin === "zellous") mention(parent.authorPubkey);
       if (parent) extra.push(["e", parent.zellousId, "", "reply"]);
       else content = replyPrefix(message.replyContext?.name ?? "", message.replyContext?.text ?? "") + "\n" + content;
     }

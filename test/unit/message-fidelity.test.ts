@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event } from "nostr-tools";
-import { applyMentions, chunkText, composeText, imetaAttachments, parseMentionMap, reactionForDiscord, reactionForZellous, renderTokens, withAttachmentUrls } from "../../src/live/render.js";
+import { chunkText, composeText, imetaAttachments, reactionForDiscord, reactionForZellous, renderTokens, withAttachmentUrls } from "../../src/live/render.js";
 import { messageParts } from "../../src/live/discord-parts.js";
 import { MessageLinks } from "../../src/live/links.js";
 import { ZellousWriter } from "../../src/live/zellous-writer.js";
@@ -41,12 +41,6 @@ test("long text splits on a newline or word boundary and never exceeds the limit
   assert.deepEqual(chunkText("short"), ["short"]);
 });
 
-test("only an explicitly mapped alias pings", () => {
-  const map = parseMentionMap("ann=123456789012345678");
-  assert.deepEqual(applyMentions("hey @ann. and @bob @everyone", map), { content: "hey <@123456789012345678>. and @bob @everyone", users: ["123456789012345678"] });
-  assert.throws(() => parseMentionMap("ann=nope"));
-});
-
 test("Zellous images reach Discord as links and reactions keep custom emoji identity both ways", () => {
   const media = imetaAttachments([["imeta", "url https://blob.example/p.jpg", "m image/jpeg"], ["imeta", "url javascript:alert(1)"]]);
   assert.equal(media.length, 1);
@@ -66,7 +60,7 @@ function rig(accept = true) {
   const listeners = new Set<(status: { detail?: unknown }) => void>();
   const pool = { publish: (event: Event) => { published.push(event); queueMicrotask(() => { for (const listener of listeners) listener({ detail: { id: event.id, state: accept ? "sent" : "failed" } }); }); }, addEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.add(listener); }, removeEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.delete(listener); }, subscribe: () => null } as unknown as WirePool;
   const links = new MessageLinks(join(dir, "message-links.json"));
-  const writer = new ZellousWriter({ bridgeStateDir: dir } as Config, "server", pool, new BridgeEchoStore(dir), links, { info: () => undefined, warn: () => undefined } as never);
+  const writer = new ZellousWriter({ bridgeStateDir: dir, mentionMap: new Map<string, string>() } as Config, "server", pool, new BridgeEchoStore(dir), links, { info: () => undefined, warn: () => undefined } as never);
   const message = (id: string, content: string, extra: Partial<MessageRecord> = {}): MessageRecord => ({ messageId: "message-" + id, discordId: id, zellousEventId: null, roomId: "room-805320534370943016", author: { source: "discord", sourceUserId: "123456789012345678", bridgePubkey: null, displayName: "Ann", avatarUrl: null }, content, createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1, ...extra });
   return { dir, published, links, writer, message, chat: () => published.filter((event) => event.kind === 42) };
 }

@@ -138,6 +138,12 @@ export interface ZellousReaction {
   removed: boolean;
 }
 
+export interface MentionRef {
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+}
+
 export interface MessageRecord {
   messageId: string;
   discordId: string | null;
@@ -156,7 +162,8 @@ export interface MessageRecord {
   correctionOf: string | null;
   deleted: boolean;
   contentVersion: number;
-  replyContext?: ReplyContext | null;
+  replyContext?: ReplyContext | null
+  mentionRefs?: MentionRef[];
 }
 
 export interface PresenceRecord {
