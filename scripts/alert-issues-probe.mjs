@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { REPO } from "./lib/issues.mjs";
 
 const PORT = 18760;
-const KINDS = ["relays-below-quorum", "gateway-down", "watchdog-cap", "backup-failed"];
+const KINDS = ["relays-below-quorum", "gateway-down", "slash-commands-unregistered", "watchdog-cap", "backup-failed"];
 
 function gh(args) {
   return JSON.parse(execFileSync("gh", [...args, "--repo", REPO], { encoding: "utf8", timeout: 45000 }));
@@ -33,7 +33,7 @@ async function main() {
   mkdirSync(backupDir);
   const watchdogFile = join(dir, "watchdog.json");
   const stateFile = join(dir, "alert-issues.json");
-  const health = { status: "degraded", alerts: ["relays_below_quorum", "discord_gateway_down"], relays: { configured: 4, connected: 2, down: ["wss://a", "wss://b"], quorum: 3 }, gateway: { ready: false, recovering: true } };
+  const health = { status: "degraded", alerts: ["relays_below_quorum", "discord_gateway_down", "sb_commands_unregistered"], relays: { configured: 4, connected: 2, down: ["wss://a", "wss://b"], quorum: 3 }, gateway: { ready: false, recovering: true } };
   let serving = true;
   const server = createServer(function(request, response) {
     if (!serving) { request.socket.destroy(); return; }

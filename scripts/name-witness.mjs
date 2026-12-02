@@ -7,7 +7,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure
 const CHANNEL = "805320534370943016";
 
 function judge(result) {
-  assert.ok(result.posts.length >= 4, "a cold, warm or owner post is missing");
+  assert.ok(result.posts.length >= 5, "a cold, warm or owner post is missing");
   for (const post of result.posts) {
     assert.ok(post.expected, "no name is known for " + post.kind);
     assert.ok(!/Zellous guest|npub1/.test(post.shown), post.kind + " posted under the pubkey fallback: " + post.shown);
@@ -16,7 +16,7 @@ function judge(result) {
   assert.equal(result.left, 0, "test messages were left behind");
 }
 
-const good = { posts: ["cold", "warm", "owner cold", "owner warm"].map((kind) => ({ kind, expected: "n", shown: "n" })), left: 0 };
+const good = { posts: ["cold", "warm", "reserved", "owner cold", "owner warm"].map((kind) => ({ kind, expected: "n", shown: "n" })), left: 0 };
 
 if (process.argv.includes("--self-test")) {
   judge(good);
@@ -92,6 +92,10 @@ try {
   await sleep(3000);
   result.posts.push(await post("cold", key, name));
   result.posts.push(await post("warm", key, name));
+  const reserved = generateSecretKey();
+  await publish(reserved, { kind: 0, tags: [], content: JSON.stringify({ name: "discord clyde " + label.slice(-4) }) });
+  await sleep(3000);
+  result.posts.push(await post("reserved words", reserved, "disc0rd c1yde " + label.slice(-4)));
   const expected = await ownerName();
   const ownerKey = bridgeSecretKey(config);
   assert.equal(getPublicKey(ownerKey), owner, "the configured key is not the owner key");

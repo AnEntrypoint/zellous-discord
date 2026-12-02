@@ -133,18 +133,18 @@ export class BridgeService {
       this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), this.zellous.pool, () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names);
       this.forum.start();
       const radioRooms = () => new Map(mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
-      this.radio = new RadioController(this.zellous.pool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, fetchMode: config.radioFetchMode });
+      this.radio = new RadioController(this.zellous.sidePool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, fetchMode: config.radioFetchMode });
       this.radio.start();
       if (this.audio) {
         const voice = this.voice!;
-        this.quality = new QualityPolicy(this.zellous.pool as never, serverId, radioRooms, this.radio.roleView(), () => { const name = voice.zellousVoice().channel; return name ? zellousVoiceRoomId(serverId, String(name)) : null; }, this.audio, this.logger.child("quality"));
+        this.quality = new QualityPolicy(this.zellous.sidePool as never, serverId, radioRooms, this.radio.roleView(), () => { const name = voice.zellousVoice().channel; return name ? zellousVoiceRoomId(serverId, String(name)) : null; }, this.audio, this.logger.child("quality"));
         this.quality.start();
         const quality = this.quality;
         this.radio.onRoles = () => quality.rolesChanged();
       }
-      const board = new SoundboardBoard(this.zellous.pool as never, serverId, this.radio.roleView());
+      const board = new SoundboardBoard(this.zellous.sidePool as never, serverId, this.radio.roleView());
       board.start();
-      this.enforcer = new SoundEnforcer(this.zellous.pool as never, serverId, radioRooms, board, this.radio.roleView(), (pubkey, ms) => this.voice?.silenceZellousPeer(pubkey, ms), this.logger.child("sound"), voiceBridgePubkey(config));
+      this.enforcer = new SoundEnforcer(this.zellous.sidePool as never, serverId, radioRooms, board, this.radio.roleView(), (pubkey, ms) => this.voice?.silenceZellousPeer(pubkey, ms), this.logger.child("sound"), voiceBridgePubkey(config));
       this.enforcer.start();
       this.startGuests(config, serverId, mapping);
       this.startComforts(config, mapping);
