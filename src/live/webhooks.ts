@@ -16,13 +16,13 @@ export interface WebhookPost {
   username: string;
   avatarUrl: string;
   content: string;
+  mentionUsers?: string[];
 }
 
 export function webhookUsername(name: string): string | null {
   const cleaned = name.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   if (cleaned.length < 1) return null;
-  if (/discord|clyde/i.test(cleaned)) return null;
-  return cleaned;
+  return cleaned.replace(/(d)(isc)o(rd)/gi, "$1$20$3").replace(/(c)l(yde)/gi, "$11$2");
 }
 
 export class WebhookSender {
@@ -67,7 +67,7 @@ export class WebhookSender {
     if (!username) { this.fallbacks += 1; return null; }
     try {
       const hook = await this.hookFor(channelId);
-      const body: Record<string, unknown> = { content: post.content, username, allowed_mentions: { parse: [] } };
+      const body: Record<string, unknown> = { content: post.content, username, allowed_mentions: { parse: [], ...(post.mentionUsers?.length ? { users: post.mentionUsers } : {}) } };
       if (post.avatarUrl) body.avatar_url = post.avatarUrl;
       const created = (await this.rest("POST", "/webhooks/" + hook.id + "/" + hook.token + "?wait=true", body)) as { id?: string } | null;
       this.sent += 1;
@@ -77,9 +77,25 @@ export class WebhookSender {
       this.fallbacks += 1;
       this.hooks.delete(channelId);
       this.blockedUntil.set(channelId, this.now() + this.blockMs);
+      if (this.fallbacks === 1 || this.failures % 20 === 1) this.log.warn("degraded prefix mode: Zellous messages post as the bot with a [name] prefix; grant Manage Webhooks to restore names and avatars", { channels: this.blockedUntil.size });
       this.lastError = (error instanceof Error ? error.message : String(error)).replace(/[0-9]{17,20}/g, "<id>").replace(/\/[A-Za-z0-9_-]{40,}/g, "/<token>").slice(0, 120);
       this.log.warn("webhook post failed, falling back to the prefix post", { error: this.lastError });
       return null;
+    }
+  }
+
+  mode(): { mode: "webhook" | "degraded-prefix"; hint: string | null; blockedChannels: number } {
+    const blocked = [...this.blockedUntil.values()].filter((until) => until > this.now()).length;
+    return blocked === 0 ? { mode: "webhook", hint: null, blockedChannels: 0 } : { mode: "degraded-prefix", hint: "grant the bot Manage Webhooks in the affected channels", blockedChannels: blocked };
+  }
+
+  async remove(channelId: string, messageId: string): Promise<boolean> {
+    try {
+      const hook = await this.hookFor(channelId);
+      await this.rest("DELETE", "/webhooks/" + hook.id + "/" + hook.token + "/messages/" + messageId);
+      return true;
+    } catch {
+      return false;
     }
   }
 

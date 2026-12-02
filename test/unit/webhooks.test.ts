@@ -23,8 +23,9 @@ test("username rules: control characters cleaned, 80 characters, empty and disco
   assert.equal(webhookUsername("  Ann\u0007  Lee "), "Ann Lee");
   assert.equal(webhookUsername("x".repeat(120))?.length, 80);
   assert.equal(webhookUsername("   "), null);
-  assert.equal(webhookUsername("Discord bridge"), null);
-  assert.equal(webhookUsername("my CLYDE bot"), null);
+  assert.equal(webhookUsername("Discord bridge"), "Disc0rd bridge");
+  assert.equal(webhookUsername("my CLYDE bot"), "my C1YDE bot");
+  assert.equal(webhookUsername("antidiscord clyde"), "antidisc0rd c1yde");
 });
 
 test("picture rules: https only, bounded, no whitespace", () => {
@@ -90,7 +91,7 @@ test("a failing post returns null for the prefix fallback, blocks the channel fo
 
 test("a refused username falls back without calling Discord", async () => {
   const { sender, calls } = rig([]);
-  assert.equal(await sender.post("1", { username: "Discord bridge", avatarUrl: "", content: "x" }), null);
+  assert.equal(await sender.post("1", { username: " \u0007 ", avatarUrl: "", content: "x" }), null);
   assert.equal(calls.length, 0);
   assert.equal(sender.fallbacks, 1);
 });

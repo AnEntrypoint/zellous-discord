@@ -1,0 +1,173 @@
+import { finalizeEvent, verifyEvent, type Event } from "nostr-tools/pure";
+import type { Config } from "../config.js";
+import { bridgeSecretKey, ownerHex, publicKeyHex } from "../identity.js";
+import type { Logger } from "../logger.js";
+import type { BridgeEchoStore } from "../sync/echo.js";
+import type { DiscordReaction, MessageRecord, ZellousReaction } from "../types.js";
+import type { WirePool } from "../wireweave-types.js";
+import type { MessageLinks, MessageLink } from "./links.js";
+import { confirmedPublish } from "./publish-confirm.js";
+import { reactionForZellous, replyPrefix } from "./render.js";
+import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent } from "./source.js";
+
+const PROFILE_REPEAT_MS = 30 * 60 * 1000;
+const WATCH_LIMIT = 400;
+const WATCH_DEBOUNCE_MS = 3000;
+const FAILURE_MARK = "⚠️";
+
+export interface ZellousSideHandlers {
+  reaction(reaction: ZellousReaction, createdAt: number): void;
+  deletion(link: MessageLink, eventId: string, createdAt: number): void;
+}
+
+export class ZellousWriter {
+  private readonly publishedProfiles = new Map<string, { key: string; at: number }>();
+  edits = 0;
+  deletes = 0;
+  reactionsSent = 0;
+
+  constructor(private readonly config: Config, private readonly serverId: string, private readonly pool: WirePool, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks, private readonly logger: Logger) {}
+
+  private keyFor(userId: string): Uint8Array {
+    return discordMessageKey(this.config, userId);
+  }
+
+  private send(event: Event): void {
+    this.echo.rememberZellous(String(event.id));
+    this.pool.publish(event);
+  }
+
+  private deletion(secretKey: Uint8Array, targetId: string): Event {
+    return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", targetId], ["t", BRIDGE_TAG]], content: "deleted" }, secretKey);
+  }
+
+  publishProfile(userId: string, username: string, avatarUrl: string | null): void {
+    const key = username + "|" + String(avatarUrl ?? "");
+    const last = this.publishedProfiles.get(userId);
+    if (last && last.key === key && Date.now() - last.at < PROFILE_REPEAT_MS) return;
+    this.publishedProfiles.set(userId, { key, at: Date.now() });
+    this.pool.publish(discordProfileEvent(this.keyFor(userId), username, avatarUrl));
+  }
+
+  async message(message: MessageRecord, correction: boolean): Promise<void> {
+    const discordId = String(message.discordId ?? "");
+    const channelId = message.roomId.replace("room-", "");
+    const existing = discordId ? this.links.byDiscord(discordId) : null;
+    if (existing && (existing.origin !== "discord" || !correction || existing.text === message.content)) return;
+    const username = message.author.displayName || message.author.sourceUserId;
+    const userId = message.author.sourceUserId || username;
+    const secretKey = this.keyFor(userId);
+    const extra: string[][] = message.author.bridgePubkey ? [["p", message.author.bridgePubkey]] : [];
+    let content = correction ? message.content + " (edited)" : message.content;
+    if (message.replyTo) {
+      const parent = this.links.byDiscord(message.replyTo);
+      if (parent) extra.push(["e", parent.zellousId, "", "reply"]);
+      else content = replyPrefix(message.replyContext?.name ?? "", message.replyContext?.text ?? "") + "\n" + content;
+    }
+    const media = message.attachments[0];
+    if (media?.url && /^(image|video|audio)\//.test(media.mime)) extra.push(["imeta", "url " + media.url, "m " + media.mime, ...(media.size ? ["size " + String(media.size)] : [])]);
+    if (correction) extra.push(["t", "bridge-correction"]);
+    const createdAt = Math.floor((existing ? existing.createdAt : Date.now()) / 1000);
+    const signed = bridgedMessageEvent(secretKey, channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, createdAt);
+    const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: createdAt * 1000 };
+    this.echo.rememberZellous(signed.id);
+    if (existing) this.links.replace(existing.zellousId, link);
+    else this.links.add(link);
+    this.publishProfile(userId, username, message.author.avatarUrl);
+    if (!await confirmedPublish(this.pool, signed)) {
+      this.links.remove(signed.id);
+      if (existing) this.links.add(existing);
+      throw new Error("no relay accepted the bridged message");
+    }
+    if (existing) {
+      this.edits += 1;
+      this.send(this.deletion(secretKey, existing.zellousId));
+    }
+  }
+
+  discordDeleted(discordId: string): void {
+    const link = this.links.byDiscord(discordId);
+    if (!link || link.discordIds[0] !== discordId) return;
+    let secretKey: Uint8Array;
+    if (link.origin === "discord" && link.discordUserId) secretKey = this.keyFor(link.discordUserId);
+    else {
+      secretKey = bridgeSecretKey(this.config);
+      if (publicKeyHex(secretKey) !== ownerHex(this.config)) return;
+    }
+    this.links.remove(link.zellousId);
+    this.deletes += 1;
+    this.send(this.deletion(secretKey, link.zellousId));
+  }
+
+  reaction(reaction: DiscordReaction): void {
+    const link = this.links.byDiscord(reaction.discordId);
+    if (!link) return;
+    const mapped = reactionForZellous(reaction.emoji);
+    if (!mapped) return;
+    const secretKey = this.keyFor(reaction.userId);
+    const emoji = reaction.emoji.id ? reaction.emoji.name + ":" + reaction.emoji.id : reaction.emoji.name;
+    const previous = this.links.findReactions((item) => item.origin === "discord" && item.discordUserId === reaction.userId && item.discordId === reaction.discordId && item.emoji === emoji);
+    if (reaction.removed) {
+      for (const item of previous) { this.links.removeReaction(item.eventId); this.send(this.deletion(secretKey, item.eventId)); }
+      return;
+    }
+    if (previous.length > 0) return;
+    const signed = finalizeEvent({ kind: 7, created_at: Math.floor(Date.now() / 1000), tags: [["e", link.zellousId], ["k", "42"], ["p", link.authorPubkey], ["t", BRIDGE_TAG], ...mapped.tags], content: mapped.content }, secretKey);
+    this.links.addReaction({ eventId: signed.id, zellousId: link.zellousId, discordId: reaction.discordId, channelId: link.channelId, emoji, origin: "discord", pubkey: signed.pubkey, discordUserId: reaction.userId });
+    if (reaction.name) this.publishProfile(reaction.userId, reaction.name, reaction.avatarUrl);
+    this.reactionsSent += 1;
+    this.send(signed);
+  }
+
+  markFailed(zellousId: string, authorPubkey: string): void {
+    this.send(finalizeEvent({ kind: 7, created_at: Math.floor(Date.now() / 1000), tags: [["e", zellousId], ["k", "42"], ["p", authorPubkey], ["t", BRIDGE_TAG]], content: FAILURE_MARK }, bridgeSecretKey(this.config)));
+  }
+
+  watch(handlers: ZellousSideHandlers): () => void {
+    const subId = "zdb-side-" + this.serverId;
+    const since = Math.floor(Date.now() / 1000) - 120;
+    let watched = "";
+    let timer: NodeJS.Timeout | null = null;
+    const observe = (event: Event) => {
+      if (this.echo.isZellous(event.id) || event.tags.some((tag) => tag[0] === "t" && tag[1] === BRIDGE_TAG) || !verifyEvent({ ...event })) return;
+      const targets = event.tags.filter((tag) => tag[0] === "e" && tag[1]).map((tag) => tag[1]);
+      if (event.kind === 7) {
+        const link = this.links.byZellous(targets[targets.length - 1] ?? "");
+        if (link) handlers.reaction({ eventId: event.id, zellousId: link.zellousId, discordId: link.discordIds[0], channelId: link.channelId, content: event.content, tags: event.tags, pubkey: event.pubkey, removed: false }, event.created_at);
+        return;
+      }
+      for (const target of targets) {
+        const link = this.links.byZellous(target);
+        if (link && link.origin === "zellous" && (event.pubkey === link.authorPubkey || event.pubkey === ownerHex(this.config))) handlers.deletion(link, event.id, event.created_at);
+        const reaction = this.links.reaction(target);
+        if (reaction && reaction.origin === "zellous" && reaction.pubkey === event.pubkey) handlers.reaction({ eventId: reaction.eventId, zellousId: reaction.zellousId, discordId: reaction.discordId, channelId: reaction.channelId, content: reaction.emoji, tags: [], pubkey: reaction.pubkey, removed: true }, event.created_at);
+      }
+    };
+    const subscribe = () => {
+      timer = null;
+      const ids = this.links.trackedIds(WATCH_LIMIT);
+      const key = ids.join();
+      if (key === watched) return;
+      watched = key;
+      this.pool.unsubscribe?.(subId);
+      if (ids.length === 0) return;
+      this.pool.subscribe(subId, [{ kinds: [5, 7], "#e": ids, since }], (event: Event) => {
+        try { observe(event); } catch (error) { this.logger.warn("zellous reaction or deletion handling failed", { message: error instanceof Error ? error.message : String(error) }); }
+      });
+    };
+    const stop = this.links.onChange(() => { timer ??= setTimeout(subscribe, WATCH_DEBOUNCE_MS); });
+    subscribe();
+    return () => { stop(); if (timer) clearTimeout(timer); this.pool.unsubscribe?.(subId); };
+  }
+
+  samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
+    const counts = this.links.counts();
+    return [
+      { name: "bridge.edits", value: this.edits, kind: "counter" },
+      { name: "bridge.deletes", value: this.deletes, kind: "counter" },
+      { name: "bridge.reactions_to_zellous", value: this.reactionsSent, kind: "counter" },
+      { name: "bridge.message_links", value: counts.messages, kind: "gauge" },
+      { name: "bridge.reaction_links", value: counts.reactions, kind: "gauge" }
+    ];
+  }
+}

@@ -112,6 +112,32 @@ export interface ReactionRecord {
   removedAt: number | null;
 }
 
+export interface ReplyContext {
+  name: string;
+  text: string;
+}
+
+export interface DiscordReaction {
+  discordId: string;
+  channelId: string;
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+  emoji: { name: string; id: string | null; animated: boolean };
+  removed: boolean;
+}
+
+export interface ZellousReaction {
+  eventId: string;
+  zellousId: string;
+  discordId: string;
+  channelId: string;
+  content: string;
+  tags: string[][];
+  pubkey: string;
+  removed: boolean;
+}
+
 export interface MessageRecord {
   messageId: string;
   discordId: string | null;
@@ -130,6 +156,7 @@ export interface MessageRecord {
   correctionOf: string | null;
   deleted: boolean;
   contentVersion: number;
+  replyContext?: ReplyContext | null;
 }
 
 export interface PresenceRecord {
@@ -284,6 +311,7 @@ export interface BridgeAdapter {
   snapshot(): Promise<AdapterSnapshot>;
   apply(event: CanonicalEvent): Promise<ApplyResult>;
   subscribe(handler: (event: CanonicalEvent) => Promise<void>): Promise<() => Promise<void>>;
+  reportFailure?(event: CanonicalEvent): Promise<void>
   close(): Promise<void>;
 }
 

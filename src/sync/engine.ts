@@ -65,6 +65,10 @@ export class SyncEngine {
       this.logger.error("target apply degraded", { operation: event.operation, target: target.source, message: error instanceof Error ? error.message : String(error) });
       result = { ok: false, sourceId: translated.sourceId, version: event.version, suppressed: false };
     }
+    if (!result.ok && event.operation.startsWith("message.") && event.operation !== "message.typing") {
+      const source = origin === "discord" ? this.discord : this.zellous;
+      try { await source.reportFailure?.(event); } catch (error) { this.logger.warn("author failure notice failed", { operation: event.operation, message: error instanceof Error ? error.message : String(error) }); }
+    }
     this.suppression.suppress(event.eventId, target.source, translated.sourceId);
     const room = translated.payload.room as RoomRecord | undefined;
     if (room) this.mapping.upsertRoom(room, "bridge");
