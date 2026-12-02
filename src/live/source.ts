@@ -110,8 +110,10 @@ export function discordMessagePubkey(config: Config, userId: string): string {
   return publicKeyHex(discordMessageKey(config, userId));
 }
 
+export const BRIDGED_ABOUT = "Discord member, shown here through the bridge. Direct messages to this profile are not delivered: write in a bridged channel.";
+
 export function discordProfileEvent(secretKey: Uint8Array, username: string, avatarUrl: string | null = null): Event {
-  const body: Record<string, string> = { name: username, display_name: username };
+  const body: Record<string, string> = { name: username, display_name: username, about: BRIDGED_ABOUT };
   if (avatarUrl && avatarUrl.startsWith("https://")) body.picture = avatarUrl;
   return finalizeEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify(body) }, secretKey);
 }

@@ -22,3 +22,18 @@ test("a stalled backlog never holds back a live message, and each lane keeps its
   assert.deepEqual(drained, [3]);
   assert.equal(failures.length, 1);
 });
+
+test("a slow live message holds back its own channel only", async () => {
+  const lanes = new InboundLanes(0, () => undefined);
+  const order: string[] = [];
+  let release = (): void => undefined;
+  const slow = new Promise<void>((resolve) => { release = resolve; });
+  lanes.push(1, async () => { await slow; order.push("a1"); }, "a");
+  lanes.push(2, async () => { order.push("a2"); }, "a");
+  lanes.push(3, async () => { order.push("b1"); }, "b");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(order, ["b1"]);
+  release();
+  await lanes.idle();
+  assert.deepEqual(order, ["b1", "a1", "a2"]);
+});

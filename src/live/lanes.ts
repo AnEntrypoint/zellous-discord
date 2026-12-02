@@ -1,5 +1,5 @@
 export class InboundLanes {
-  private live: Promise<void> = Promise.resolve();
+  private readonly live = new Map<string, Promise<void>>();
   private backlog: Promise<void> = Promise.resolve();
   private waiting = 0;
   private handled = 0;
@@ -7,9 +7,9 @@ export class InboundLanes {
 
   constructor(private readonly since: number, private readonly failed: (error: unknown) => void, private readonly drained: (count: number, ms: number) => void = () => undefined, private readonly now: () => number = Date.now) {}
 
-  push(createdAt: number, task: () => Promise<void>): void {
+  push(createdAt: number, task: () => Promise<void>, channel = ""): void {
     if (createdAt >= this.since) {
-      this.live = this.live.then(task).catch(this.failed);
+      this.live.set(channel, (this.live.get(channel) ?? Promise.resolve()).then(task).catch(this.failed));
       return;
     }
     if (this.waiting === 0) { this.openedAt = this.now(); this.handled = 0; }
@@ -22,6 +22,6 @@ export class InboundLanes {
   }
 
   async idle(): Promise<void> {
-    await Promise.all([this.live, this.backlog]);
+    await Promise.all([...this.live.values(), this.backlog]);
   }
 }
