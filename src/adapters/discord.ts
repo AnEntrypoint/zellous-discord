@@ -3,6 +3,7 @@ import { bridgeSecretKey, publicKeyHex } from "../identity.js";
 import type { GatewayState } from "../connectivity.js";
 import { ActivityType, Client, Events, GatewayIntentBits, Partials, type PartialUser, type User, type AnyThreadChannel, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
 import { createHash, randomBytes } from "node:crypto";
+import { join } from "node:path";
 import { createCanonicalEvent } from "../canonical.js";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
@@ -10,6 +11,7 @@ import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresence
 import { discordRequestWithToken } from "../discord-rest.js";
 import { discordChannelId, discordMessagePubkey, visibleDiscordContent } from "../live/source.js";
 import { WebhookSender } from "../live/webhooks.js";
+import { DowntimeCatchUp } from "../live/catchup.js";
 import type { DiscordTypist } from "../live/typing.js";
 import { hintFromGatewayMessage, profileFromParts, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
 import type { MappingStore } from "../mapping.js";
@@ -86,6 +88,8 @@ export class DiscordAdapter implements BridgeAdapter {
   interactionHandler: ((interaction: Interaction) => Promise<void>) | null = null;
   voiceStateHandler: ((state: GuestVoiceState) => void) | null = null;
   private typingListener: ((typist: DiscordTypist) => void) | null = null;
+  private catchUp: DowntimeCatchUp | null = null;
+  private aliveTimer: NodeJS.Timeout | null = null;
   readonly webhooks: WebhookSender | null;
   private recoveringSince: number | null = null;
   private rebuilding = false;
@@ -105,6 +109,7 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   constructor(private readonly config: Config, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
+    this.catchUp = process.env.ZDBRIDGE_PROBE === "1" || process.env.ZDBRIDGE_MOCK === "1" ? null : new DowntimeCatchUp(join(config.bridgeStateDir, "discord-alive.json"));
     this.webhooks = config.discordWebhooks ? new WebhookSender((method, path, body) => discordRequest(config, method, path, body), logger) : null;
     this.members = new MemberDirectory(config.discordGuildId, async (after) => await discordRequest(config, "GET", "/guilds/" + config.discordGuildId + "/members?limit=1000&after=" + after) as DiscordMemberBody[], (userId) => discordMessagePubkey(config, userId), (message) => logger.warn("discord member list unavailable, Zellous @names stay plain text", { message }));
     this.profiles = new ProfileResolver(config, async (userId) => {
@@ -292,6 +297,7 @@ export class DiscordAdapter implements BridgeAdapter {
     return async () => {
       if (this.watchdog) { clearInterval(this.watchdog); this.watchdog = null; }
       this.handler = null;
+      if (this.aliveTimer) { clearInterval(this.aliveTimer); this.aliveTimer = null; }
       await this.client?.destroy();
       this.client = null;
     };
@@ -311,6 +317,7 @@ export class DiscordAdapter implements BridgeAdapter {
       ready = true;
       this.lastReadyAt = Date.now();
       this.recoveringSince = null;
+      this.recoverMissed(client, publish);
       const known = client.guilds.cache.get(this.config.discordGuildId)?.presences.cache;
       setTimeout(() => { void (async () => { for (const presence of customStatusHolders([...(known?.values() ?? [])] as unknown as CustomHolder[])) await publish(this.presenceEvent(presence as unknown as Presence)); })(); }, 30000).unref();
     });
@@ -543,6 +550,31 @@ export class DiscordAdapter implements BridgeAdapter {
     const author: ActorRef = { source: this.source, sourceUserId: "bridge", bridgePubkey: null, displayName: "bridge", avatarUrl: null };
     const record: MessageRecord = { messageId: "message-" + id, discordId: id, zellousEventId: null, roomId: "room-" + channelId, author, content: "", createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: true, contentVersion: 2 };
     return createCanonicalEvent({ schemaVersion: 1, source: this.source, sourceId: id, operation: "message.delete", version: stableDiscordVersion(id), occurredAt: Date.now(), actor: author, room: null, payload: { message: record }, suppressionKey: null, tracing: [this.source] });
+  }
+
+  private recoverMissed(client: Client, publish: (event: CanonicalEvent) => Promise<void>): void {
+    const catchUp = this.catchUp;
+    if (!catchUp) return;
+    const stopped = catchUp.lastAlive();
+    if (this.aliveTimer) clearInterval(this.aliveTimer);
+    const alive = (): void => { if (client.isReady() && this.recoveringSince === null) catchUp.mark(); };
+    const settle = (): void => { this.aliveTimer = setInterval(alive, 3000); this.aliveTimer.unref(); alive(); };
+    void catchUp.run(stopped, {
+      channels: async () => (await this.textChannelIds()).filter((id) => this.mapping?.getRoomByDiscordId(id)),
+      after: async (channelId, messageId) => {
+        const channel = await client.channels.fetch(channelId) as unknown as { messages: { fetch(options: { after: string; limit: number }): Promise<Map<string, GatewayMessageLike & { id: string }>> } };
+        return [...(await channel.messages.fetch({ after: messageId, limit: 100 })).values()].reverse();
+      },
+      known: (messageId) => this.links.byDiscord(messageId) !== null,
+      deliver: (message) => this.publishGatewayMessage(message, "message.create", publish),
+      failed: (channelId, message) => this.logger.warn("missed messages not read", { channelId, message: message.slice(0, 160) })
+    }).then((count) => { if (stopped !== null) this.logger.info("missed discord messages checked", { recovered: count, downSeconds: Math.round((Date.now() - stopped) / 1000) }); })
+      .catch((error: unknown) => this.logger.warn("missed message recovery failed", { message: error instanceof Error ? error.message : String(error) }))
+      .finally(settle);
+  }
+
+  samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
+    return [{ name: "bridge.missed_messages_recovered", value: this.catchUp?.recovered ?? 0, kind: "counter" }];
   }
 
   onTyping(listener: (typist: DiscordTypist) => void): void {

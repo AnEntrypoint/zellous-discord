@@ -247,6 +247,7 @@ export class BridgeService {
       ...(this.sb ? this.sb.samples() : []),
       ...(this.feedback ? this.feedback.samples() : []),
       ...(this.typing ? this.typing.samples() : []),
+      ...(this.discord instanceof DiscordAdapter ? this.discord.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
       ...(this.audio ? this.audio.samples() : []),
