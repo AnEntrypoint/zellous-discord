@@ -1,4 +1,5 @@
 import { publishGate } from "./publish-gate.js";
+import { relayBlocks, type BlockablePool } from "./relay-blocks.js";
 import { SharedBudget } from "./shared-budget.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -153,6 +154,8 @@ export function createNodeWireweave(config: Config, options: NodeWireweaveOption
   ww.auth.importKey(Buffer.from(secretKey).toString("hex"));
   ww.pool.autoRotate = false;
   (ww.pool as unknown as { outbox: unknown }).outbox = null;
+  relayBlocks.persistTo(join(config.bridgeStateDir, "relay-blocks.json"));
+  relayBlocks.attach(ww.pool as unknown as BlockablePool);
   publishGate.configure({ burst: config.relayPublishBurst, perMinute: config.relayPublishPerMinute });
   publishGate.useShared(new SharedBudget(undefined, config.relayIpBudgetPerMinute));
   if (process.env.ZDBRIDGE_PROBE !== "1" || process.env.RELAY_PUBLISH_GATE !== "off") publishGate.attach(ww.pool);

@@ -1,4 +1,5 @@
 import { relayStateFrom, type RelayState } from "../connectivity.js";
+import { relayBlocks, type RelayBlock } from "../relay-blocks.js";
 import { BRIDGE_RELAY_QUORUM } from "../config.js";
 import { Metrics } from "../observability.js";
 import type { Event, Filter } from "nostr-tools";
@@ -52,6 +53,7 @@ export class NostrAdapter implements BridgeAdapter {
         this.logger.warn(outcome === "recovered" ? "zellous name found only on the second lookup" : "zellous author has no name on any relay", { pubkey: pubkey.slice(0, 12), relays: relayRequestState(namePool.relays) });
       }
     });
+    relayBlocks.onChange = (change, block) => this.logger.warn(change === "cleared" ? "relay accepts publishes again" : "relay refused a publish, backing off", { url: block.url, kind: block.kind, level: block.level, until: new Date(block.until).toISOString(), reason: block.reason });
     this.ww.pool.addEventListener("publish-status", (event) => this.countPublish(event.detail));
     this.ww.pool.addEventListener("rate-limited", () => this.metrics.increment("relay.publish.rate_limited"));
     this.ww.channels.load(this.serverId, () => {});
@@ -60,9 +62,9 @@ export class NostrAdapter implements BridgeAdapter {
 
   metrics: Metrics = new Metrics();
 
-  relayState(): RelayState & { requests: Array<Record<string, unknown>>; lookupRequests: Array<Record<string, unknown>> } {
+  relayState(): RelayState & { requests: Array<Record<string, unknown>>; lookupRequests: Array<Record<string, unknown>>; refusals: RelayBlock[] } {
     const pool = this.ww.pool;
-    return { requests: relayRequestState(pool.relays as unknown as Map<string, unknown>), lookupRequests: relayRequestState(this.nameRelays.relays as unknown as Map<string, unknown>), ...relayStateFrom(this.config.nostrRelays, pool.urls ?? [], (url) => pool.relays?.get(url)?.ws?.readyState, BRIDGE_RELAY_QUORUM) };
+    return { requests: relayRequestState(pool.relays as unknown as Map<string, unknown>), lookupRequests: relayRequestState(this.nameRelays.relays as unknown as Map<string, unknown>), ...relayStateFrom(this.config.nostrRelays, pool.urls ?? [], (url) => pool.relays?.get(url)?.ws?.readyState, BRIDGE_RELAY_QUORUM, relayBlocks.urls()), refusals: relayBlocks.list() };
   }
 
   private countPublish(detail: unknown): void {
