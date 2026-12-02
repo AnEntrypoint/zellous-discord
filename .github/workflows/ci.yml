@@ -20,7 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t zdb-ci .
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: zdb-ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
       - name: image holds no secrets or state and runs unprivileged
         run: |
           docker run --rm --entrypoint sh zdb-ci -c 'test "$(id -u)" != 0 && ! test -e /app/.env && ! test -e /app/data/bridge-ledger.jsonl && test -f /app/dist/cli.js && ! test -d /app/test && ! test -d /app/docs'
