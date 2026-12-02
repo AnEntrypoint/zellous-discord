@@ -17,6 +17,7 @@ export interface WebhookPost {
   avatarUrl: string;
   content: string;
   mentionUsers?: string[];
+  threadId?: string;
 }
 
 export function webhookUsername(name: string): string | null {
@@ -70,7 +71,7 @@ export class WebhookSender {
       const hook = await this.hookFor(channelId);
       const body: Record<string, unknown> = { content: post.content, username, allowed_mentions: { parse: [], ...(post.mentionUsers?.length ? { users: post.mentionUsers } : {}) } };
       if (post.avatarUrl) body.avatar_url = post.avatarUrl;
-      const created = (await this.rest("POST", "/webhooks/" + hook.id + "/" + hook.token + "?wait=true", body)) as { id?: string } | null;
+      const created = (await this.rest("POST", "/webhooks/" + hook.id + "/" + hook.token + "?wait=true" + (post.threadId ? "&thread_id=" + post.threadId : ""), body)) as { id?: string } | null;
       this.sent += 1;
       return created?.id ? String(created.id) : "";
     } catch (error) {
@@ -95,20 +96,20 @@ export class WebhookSender {
     return blocked === 0 ? { mode: "webhook", hint: null, blockedChannels: 0 } : { mode: "degraded-prefix", hint: "grant the bot Manage Webhooks in the affected channels", blockedChannels: blocked };
   }
 
-  async edit(channelId: string, messageId: string, content: string, mentionUsers: string[] = []): Promise<boolean> {
+  async edit(channelId: string, messageId: string, content: string, mentionUsers: string[] = [], threadId?: string): Promise<boolean> {
     try {
       const hook = await this.hookFor(channelId);
-      await this.rest("PATCH", "/webhooks/" + hook.id + "/" + hook.token + "/messages/" + messageId, { content, allowed_mentions: { parse: [], ...(mentionUsers.length ? { users: mentionUsers } : {}) } });
+      await this.rest("PATCH", "/webhooks/" + hook.id + "/" + hook.token + "/messages/" + messageId + (threadId ? "?thread_id=" + threadId : ""), { content, allowed_mentions: { parse: [], ...(mentionUsers.length ? { users: mentionUsers } : {}) } });
       return true;
     } catch {
       return false;
     }
   }
 
-  async remove(channelId: string, messageId: string): Promise<boolean> {
+  async remove(channelId: string, messageId: string, threadId?: string): Promise<boolean> {
     try {
       const hook = await this.hookFor(channelId);
-      await this.rest("DELETE", "/webhooks/" + hook.id + "/" + hook.token + "/messages/" + messageId);
+      await this.rest("DELETE", "/webhooks/" + hook.id + "/" + hook.token + "/messages/" + messageId + (threadId ? "?thread_id=" + threadId : ""));
       return true;
     } catch {
       return false;

@@ -13,6 +13,7 @@ export interface MessageLink {
   text: string;
   createdAt: number;
   rootId?: string;
+  threadId?: string;
   editedAt?: number;
 }
 

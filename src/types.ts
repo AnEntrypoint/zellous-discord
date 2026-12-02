@@ -166,6 +166,7 @@ export interface MessageRecord {
   mentionRefs?: MentionRef[]
   mentionTags?: { pubkey: string; name: string }[]
   editOf?: string | null;
+  threadId?: string | null;
 }
 
 export interface PresenceRecord {

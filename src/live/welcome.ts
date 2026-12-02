@@ -8,7 +8,8 @@ export const WELCOME_TEXT = [
   WELCOME_HEADING,
   "Both ways: messages, replies, edits, deletes, reactions, images and file links, and @mentions. People writing from Zellous show here under their own name.",
   "From Discord only: pins and new or archived threads show in Zellous as a short notice, and stickers as a link.",
-  "Not carried: direct messages, what is said inside a thread of this channel, and polls.",
+  "Threads: public threads cross to Zellous in this channel, marked 🧵 with a link back, and a Zellous reply goes into the thread. Private and locked threads stay in Discord.",
+  "Not carried: direct messages and polls.",
   "Voice: join a voice channel and the bridge joins and connects it to the Zellous voice room of the same name, one voice channel at a time.",
   "Soundboard and radio: `/sb help` and `/radio status`."
 ].join("\n");
