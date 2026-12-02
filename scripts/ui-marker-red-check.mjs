@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { friendlyGuestName } from "../dist/live/names.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { channelHash } from "../dist/nostr.js";
 import { findSecretPattern } from "../dist/redaction.js";
-import { channelRoot, liveClientAuthor, visibleDiscordContent } from "../dist/live/source.js";
+import { channelRoot, visibleDiscordContent } from "../dist/live/source.js";
 import { scratchRoot } from "./lib/env.mjs";
 
 const ownerHex = "988af764450d7128e20e8d31004efb717fd10abfd79e57224465863d81468711";
@@ -64,7 +65,7 @@ function assertResult(result) {
     assert.equal(String(channel.uiEventId).length, 64, "missing live UI event ID");
     assert.ok(/^[0-9a-f]{64}$/.test(String(channel.uiPubkey)), "missing live UI pubkey");
     assert.notEqual(String(channel.uiPubkey), ownerHex, "relay event was signed by the synthetic owner-key witness");
-    assert.equal(channel.username, liveClientAuthor(String(channel.uiPubkey)), "wrong live UI author");
+    assert.equal(channel.username, friendlyGuestName(String(channel.uiPubkey)), "wrong live UI author");
     assert.equal(channel.discordContent, visibleDiscordContent(channel.username, channel.marker), "wrong visible attribution");
     assert.equal(channel.ownCount, 1, "marker missing or duplicated in its Discord channel");
     assert.equal(channel.wrongChannelCount, 0, "wrong-channel marker");
@@ -92,7 +93,7 @@ function selfTest() {
   const nl = String.fromCharCode(10);
   const channel = function(name, id) {
     const marker = markers[name];
-    const username = liveClientAuthor(pubkey);
+    const username = friendlyGuestName(pubkey);
     return { name, channelId: id, root: channelRoot(serverId, id), marker, uiEventId: "a".repeat(64), uiPubkey: pubkey, username, discordMessageId: "message-" + name, discordContent: visibleDiscordContent(username, marker), ownCount: 1, wrongChannelCount: 0, relayCount: 1, relayRoot: channelRoot(serverId, id), syntheticTagCount: 0, activeChannelId: "room-" + id, placeholder: "Message #" + name, domVisible: true, typedInDom: true, pressedEnter: true };
   };
   const firstBody = ["eval=join", "wait=1500", "eval=cacheName", "eval=channelClick(\"inference\")", "wait=2500", "eval=focusInput", "type=" + markers.inference, "press=Enter", "wait=3500", "eval=capture", "screenshot=ui-discover.png"].join(nl);
