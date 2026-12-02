@@ -13,14 +13,15 @@ function judge(result) {
   assert.ok(/having trouble/.test(result.notices[0]) && /working again/.test(result.notices[1]), "notices are wrong or out of order");
   assert.ok(result.welcomePinned && result.welcomePosts === 1, "the welcome was not pinned exactly once");
   assert.ok(result.customMapped >= 0 && result.zellousLeaks === 0, "a notice or welcome crossed to Zellous");
+  assert.ok(result.failureMarked, "a failed bridging did not put the warning mark on the author message");
   assert.equal(result.left, 0, "test messages were left behind");
 }
 
-const good = { presence: "3:Zellous, /sb help", statusLogged: true, statusCleared: true, notices: ["having trouble", "working again"], welcomePinned: true, welcomePosts: 1, customMapped: 0, zellousLeaks: 0, left: 0 };
+const good = { presence: "3:Zellous, /sb help", statusLogged: true, statusCleared: true, notices: ["having trouble", "working again"], welcomePinned: true, welcomePosts: 1, customMapped: 0, zellousLeaks: 0, failureMarked: true, left: 0 };
 
 if (process.argv.includes("--self-test")) {
   judge(good);
-  for (const bad of [{ presence: "" }, { statusCleared: false }, { notices: ["having trouble"] }, { welcomePosts: 2 }, { zellousLeaks: 1 }, { left: 1 }]) assert.throws(() => judge({ ...good, ...bad }));
+  for (const bad of [{ failureMarked: false }, { presence: "" }, { statusCleared: false }, { notices: ["having trouble"] }, { welcomePosts: 2 }, { zellousLeaks: 1 }, { left: 1 }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("COMFORTS_WITNESS_SELF_TEST_PASS");
   process.exit(0);
 }
@@ -34,6 +35,9 @@ const { channelRoot } = await import("../dist/live/source.js");
 const { VoiceFeedback, voiceStatusText } = await import("../dist/voice/feedback.js");
 const { Welcome, WELCOME_TEXT } = await import("../dist/live/welcome.js");
 const { customStatusText } = await import("../dist/mappers.js");
+const { DiscordAdapter } = await import("../dist/adapters/discord.js");
+const { BridgeEchoStore } = await import("../dist/sync/echo.js");
+const { MessageLinks } = await import("../dist/live/links.js");
 const { createDiscordRequest, sleep } = await import("./discord-rest.mjs");
 
 useWebSocketImplementation(globalThis.WebSocket);
@@ -94,6 +98,15 @@ async function welcome() {
   return { welcomePinned: pins.some((message) => message.content.includes(label)), welcomePosts: first.posted + second.posted };
 }
 
+async function failureMark() {
+  const adapter = new DiscordAdapter(config, { info: () => undefined, warn: () => undefined, error: () => undefined, child: () => undefined }, {}, new BridgeEchoStore(dir), new MessageLinks(null));
+  const id = await post(TEXT_CHANNEL, "a bridging failure mark follows");
+  await adapter.reportFailure({ payload: { message: { discordId: id, roomId: "room-" + TEXT_CHANNEL } } });
+  await sleep(2000);
+  const message = await rest("GET", "/channels/" + TEXT_CHANNEL + "/messages/" + id);
+  return { failureMarked: Boolean(message.reactions?.some((entry) => entry.me && entry.emoji.name.startsWith("\u26a0"))) };
+}
+
 async function leaks() {
   await sleep(12000);
   const pool = new SimplePool();
@@ -121,7 +134,7 @@ async function cleanup() {
 
 let result = {};
 try {
-  result = { ...await presence(), ...await status(), ...await notices(), ...await welcome() };
+  result = { ...await presence(), ...await status(), ...await notices(), ...await welcome(), ...await failureMark() };
   result.zellousLeaks = await leaks();
 } catch (error) {
   console.error("COMFORTS_WITNESS_FAIL " + (error instanceof Error ? error.message : String(error)));

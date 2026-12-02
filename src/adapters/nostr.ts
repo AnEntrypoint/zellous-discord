@@ -72,6 +72,10 @@ export class NostrAdapter implements BridgeAdapter {
     }
   }
 
+  get sidePool(): WirePool {
+    return this.nameRelays as unknown as WirePool;
+  }
+
   get pool(): WirePool {
     return this.ww.pool;
   }

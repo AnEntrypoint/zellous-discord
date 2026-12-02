@@ -286,12 +286,13 @@ First run under cron at 23:57:02Z: data/watchdog.json written at mode 600 with f
 
 Decision (owner, 2026-11-30): alerts go to GitHub issues on AnEntrypoint/zellous-discord; GitHub notifies the repository owner, so there is no new destination or credential. The host uses the GitHub CLI login that already exists for this repository (account lanmower, config at /config/.gmweb/cache/.config/gh, which cron reaches through GH_CONFIG_DIR); nothing was added to disk.
 
-scripts/alert-issues.mjs runs once a minute from cron and reads four conditions, each mapped to one alert kind and one open issue:
+scripts/alert-issues.mjs runs once a minute from cron and reads five conditions, each mapped to one alert kind and one open issue:
 
 | Kind (label alert:<kind>) | Condition | Source |
 |---|---|---|
 | relays-below-quorum | the service's relays_below_quorum alert (fewer than 3 open relays for a minute) | /health alerts |
 | gateway-down | the service's discord_gateway_down alert (gateway recovering or down for a minute) | /health alerts |
+| slash-commands-unregistered | /sb and /radio could not be registered on the guild at startup (sb_commands_unregistered) | /health alerts and soundboard.registration |
 | watchdog-cap | the watchdog hit its restart cap (circuitOpenAt set) | data/watchdog.json, last line of /config/logs/zdb-watchdog-alert.log |
 | backup-failed | the last backup run failed, none is recorded, or it is older than 36 hours | backups/last-run.json |
 | pin-drift | live Pages serves a different wireweave commit than LIVE_WIREWEAVE_PIN | the pin-drift workflow (every 4 hours, GitHub-side) |
@@ -445,7 +446,7 @@ The pairing of the two copies of each message is kept in data/message-links.json
 | A short notice in the voice channel chat | after 15 s without a working bridge while a Discord person is there, once; a recovery line 5 s after it works again; at most one failure line per 5 minutes per channel; neither crosses to Zellous | BRIDGE_VOICE_NOTICES, default true |
 | Join and leave chime | two soft notes into both sides of the bridged room | AUDIO_JOIN_CHIME or /audio-settings joinChime, default false |
 | Bot status "Watching Zellous, /sb help" | set at login and kept across reconnects | none |
-| Discord custom status | shown as the Zellous presence text (60 characters, unicode emoji kept) of that person's bridged identity, only for people who have already written or reacted across the bridge; the bridge's own Zellous presence is no longer overwritten by member presence changes | none |
+| Discord custom status | shown as the Zellous presence text (60 characters, unicode emoji kept) of that person's bridged identity, only for people who have already written or reacted across the bridge; statuses already set are sent 30 s after the gateway is ready, later ones as they change; the bridge's own Zellous presence is no longer overwritten by member presence changes | none |
 | Welcome message | one pinned message per bridged text or announcement channel that exists on the guild, explaining what crosses, what does not, /sb and /radio; recorded in data/welcome.json (in the backup) so it is never posted twice, even if someone deletes it; if the record is lost, the bot's existing pin is adopted instead of posting again; checked 60 s after start and hourly, one channel every 3 s; witness npm run welcome:witness (read-only); the pin notice for it stays on Discord (a pin by the bridge bot is only mirrored when the pinned message itself crossed) | BRIDGE_WELCOME, default false, switched on for the live service 2026-12-02 at the owner's request: it writes a permanent pinned message into every bridged text channel |
 
-Metrics zdb_voice_feedback_*. Witness: npm run comforts:witness checks the bot status as Discord reports it, sets and clears a labelled voice channel status (confirmed in the audit log), posts a labelled failure and recovery notice and a labelled welcome into one channel each through the same code, and removes them. It plays nothing. A real voice failure and a person's custom status changing are not produced by it.
+Metrics zdb_voice_feedback_*. Witness: npm run comforts:witness checks the bot status as Discord reports it, sets and clears a labelled voice channel status (confirmed in the audit log), posts a labelled failure and recovery notice and a labelled welcome into one channel each through the same code, puts the bridging-failed warning mark on a labelled message, and removes them. It plays nothing. A real voice failure and a person's custom status changing are not produced by it.

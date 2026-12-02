@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { chimePcm, FAILURE_NOTICE, RECOVERY_NOTICE, VoiceFeedback, type ChannelVoiceState } from "../../src/voice/feedback.js";
 import { Welcome, WELCOME_HEADING, WELCOME_TEXT } from "../../src/live/welcome.js";
 import { quietPin } from "../../src/live/render.js";
-import { customStatusText } from "../../src/mappers.js";
+import { customStatusHolders, customStatusText } from "../../src/mappers.js";
 import { AudioSettings } from "../../src/voice/audio-settings.js";
 
 const state = (extra: Partial<ChannelVoiceState> = {}): ChannelVoiceState => ({ channelId: "c", discordHumans: 1, zellousListeners: 0, joined: true, healthy: true, ...extra });
@@ -96,4 +96,5 @@ test("a Discord custom status becomes the presence text", () => {
   assert.equal(customStatusText([{ type: 0, state: "x" }, { type: 4, state: "gone fishing", emoji: { name: "🎣" } }]), "🎣 gone fishing");
   assert.equal(customStatusText([{ type: 4, state: "x".repeat(90), emoji: { id: "1", name: "custom" } }]).length, 60);
   assert.equal(customStatusText([]), "");
+  assert.equal(customStatusHolders([{ activities: [{ type: 4, state: "x" }] }, { activities: [{ type: 0, state: "y" }] }, {}]).length, 1);
 });

@@ -358,6 +358,12 @@ export function customStatusText(activities: ReadonlyArray<{ type?: number; stat
   return [emoji, custom.state ?? ""].filter(Boolean).join(" ").trim().slice(0, 60);
 }
 
+export type CustomHolder = { activities?: Parameters<typeof customStatusText>[0] };
+
+export function customStatusHolders<T extends CustomHolder>(presences: T[]): T[] {
+  return presences.filter((presence) => customStatusText(presence.activities) !== "");
+}
+
 export function mapDiscordPresenceToPresence(userId: string, status: string, voiceChannelId: string | null, muted: boolean, deafened: boolean, custom: string = ""): PresenceRecord {
   const wireweaveStatuses = ["online", "idle", "dnd", "invisible"];
   const mapped = status === "offline" ? "invisible" : status;

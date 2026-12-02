@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createCanonicalEvent } from "../canonical.js";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
-import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresenceToPresence, customStatusText, mapGatewayMessageToDiscordLike, roomToDiscordCreate, roomToDiscordPatch, stableDiscordVersion, type DiscordChannelLike, type GatewayMessageLike } from "../mappers.js";
+import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresenceToPresence, customStatusHolders, customStatusText, type CustomHolder, mapGatewayMessageToDiscordLike, roomToDiscordCreate, roomToDiscordPatch, stableDiscordVersion, type DiscordChannelLike, type GatewayMessageLike } from "../mappers.js";
 import { discordRequestWithToken } from "../discord-rest.js";
 import { discordChannelId, discordMessagePubkey, visibleDiscordContent } from "../live/source.js";
 import { WebhookSender } from "../live/webhooks.js";
@@ -307,7 +307,13 @@ export class DiscordAdapter implements BridgeAdapter {
       if (!ready) return;
       try { await handler(event); } catch (error) { this.logger.error("discord event degraded", { operation: event.operation, message: error instanceof Error ? error.message : String(error) }); }
     };
-    client.on(Events.ClientReady, () => { ready = true; this.lastReadyAt = Date.now(); this.recoveringSince = null; });
+    client.on(Events.ClientReady, () => {
+      ready = true;
+      this.lastReadyAt = Date.now();
+      this.recoveringSince = null;
+      const known = client.guilds.cache.get(this.config.discordGuildId)?.presences.cache;
+      setTimeout(() => { void (async () => { for (const presence of customStatusHolders([...(known?.values() ?? [])] as unknown as CustomHolder[])) await publish(this.presenceEvent(presence as unknown as Presence)); })(); }, 30000).unref();
+    });
     client.on(Events.ShardDisconnect, () => { this.gatewayDisconnects += 1; this.recoveringSince ??= Date.now(); });
     client.on(Events.ShardReconnecting, () => { this.gatewayReconnecting += 1; this.recoveringSince ??= Date.now(); });
     client.on(Events.ShardResume, () => { this.gatewayResumes += 1; this.recoveringSince = null; });

@@ -21,7 +21,8 @@ export function healthConditions(health) {
   const pick = function(name) { return alerts === null ? null : alerts.includes(name); };
   return [
     { kind: "relays-below-quorum", firing: pick("relays_below_quorum"), title: "Relays below quorum", runbook: "7 and 11", details: { status: health ? health.status : null, relays: health ? health.relays : null } },
-    { kind: "gateway-down", firing: pick("discord_gateway_down"), title: "Discord gateway down", runbook: "11", details: { status: health ? health.status : null, gateway: health ? health.gateway : null } }
+    { kind: "gateway-down", firing: pick("discord_gateway_down"), title: "Discord gateway down", runbook: "11", details: { status: health ? health.status : null, gateway: health ? health.gateway : null } },
+    { kind: "slash-commands-unregistered", firing: pick("sb_commands_unregistered"), title: "Slash commands /sb and /radio are not registered on the guild", runbook: "13 and 16", details: { status: health ? health.status : null, registration: health && health.soundboard ? health.soundboard.registration : null } }
   ];
 }
 
@@ -94,6 +95,7 @@ if (process.argv.includes("--self-test")) {
   must(emptyKindState().issue === null, "empty state");
   must(healthConditions(null).every(function(item) { return item.firing === null; }), "an unreachable service must be unknown, not clear");
   must(healthConditions({ alerts: ["relays_below_quorum"] }).find(function(item) { return item.kind === "relays-below-quorum"; }).firing === true, "relay alert maps");
+  must(healthConditions({ alerts: ["sb_commands_unregistered"] }).find(function(item) { return item.kind === "slash-commands-unregistered"; }).firing === true, "registration alert maps");
   must(healthConditions({ alerts: [] }).every(function(item) { return item.firing === false; }), "no alerts is clear");
   must(watchdogCondition({ circuitOpenAt: 5, capHits: 1, restarts: [1, 2, 3] }, null).firing === true, "open circuit fires");
   must(watchdogCondition({ circuitOpenAt: null, capHits: 0, restarts: [] }, null).firing === false, "closed circuit is clear");
@@ -102,5 +104,5 @@ if (process.argv.includes("--self-test")) {
   must(backupCondition({ ok: true, ageSeconds: 40 * 3600, at: "x" }, null).firing === true, "stale backup fires");
   must(backupCondition({ ok: false, ageSeconds: -1, at: null }, null).firing === true, "no backup fires");
   must(pinDriftCondition("a", "a", false).firing === false && pinDriftCondition("a", "b", false).firing === true && pinDriftCondition(null, "b", false).firing === null, "pin drift states");
-  console.log("ALERT_ISSUES_SELF_TEST_PASS cases=11");
+  console.log("ALERT_ISSUES_SELF_TEST_PASS cases=12");
 } else await main();
