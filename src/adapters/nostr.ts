@@ -14,6 +14,7 @@ import { mapZellousChannelToRoom, roomToZellousChannel, type ZellousChannelLike 
 import { createNodeWireweave } from "../wireweave-node.js";
 import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomRecord, Source } from "../types.js";
 import { voiceBridgePubkey } from "../voice/zellous.js";
+import { zellousThreadRoots, type ThreadCandidate, type ZellousThread } from "../live/zellous-threads.js";
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
 import { join } from "node:path";
 import { ZellousNames } from "../live/names.js";
@@ -91,7 +92,7 @@ export class NostrAdapter implements BridgeAdapter {
       this.ww.channels.addEventListener("updated", done, { once: true });
       this.ww.channels.load(this.serverId, done);
     });
-    const channels = (this.ww.channels.channels ?? []) as ZellousChannelLike[];
+    const channels = ((this.ww.channels.channels ?? []) as Array<ZellousChannelLike & { memberThread?: boolean }>).filter((channel) => !channel.memberThread);
     const rooms = channels.map((channel) => mapZellousChannelToRoom(channel, this.serverId, this.config.discordGuildId));
     return { source: this.source, version: Date.now(), rooms, messages: [], presence: [], profiles: [], voice: [], voiceWorkers: [] };
   }
@@ -139,12 +140,14 @@ export class NostrAdapter implements BridgeAdapter {
     };
     attach(this.ww.channels, "updated", (detail) => this.roomEvent(detail, "room.upsert"));
     const lanes = new InboundLanes(this.startedAt - 60000, (error) => { this.logger.warn("zellous message handling failed", { message: error instanceof Error ? error.message : String(error) }); }, (count, ms) => { this.logger.info("zellous message backlog handled", { count, ms }); });
-    this.sidePool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: Event) => {
+    const receive = (event: Event): void => {
       const createdAt = Number(event.created_at ?? 0) * 1000;
       const channel = (event.tags ?? []).find((tag: string[]) => tag[0] === "e")?.[1] ?? "";
       if (createdAt >= this.startedAt - 60000 && !this.links.byZellous(event.id)) void this.names.resolveProfile(event.pubkey).catch(() => undefined);
       lanes.push(createdAt, async () => { await handler(await this.messageEvent(event, "message.create")); }, channel);
-    });
+    };
+    this.sidePool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), receive);
+    const stopThreads = this.watchThreads(receive);
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
     const stopSide = this.writer.watch({
       reaction: (reaction, createdAt) => { void handler(this.reactionEvent(reaction, createdAt)).catch((error: unknown) => this.logger.warn("zellous reaction not bridged", { message: error instanceof Error ? error.message : String(error) })); },
@@ -157,6 +160,7 @@ export class NostrAdapter implements BridgeAdapter {
     return async () => {
       stopVoice();
       stopSide();
+      stopThreads();
       for (const remove of this.listeners) remove();
       this.listeners = [];
     };
@@ -258,7 +262,10 @@ export class NostrAdapter implements BridgeAdapter {
     const raw = detail.message ?? detail.list?.at(-1) ?? detail;
     const eventId = String(raw.id ?? "messages");
     const tags = (raw.tags ?? []) as string[][];
-    const target = resolveZellousMessage(tags, rootChannelMap(this.serverId, this.mapping), String(raw.pubkey ?? ""));
+    const threads = this.threadRoots();
+    const roots = rootChannelMap(this.serverId, this.mapping);
+    for (const [root, thread] of threads) roots.set(root, thread.parentDiscordId);
+    const target = resolveZellousMessage(tags, roots, String(raw.pubkey ?? ""));
     if (!target) return this.suppressedEvent(eventId, operation);
     if (this.echo.isZellous(eventId) || tags.some(function(tag) { return tag[0] === "t" && tag[1] === BRIDGE_TAG; })) return this.suppressedEvent(eventId, operation);
     const discordId = target.discordId;
@@ -289,6 +296,11 @@ export class NostrAdapter implements BridgeAdapter {
       contentVersion: 1
     };
     if (!message.content && (message.attachments.length === 0 || createdAt < this.startedAt - 300000)) return this.suppressedEvent(eventId, operation);
+    const thread = tags.filter((tag) => tag[0] === "e").map((tag) => threads.get(String(tag[1]))).find(Boolean);
+    if (thread) {
+      message.zellousThread = thread.threadId;
+      message.content = "🧵 " + thread.name + ": " + message.content;
+    }
     const parent = message.replyTo ? this.links.byZellous(message.replyTo) : null;
     message.mentionTags = mentionTagsOf(tags);
     message.mentions = [...new Set(message.mentionTags.map((tag) => tag.pubkey))];
@@ -308,6 +320,30 @@ export class NostrAdapter implements BridgeAdapter {
       suppressionKey: eventId,
       tracing: [this.source]
     });
+  }
+
+  private threadRoots(): Map<string, ZellousThread> {
+    const textParent = (discordId: string): boolean => ["text", "announcement"].includes(String(this.mapping.getRoomByDiscordId(discordId)?.type ?? ""));
+    return zellousThreadRoots(this.serverId, (this.ww.channels.channels ?? []) as ThreadCandidate[], textParent, (id) => Boolean(this.mapping.getRoomByZellousId(id)?.discordId));
+  }
+
+  private watchThreads(push: (event: Event) => void): () => void {
+    const id = "zdb-zthreads-" + this.serverId;
+    const since = Math.floor(this.startedAt / 1000) - 900;
+    let watched = "";
+    const refresh = (): void => {
+      const roots = [...this.threadRoots().keys()].sort();
+      const key = roots.join();
+      if (key === watched) return;
+      watched = key;
+      this.sidePool.unsubscribe?.(id);
+      if (roots.length > 0) this.sidePool.subscribe(id, [{ kinds: [42], "#e": roots, since }], push);
+    };
+    this.ww.channels.addEventListener("updated", refresh);
+    const timer = setInterval(refresh, 15000);
+    timer.unref?.();
+    refresh();
+    return () => { clearInterval(timer); this.ww.channels.removeEventListener("updated", refresh); this.sidePool.unsubscribe?.(id); };
   }
 
   private suppressedEvent(eventId: string, operation: "message.create"): CanonicalEvent {

@@ -167,6 +167,7 @@ export interface MessageRecord {
   mentionTags?: { pubkey: string; name: string }[]
   editOf?: string | null;
   threadId?: string | null;
+  zellousThread?: string | null;
 }
 
 export interface PresenceRecord {
