@@ -1,4 +1,5 @@
 import { acquireRelayBudget } from "../dist/relay-budget.js";
+import { friendlyGuestName } from "../dist/live/names.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ import { assertAttribution } from "./lib/attribution.mjs";
 import { chooseExpectedName, lookupExpectedName } from "./lib/zellous-name.mjs";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { dtag } from "../dist/nostr.js";
-import { liveClientAuthor, visibleDiscordContent } from "../dist/live/source.js";
+import { visibleDiscordContent } from "../dist/live/source.js";
 
 const nl = String.fromCharCode(10);
 const channelId = "805320534370943016";
@@ -40,7 +41,7 @@ export function assertNameRow(message, expectedName, marker, pubkey, options = {
   const row = typeof message === "string" ? { content: message } : message;
   assert.ok(String(row.content).includes(marker), "marker not in the Discord message");
   const seen = assertAttribution(row, expectedName, marker, { avatar: options.avatar === true, requireWebhook: options.requireWebhook === true });
-  if (expectedName !== liveClientAuthor(pubkey)) assert.ok(!/^npub1/.test(seen.name), "npub shown as the author where the author has the name " + expectedName);
+  if (expectedName !== friendlyGuestName(pubkey)) assert.ok(!/^npub1/.test(seen.name), "npub shown as the author where the author has the name " + expectedName);
   return seen;
 }
 
@@ -49,7 +50,7 @@ function nameSelfTest() {
   const pubkey = "5db360ba057d70b60bc3514011c3998e77e8d7ddceaab6ce5a77b5b45371097e";
   const profile = function(at, body) { return { kind: 0, pubkey, created_at: at, tags: [], content: JSON.stringify(body) }; };
   const nick = function(at, value) { return { kind: 30078, pubkey, created_at: at, tags: [["d", dtag("nick", serverId)]], content: JSON.stringify({ nick: value }) }; };
-  assert.equal(chooseExpectedName([], pubkey, serverId), liveClientAuthor(pubkey));
+  assert.equal(chooseExpectedName([], pubkey, serverId), friendlyGuestName(pubkey));
   assert.equal(chooseExpectedName([profile(1, { name: "Ann" })], pubkey, serverId), "Ann");
   assert.equal(chooseExpectedName([profile(1, { name: "Ann" }), profile(2, { name: "Bea" })], pubkey, serverId), "Bea");
   assert.equal(chooseExpectedName([profile(1, { display_name: "Dee" })], pubkey, serverId), "Dee");
@@ -65,9 +66,9 @@ function nameSelfTest() {
     try { assertNameRow(row, "Ann", marker, pubkey, { avatar: true }); } catch { threw = true; }
     assert.ok(threw, label + " did not fail");
   }
-  assertNameRow("[" + liveClientAuthor(pubkey) + "] " + marker, liveClientAuthor(pubkey), marker, pubkey);
+  assertNameRow("[" + friendlyGuestName(pubkey) + "] " + marker, friendlyGuestName(pubkey), marker, pubkey);
   const bad = [
-    ["[" + liveClientAuthor(pubkey) + "] " + marker, "Ann", "npub prefix where a name exists"],
+    ["[" + friendlyGuestName(pubkey) + "] " + marker, "Ann", "npub prefix where a name exists"],
     ["[Ann] " + marker, "Nic", "profile name where a nick exists"],
     ["[Ann] other", "Ann", "missing marker"],
     ["[Ann]" + marker, "Ann", "malformed prefix"]
@@ -100,7 +101,7 @@ async function namesStage(config, rest, serverId, root) {
   try {
     assert.ok(await publish(config, setup) > 0, "no relay accepted the name witness profiles");
     await sleep(2500);
-    for (const item of identities) item.expected = item.expectName ?? liveClientAuthor(item.pubkey);
+    for (const item of identities) item.expected = item.expectName ?? friendlyGuestName(item.pubkey);
     for (const item of identities) assert.equal(await lookupExpectedName(config, serverId, item.pubkey), item.expected, item.label + ": relays do not hold the planned name");
     assert.ok(await publish(config, posts) > 0, "no relay accepted the name witness messages");
     const found = new Map();

@@ -1,4 +1,5 @@
 import { acquireRelayBudget } from "../dist/relay-budget.js";
+import { friendlyGuestName } from "../dist/live/names.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { SimplePool } from "nostr-tools";
@@ -6,7 +7,7 @@ import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent } from "nostr-tools/pure";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
-import { discordMessageKey, liveClientAuthor, visibleDiscordContent } from "../dist/live/source.js";
+import { discordMessageKey, visibleDiscordContent } from "../dist/live/source.js";
 import { channelRoot } from "../dist/live/source.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { hintFromMember, profileFromParts } from "../dist/live/profile.js";
@@ -147,7 +148,7 @@ async function main() {
     }
     const result = {
       discordToZellous: { threadId: created.id, title: dTitle, username: dUsername, postEvents: posts.length, replyEvents: replies.length, clientListed: row.listed, clientRowText: row.text, clientReplyShown: replyShown.shown, clientReplyText: replyShown.text },
-      zellousToDiscord: { eventId: made.post, expectedUsername: liveClientAuthor(made.pubkey), body: zBody, reply: zReply, threads: threads.length, starterContent, replyMessages: replyMessages.length, replyContent: String((replyMessages[0] || {}).content ?? ""), relayPostEvents: discordResult.relayPosts, relayReplyEvents: discordResult.relayReplies }
+      zellousToDiscord: { eventId: made.post, expectedUsername: friendlyGuestName(made.pubkey), body: zBody, reply: zReply, threads: threads.length, starterContent, replyMessages: replyMessages.length, replyContent: String((replyMessages[0] || {}).content ?? ""), relayPostEvents: discordResult.relayPosts, relayReplyEvents: discordResult.relayReplies }
     };
     console.log("FORUM_WITNESS_RESULT " + JSON.stringify(result));
     assertForumResult(result);

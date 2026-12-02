@@ -1,6 +1,7 @@
 import { SimplePool } from "nostr-tools";
+import { friendlyGuestName } from "../../dist/live/names.js";
 import { useWebSocketImplementation } from "nostr-tools/pool";
-import { liveClientAuthor } from "../../dist/live/source.js";
+
 import { dtag } from "../../dist/nostr.js";
 
 function clean(value) {
@@ -20,7 +21,7 @@ export function chooseExpectedName(events, pubkey, serverId) {
     const d = (event.tags ?? []).find(function(tag) { return tag[0] === "d"; })?.[1];
     if (event.kind === 30078 && d === nickD && (!nick || event.created_at > nick.at)) nick = { at: event.created_at, value: clean(body.nick) };
   }
-  return (nick?.value || profile?.name || profile?.displayName || profile?.username || "") || liveClientAuthor(pubkey);
+  return (nick?.value || profile?.name || profile?.displayName || profile?.username || "") || friendlyGuestName(pubkey);
 }
 
 export async function lookupExpectedName(config, serverId, pubkey) {
