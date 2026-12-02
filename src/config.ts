@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { LogLevel } from "./logger.js";
 import { parseMentionMap } from "./live/render.js";
 
-export const LIVE_WIREWEAVE_PIN = "2db0ef9314d01d45e9d85c16d0722fc800c021fa";
+export const LIVE_WIREWEAVE_PIN = "5deffcef4d75f4f784ceda7dd0dd5793d9f39709";
 export const DEVELOPMENT_WIREWEAVE_PIN = "4508d66ff4cd3fde31959cc8b998810f367be321";
 export const LIVE_PAGES_URL = "https://anentrypoint.github.io/zellous/";
 export const OWNER_NPUB = "npub1nz90wez9p4cj3csw35csqnhmw9lazz4l6709wgjyvkrrmq2xsugsx4cz42";
