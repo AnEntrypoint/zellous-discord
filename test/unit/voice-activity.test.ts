@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyVoice, healthStatus, type ActivitySample } from "../../src/voice/activity.js";
+import { classifyVoice, healthStatus, zellousPath, type ActivitySample } from "../../src/voice/activity.js";
 
 const now = 1_000_000;
 const ready = { connection: "ready", humanCount: 1 };
@@ -60,4 +60,13 @@ test("a human whose bot has not joined yet reads joining, then broken after the 
   assert.deepEqual(classifyVoice({ ...pending, pendingForMs: 25000 }), { state: "broken", reason: "DISCORD_JOIN_STALLED", humans: 2 });
   assert.equal(classifyVoice({ ...pending, pendingForMs: 25000, poolState: "absent" }).state, "unavailable");
   assert.equal(classifyVoice({ ...pending, pendingHumans: 0, pendingForMs: 0 }).reason, "NO_HUMANS");
+});
+
+test("nobody on the Zellous side reads differently from a dead Zellous to Discord path", () => {
+  assert.equal(zellousPath(0, 0, samples({ dp: 500, df: 480 }), now), "NO_ZELLOUS_USER");
+  assert.equal(zellousPath(1, 0, samples({}), now), "ZELLOUS_PEER_NOT_CONNECTED");
+  assert.equal(zellousPath(1, 1, [], now), "OBSERVING");
+  assert.equal(zellousPath(1, 1, samples({}), now), "ZELLOUS_NO_PACKETS");
+  assert.equal(zellousPath(1, 1, samples({ zp: 400, zf: 10 }), now), "ZELLOUS_TO_DISCORD_STALLED");
+  assert.equal(zellousPath(1, 1, samples({ zp: 400, zf: 390 }), now), "FLOWING");
 });
