@@ -434,6 +434,8 @@ The bridge is normally the hub of a bridged voice room. Unlike a browser hub it 
 
 The voice library offers an edited description on every negotiation and the media library accepts only its own offer locally, so the bridge applies its own and sends the edited one. Before 2026-12-02 every renegotiation failed and two Zellous people in a bridged room did not receive each other.
 
+Browsers cannot read /health, so the same limits are published per voice room as an owner-signed event (docs/PROTOCOL.md, "Bridge voice limits published to the room"); /health roomLimits counts publishes and failures, and npm run dogfood reads the event back from the relays.
+
 Witness: npm run av:witness, also part of window A (isolated local relay, two to three headless Chromium browsers with a fake camera and microphone; needs chromium; runs with --no-sandbox and loads only its own local page). It never touches the live room.
 
 ## 16. Message fidelity
