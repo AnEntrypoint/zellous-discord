@@ -13,6 +13,7 @@ How a pass is run: npm run dogfood (23 timed steps on the live guild and relays,
 | 5 | 58c68cb | 23 of 23 passed; restart pass: new message, edit, delete, reaction added and removed, Zellous reaction and delete all crossed |
 | 6 | 0c5d9ae | 23 of 23 passed in four runs in a row, none over budget; restart pass green (down 7.5 s, missed message arrived after 10 s). One earlier run stopped after seven steps without its error being captured; the likeliest place, an unguarded wait for Discord's typing event, now retries three times and reports a failure |
 | 7 | 51320e0 | 25 of 25 passed, none failed, none over budget, no test message left behind (ended 2026-12-02 20:31Z); the two new steps read the voice limits from /health and from the room |
+| 8 | 4b4aa68 | window B green; 25 of 25 passed, none over budget; thread, comforts, name, mentions, fidelity, sb-commands, welcome and catchup witnesses green. A sender without a profile 0.6 s (was 3.8), a named sender behind a nameless one 1.8 s (was 2.7). Following the join link as a new visitor (desktop and phone) found 290 old test posts visible in Zellous and 17 in Discord, above minor |
 
 Times in pass 4: Discord to Zellous 0.3 to 1.2 s; Zellous to Discord 0.3 to 1.1 s; a sender with no profile 2.0 s (one retry before the fallback name); a message behind such a sender in the same channel 3.5 s; Zellous voice join brings the bot in 1.3 s; voice channel status line 5.7 s; leave 0.2 s.
 
@@ -43,7 +44,11 @@ Times in pass 6: Discord to Zellous 0.3 to 1.3 s; Zellous to Discord 0.2 to 1.0 
 
 ## What remains, ranked
 
-Pass 6 found nothing above minor in any step it can drive. Held, waiting on the owner, and therefore not tested:
+Pass 6 found nothing above minor in any step it can drive. Above minor, waiting on the owner (2026-12-02): old witness posts in the inference and warez-and-wonders channels, 290 in Zellous and 17 in Discord. npm run test-posts:cleanup lists them; node scripts/test-posts-cleanup.mjs --apply removes them (cannot be undone; a copy goes to data/test-posts-backup.json). The witness that still added to them, ui:marker, now removes its own.
+
+Minor, for the Zellous web app: a new visitor following the join link gets the first-run dialog and the join dialog stacked on each other.
+
+Held, waiting on the owner, and therefore not tested:
 
 1. **Second voice token.** One of the two pool tokens is unusable, so only one voice channel is bridged at a time.
 2. **Soundboard clip.** The board has no clips, so /sb play has never run against a real one.
