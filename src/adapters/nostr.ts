@@ -18,7 +18,7 @@ import { zellousThreadRoots, type ThreadCandidate, type ZellousThread } from "..
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
 import { join } from "node:path";
 import { watchAuthors, ZellousNames } from "../live/names.js";
-import { createNameRelays, freshRelayQuery, relayRequestState, type DedicatedNamePool } from "../live/name-sources.js";
+import { createNameRelays, createSecondLookup, relayRequestState, type DedicatedNamePool, type SecondLookup } from "../live/name-sources.js";
 import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap, editTarget } from "../live/source.js";
 import { InboundLanes } from "../live/lanes.js";
 import { mentionTagsOf } from "../live/mentions.js";
@@ -34,6 +34,7 @@ export class NostrAdapter implements BridgeAdapter {
   readonly writer: ZellousWriter;
   private readonly nameRelays: DedicatedNamePool;
   private readonly watchedRelays: DedicatedNamePool;
+  private readonly secondLookup: SecondLookup;
   private readonly startedAt = Date.now();
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
@@ -42,9 +43,10 @@ export class NostrAdapter implements BridgeAdapter {
     this.watchedRelays = watchAuthors(this.nameRelays, (pubkey) => { if (pubkey !== this.publicKey && pubkey !== voiceBridgePubkey(this.config)) this.names.prefetch(pubkey); });
     this.writer = new ZellousWriter(config, serverId, this.ww.pool, echo, links, logger, this.watchedRelays as unknown as WirePool);
     const namePool = this.nameRelays;
+    this.secondLookup = createSecondLookup(config.nostrRelays);
     this.names = new ZellousNames(namePool, serverId, {
       memoryPath: join(config.bridgeStateDir, "zellous-names.json"),
-      direct: (filters, onEvent) => freshRelayQuery(config.nostrRelays, filters, onEvent),
+      direct: (filters, onEvent) => this.secondLookup.query(filters, onEvent),
       report: (outcome, pubkey) => {
         this.metrics.increment("zellous.names." + outcome);
         this.logger.warn(outcome === "recovered" ? "zellous name found only on the second lookup" : "zellous author has no name on any relay", { pubkey: pubkey.slice(0, 12), relays: relayRequestState(namePool.relays) });
@@ -232,6 +234,7 @@ export class NostrAdapter implements BridgeAdapter {
     for (const remove of this.listeners) remove();
     this.listeners = [];
     this.names.close();
+    this.secondLookup.close();
     this.nameRelays.disconnect();
     this.ww.pool.disconnect();
   }
