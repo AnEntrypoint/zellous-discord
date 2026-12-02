@@ -61,6 +61,7 @@ const entries = [
   { name: "sb:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "comforts:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "av:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "av:witness", windows: ["b"] },
   { name: "welcome:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "name:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "thread:witness", args: ["--self-test"], windows: ["offline"] },
