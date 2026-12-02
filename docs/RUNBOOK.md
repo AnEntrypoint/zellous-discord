@@ -449,7 +449,7 @@ The pairing of the two copies of each message is kept in data/message-links.json
 
 | What a user sees | Behaviour | Setting |
 |---|---|---|
-| Voice channel status "Bridged to Zellous, N listeners" | set while a pool bot is connected there, N counts the Zellous people in the matching room, updated at most every 15 s, cleared when the bot leaves and on a clean stop | BRIDGE_VOICE_STATUS, default true |
+| Voice channel status "Bridged to Zellous, N listeners" | set while a pool bot is connected there, N counts the Zellous people in the matching room, checked every second and changed at most every 3 s, cleared when the bot leaves and on a clean stop | BRIDGE_VOICE_STATUS, default true |
 | A short notice in the voice channel chat | after 15 s without a working bridge while a Discord person is there, once; a recovery line 5 s after it works again; at most one failure line per 5 minutes per channel; neither crosses to Zellous | BRIDGE_VOICE_NOTICES, default true |
 | Join and leave chime | two soft notes into both sides of the bridged room | AUDIO_JOIN_CHIME or /audio-settings joinChime, default false |
 | Bot status "Watching Zellous, /sb help" | set at login and kept across reconnects | none |

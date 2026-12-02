@@ -76,6 +76,8 @@ try {
   const mirrored = await until("public thread message in zellous", async () => (await bridged()).find((event) => event.content.includes(label + " openwords")));
   const profile = (await query({ kinds: [0], authors: [botKey] })).sort((a, b) => b.created_at - a.created_at)[0];
   result.public = { copies: 0, named: Boolean(profile && JSON.parse(profile.content).name), marked: mirrored.content.startsWith("🧵 " + label + " open: "), linked: mirrored.content.includes("https://discord.com/channels/" + config.discordGuildId + "/" + open + "/" + inside) };
+  await sleep(8000);
+  result.public.copies = (await bridged()).filter((event) => event.content.includes(label + " openwords")).length;
   const answer = await publish(42, [["e", root, "", "root"], ["e", mirrored.id, "", "reply"]], label + " zellousanswer");
   await until("zellous reply inside the thread", async () => (await rest("GET", "/channels/" + open + "/messages?limit=20")).find((item) => item.content.includes(label + " zellousanswer")));
   result.reply = { inThread: true, inChannel: (await rest("GET", "/channels/" + CHANNEL + "/messages?limit=20")).some((item) => item.content.includes(label + " zellousanswer")) };
@@ -89,7 +91,6 @@ try {
   await publish(5, [["e", answer.id]], "deleted");
   await sleep(8000);
   const all = await bridged();
-  result.public.copies = all.filter((event) => event.content.includes(label + " openwords") && !event.content.includes("changed")).length;
   const anywhere = [...all, ...(await query({ kinds: [42], "#e": [root, channelRoot(serverId, secret), channelRoot(serverId, sealed)], since: startedAt, limit: 100 }))];
   result.privateEvents = new Set(anywhere.filter((event) => event.content.includes(label + " privatewords") || event.content.includes(label + " private") || event.content.includes(secret)).map((event) => event.id)).size;
   result.lockedEvents = new Set(anywhere.filter((event) => event.content.includes(label + " lockedwords")).map((event) => event.id)).size;
@@ -101,6 +102,7 @@ for (const thread of threads) await rest("DELETE", "/channels/" + thread).catch(
 for (const id of channelMessages) await rest("DELETE", "/channels/" + CHANNEL + "/messages/" + id).catch(() => undefined);
 await sleep(8000);
 for (const id of published) await publish(5, [["e", id]], "deleted").catch(() => undefined);
+for (const notice of (await query({ kinds: [42], authors: [noticeKey], since: startedAt, limit: 50 })).filter((event) => event.content.includes(label))) { await acquireRelayBudget(config, 1); await Promise.any(pool.publish(config.nostrRelays, finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", notice.id]], content: "deleted" }, discordMessageKey(config, "discord-notices")))).catch(() => undefined); }
 const recent = await rest("GET", "/channels/" + CHANNEL + "/messages?limit=30");
 for (const notice of recent.filter((item) => item.type === 18 && item.content.includes(label))) await rest("DELETE", "/channels/" + CHANNEL + "/messages/" + notice.id).catch(() => undefined);
 result.left = (await rest("GET", "/channels/" + CHANNEL + "/messages?limit=30")).filter((item) => item.content.includes(label)).length;
