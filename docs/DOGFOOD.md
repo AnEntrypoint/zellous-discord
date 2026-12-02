@@ -44,7 +44,7 @@ Times in pass 6: Discord to Zellous 0.3 to 1.3 s; Zellous to Discord 0.2 to 1.0 
 
 ## What remains, ranked
 
-Pass 6 found nothing above minor in any step it can drive. Above minor, waiting on the owner (2026-12-02): old witness posts in the inference and warez-and-wonders channels, 290 in Zellous and 17 in Discord. npm run test-posts:cleanup lists them; node scripts/test-posts-cleanup.mjs --apply removes them (cannot be undone; a copy goes to data/test-posts-backup.json). --apply refuses unless every match carries a test marker and was written by the bridge's owner key, bot key, bot or webhook. Dry run 2026-12-02 22:56Z: 289 Zellous and 17 Discord matched, 96 refused (94 by the witness browser identity 5db360ba, 2 under real members' bridged identities from profile:witness on 11-29), so nothing was removed. The witness that still added to them, ui:marker, now removes its own.
+Pass 6 found nothing above minor in any step it can drive. Above minor, waiting on the owner (2026-12-02): old witness posts in the inference and warez-and-wonders channels, 290 in Zellous and 17 in Discord. npm run test-posts:cleanup lists them; node scripts/test-posts-cleanup.mjs --apply removes them (cannot be undone; a copy goes to data/test-posts-backup.json). --apply refuses unless every match carries a test marker and was written by the bridge's owner key, bot key, bot or webhook. Dry run 2026-12-02 22:56Z: 289 Zellous and 17 Discord matched, 96 refused (94 by the witness browser identity 5db360ba, 2 under real members' bridged identities from profile:witness on 11-29), so nothing was removed. Applied 23:18Z with the owner's approval of the 96 by event id: 289 Zellous and 17 Discord removed, none left, 283 other Discord messages and 181 other Zellous posts untouched. primal, snort and sathoarder dropped all 289 originals; relay.nostr.net, which was refusing our publishes, still served 127. The web app still showed 64 of them (42 warez-and-wonders, 22 inference), see item 4a under Minor. Two older markers in other formats (zdb-dump-, zdb-ui-probe-) were not matched and remain. The witness that still added to them, ui:marker, now removes its own.
 
 Minor, for the Zellous web app: a new visitor following the join link gets the first-run dialog and the join dialog stacked on each other.
 
@@ -57,6 +57,7 @@ Held, waiting on the owner, and therefore not tested:
 Minor:
 
 4. Zellous web app: the join dialog keeps "Run by npub1nz9...cz42" because it writes that line once, before the owner profile arrives (docs/js/legacy/servers-join.js, showJoinPreview). The name resolves at about 1.5 s.
+4a. Zellous web app (wireweave src/chat.js, loadHistory): deleted messages stay visible when any relay still serves the original. It asks each relay for the newest 300 deletions from anyone in 7 days (65 to 297 minutes of network traffic on 2026-12-02), not for deletions of the messages on screen; loadOlder asks for none; and only the first e tag of a deletion is applied (21 of 289 would match even with every response fresh).
 5. relay.snort.social does not serve the owner profile.
 6. Replay after a restart is bounded: 15 minutes of missed messages, the newest 100 messages per channel for edits, deletes and reactions, 20 deletes and 40 reaction changes.
 7. Typing from Zellous shows as the bridge bot typing; Discord does not let a bot type under another name.
