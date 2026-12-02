@@ -57,11 +57,11 @@ function channelClick(name) {
 }
 
 function focusInput() {
-  return "eval=(function(){var t=Array.from(document.querySelectorAll('textarea')).find(function(x){return /Message #/.test(x.getAttribute('placeholder')||'')});if(!t)return 'missing input';t.focus();return 'focused'})()";
+  return "eval=(function(){var t=Array.from(document.querySelectorAll('textarea')).find(function(x){return /Message #/.test(x.getAttribute('placeholder')||'')});if(!t)return 'missing input';t.focus();var d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;d.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}));return 'focused'})()";
 }
 
 function capture(key, marker) {
-  const js = "(function(){var m=" + JSON.stringify(marker) + ";var t=Array.from(document.querySelectorAll('textarea')).find(function(x){return /Message #/.test(x.getAttribute('placeholder')||'')});var q=(window.__zellous.chat.messages||[]).filter(function(x){return x.content===m})[0]||null;window.__zdbWitness=window.__zdbWitness||{};window.__zdbWitness." + key + "={active:window.__zellous.state.currentChannelId,chatActive:window.__zellous.chat.activeChannelId,placeholder:t?t.getAttribute('placeholder'):null,domVisible:document.body.innerText.includes(m),message:q?{id:q.id,pubkey:q.userId}:null};localStorage.setItem('zdbWitness',JSON.stringify(window.__zdbWitness));return 'captured'})()";
+  const js = "(function(){var m=" + JSON.stringify(marker) + ";var t=Array.from(document.querySelectorAll('textarea')).find(function(x){return /Message #/.test(x.getAttribute('placeholder')||'')});var q=(window.__zellous.chat.messages||[]).filter(function(x){return x.content===m})[0]||null;window.__zdbWitness=window.__zdbWitness||{};window.__zdbWitness." + key + "={active:window.__zellous.state.currentChannelId,chatActive:window.__zellous.chat.activeChannelId,placeholder:t?t.getAttribute('placeholder'):null,domVisible:document.body.innerText.includes(m),message:q?{id:q.id,pubkey:q.userId}:null,count:(window.__zellous.chat.messages||[]).length,near:(window.__zellous.chat.messages||[]).filter(function(x){return String(x.content).includes(m)}).map(function(x){return String(x.content).slice(0,160)}),tail:(window.__zellous.chat.messages||[]).slice(-3).map(function(x){return String(x.content).slice(0,70)}),around:(function(){var b=String(document.body.innerText);var i=b.indexOf(m);return i<0?null:b.slice(Math.max(0,i-160),i+m.length+80)})()};localStorage.setItem('zdbWitness',JSON.stringify(window.__zdbWitness));return 'captured'})()";
   return "eval=" + js;
 }
 
@@ -159,7 +159,7 @@ async function main() {
     assert.equal(state.chatActive, "room-" + target.id, "wireweave active channel mismatch: " + target.name);
     assert.equal(state.placeholder, "Message #" + target.name, "message input is not bound to " + target.name);
     assert.equal(state.domVisible, true, "marker not visible in the live Zellous UI: " + target.name);
-    assert.ok(state.message, "missing live UI message: " + target.name);
+    assert.ok(state.message, "missing live UI message: " + target.name + " " + JSON.stringify(state).slice(0, 900));
     assert.equal(String(state.message.id).length, 64, "live UI event ID missing");
     assert.ok(/^[0-9a-f]{64}$/.test(String(state.message.pubkey)), "live UI pubkey missing");
     ui[target.name] = state.message;
