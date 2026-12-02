@@ -40,7 +40,10 @@ export interface ForwardingState {
   lowRequests: number;
 }
 
-export function wantFor(viewers: ForwardPeer[]): "low" | "auto" {
+export type VideoWant = "low" | "auto" | "high";
+
+export function wantFor(viewers: ForwardPeer[]): VideoWant {
+  if (viewers.some((viewer) => viewer.videoWant === "high")) return "high";
   return viewers.every((viewer) => viewer.videoWant === "low") ? "low" : "auto";
 }
 
@@ -86,7 +89,7 @@ export class HubForwarding {
     return { bridgeIsHub, videoSources, videoRelays, keyframeRequests: this.keyframeRequests, lowRequests: this.lowRequests };
   }
 
-  private want(voice: ForwardVoice, peer: ForwardPeer, q: "low" | "auto"): void {
+  private want(voice: ForwardVoice, peer: ForwardPeer, q: VideoWant): void {
     const now = this.clock();
     const last = this.sent.get(peer);
     if (!last && q === "auto") return;

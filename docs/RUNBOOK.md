@@ -423,6 +423,7 @@ The bridge is normally the hub of a bridged voice room. Unlike a browser hub it 
 | Camera and screen share between people | forwarded unchanged, VP8 only; the sender's size, frame rate and bitrate cap are what viewers receive; there is no hub video cap |
 | Another codec chosen by a sender | not possible; the client says so |
 | Low data video asked by a viewer | passed to the sender only while every viewer of that sender asks |
+| Full video asked by a viewer | passed to the sender when any viewer of that sender asks, so the sender keeps its resolution |
 | Someone joining while a camera is on | the bridge asks the sender for a keyframe |
 | Shared screen sound | the sender mixes it into their voice, so people in Zellous and in Discord hear it |
 | Nobody in a bridged room | /health says hub idle and states what the bridge does as hub |

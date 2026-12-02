@@ -37,8 +37,8 @@ export function voiceLimits(input: LimitsInput): Record<string, unknown> {
     ? { forwarding: "unchanged", maxBitrateKbps: input.policy ? input.policy.bitrateKbps : OPUS_MAX_KBPS, stereo: input.policy ? input.policy.stereo : true, source: input.policy ? "room-policy" : "pass-through", listenerPacketSettingsApply: false, packetMs: input.frameMs }
     : (input.hub === "other" && input.otherHubAudio ? { forwarding: "re-encoded-by-that-hub", maxBitrateKbps: input.otherHubAudio.bitrateKbps, stereo: input.otherHubAudio.stereo, source: input.otherHubAudio.source, listenerPacketSettingsApply: null, packetMs: null } : null);
   const picture = bridgeHub
-    ? { forwarded: true, forwarding: "unchanged", reencoded: false, codecs: HUB_VIDEO_CODECS, hubBitrateCapKbps: null, senderSizeRateAndCapReachViewers: true, viewerLowData: "when-every-viewer-of-that-sender-asks", keyframesRelayed: true }
-    : { forwarded: null, forwarding: input.hub === "other" ? "decided-by-that-hub" : "direct", reencoded: null, codecs: null, hubBitrateCapKbps: null, senderSizeRateAndCapReachViewers: null, viewerLowData: null, keyframesRelayed: null };
+    ? { forwarded: true, forwarding: "unchanged", reencoded: false, codecs: HUB_VIDEO_CODECS, hubBitrateCapKbps: null, senderSizeRateAndCapReachViewers: true, viewerLowData: "when-every-viewer-of-that-sender-asks", viewerFull: "when-any-viewer-of-that-sender-asks", keyframesRelayed: true }
+    : { forwarded: null, forwarding: input.hub === "other" ? "decided-by-that-hub" : "direct", reencoded: null, codecs: null, hubBitrateCapKbps: null, senderSizeRateAndCapReachViewers: null, viewerLowData: null, viewerFull: null, keyframesRelayed: null };
   return {
     version: 1,
     opus: { minBitrateKbps: OPUS_MIN_KBPS, maxBitrateKbps: OPUS_MAX_KBPS },
