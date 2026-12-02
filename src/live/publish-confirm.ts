@@ -25,3 +25,12 @@ export function confirmedPublish(pool: WirePool, event: Event, timeoutMs: number
     pool.publish(event);
   });
 }
+
+export async function publishWithRetry(attempt: () => Promise<boolean>, delays: number[], pause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); })): Promise<boolean> {
+  if (await attempt()) return true;
+  for (const delay of delays) {
+    await pause(delay);
+    if (await attempt()) return true;
+  }
+  return false;
+}
