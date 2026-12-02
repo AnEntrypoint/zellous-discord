@@ -71,7 +71,13 @@ export interface WirePeerEntry {
 
 export interface WireVoice extends WireEventTarget<WireVoiceDetail> {
   peers?: Map<string, WirePeerEntry>;
-  sfu?: { hub?: string | null; hubAt?: number | null; myClass?: unknown; seen?: Map<string, { claim?: string | null; at: number }> };
+  sfu?: { hub?: string | null; hubAt?: number | null; myClass?: unknown; seen?: Map<string, { claim?: string | null; at: number; quality?: { bitrateKbps?: number; stereo?: boolean; source?: string } | null }> };
+  setAudioSettings?(patch: Record<string, unknown>): unknown;
+  _mungeDtx?: (sdp: string) => string;
+  roles?: unknown;
+  _qualityPending?: unknown;
+  _onQualityEvent?(event: unknown): void;
+  _roomPolicy?: { bitrateKbps: number; stereo: boolean; fec: boolean } | null;
   relayed?: Map<string, unknown>;
   localStream?: { getAudioTracks?(): WireAudioTrack[] };
   _publishPresence?(mode: string): Promise<unknown>;
@@ -115,5 +121,7 @@ export interface Wireweave {
   reactions: WireEventTarget & { react(id: string, author: string, emoji: string): Promise<unknown> };
   presence: WireEventTarget & { set(status: string, custom: string): Promise<unknown> };
   voice?: WireVoice | null;
+  roles?: WireEventTarget & { subscribe(serverId: string): void };
+  voiceQuality?: { mungeRemoteOpus(sdp: string, policy: { bitrateKbps: number; stereo: boolean; fec: boolean }): string };
   ensureVoice(options: WireVoiceOptions): WireVoice;
 }

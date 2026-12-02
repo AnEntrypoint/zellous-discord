@@ -1,3 +1,4 @@
+import { voiceLimits } from "./voice/limits.js";
 import { readFileSync } from "node:fs";
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
 import { connectivityFeatures } from "./connectivity.js";
@@ -244,6 +245,7 @@ export class BridgeService {
       ...this.metrics.samples(),
       ...backup,
       ...(this.voice ? this.voice.metricSamples() : []),
+      ...(this.voice ? this.voice.zellousForwardingSamples() : []),
       ...(this.radio ? this.radio.samples() : []),
       ...(this.sb ? this.sb.samples() : []),
       ...(this.feedback ? this.feedback.samples() : []),
@@ -467,6 +469,13 @@ export class BridgeService {
     return { ready: true };
   }
 
+  private limits(): Record<string, unknown> | null {
+    if (!this.audio || !this.voice) return null;
+    const toDiscord = this.audio.effectiveEncode("z2d");
+    const toZellous = this.audio.effectiveEncode("d2z");
+    return voiceLimits({ discordTierBitrate: this.discordTierLimit || null, discordChannelBitrates: Object.fromEntries(this.voiceChannelBitrates), toDiscordBitrate: toDiscord.bitrate, toZellousBitrate: toZellous.bitrate, stereoToDiscord: !toDiscord.forceMono, stereoToZellous: !toZellous.forceMono, frameMs: 20, ...this.voice.zellousHub() });
+  }
+
   snapshot(): Record<string, unknown> {
     const state = this.ledger?.getState();
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
@@ -498,6 +507,7 @@ export class BridgeService {
       voiceAudio: this.voice ? this.voice.audio() : null,
       voiceStates: this.voiceSeen,
       audioSettings: this.audio ? { ...this.audio.health(), roomPolicy: this.quality ? this.quality.health() : null } : null,
+      limits: this.limits(),
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,
