@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import { appendBounded, writeFileAtomic } from "../state-files.js";
 import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
+import { HubForwarding, type ForwardVoice, type ForwardingState } from "./hub-forward.js";
+import { capAudioBandwidth, OPUS_MAX_KBPS } from "./limits.js";
 import type { WireAudioTrack, WireEvent, WireEventTarget, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
 
 type VoiceListener = (event: WireEvent<Record<string, unknown>>) => void;
@@ -78,6 +80,8 @@ export function acceptMungedOffers<T extends Negotiator>(pc: T): T {
   return pc;
 }
 
+const FORWARD_TICK_MS = 500;
+
 export interface ZellousVoiceState {
   channel: string | null;
   connected: boolean;
@@ -125,6 +129,28 @@ export class ZellousVoiceBridge {
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly onOpus: (peerPubkey: string, opus: Buffer) => void = () => {}) {}
 
   private keepaliveTimer: NodeJS.Timeout | null = null;
+  private forwardTimer: NodeJS.Timeout | null = null;
+  private forwarding: HubForwarding | null = null;
+
+  forwardingSamples(): Array<{ name: string; value: number; kind: "gauge" | "counter" }> {
+    const state = this.forwarding?.state();
+    return [
+      { name: "voice.hub_is_bridge", value: state?.bridgeIsHub ? 1 : 0, kind: "gauge" },
+      { name: "voice.hub_video_sources", value: state?.videoSources ?? 0, kind: "gauge" },
+      { name: "voice.hub_video_relays", value: state?.videoRelays ?? 0, kind: "gauge" },
+      { name: "voice.hub_keyframe_requests", value: state?.keyframeRequests ?? 0, kind: "counter" },
+      { name: "voice.hub_low_video_requests", value: state?.lowRequests ?? 0, kind: "counter" },
+      { name: "voice.hub_forwarding_failures", value: this.forwarding?.failures ?? 0, kind: "counter" }
+    ];
+  }
+
+  hubView(): { room: string | null; hub: "bridge" | "other" | "none"; otherHubAudio: { bitrateKbps: number | null; stereo: boolean | null; source: string | null } | null; policy: { bitrateKbps: number; stereo: boolean; fec: boolean } | null; forwarding: ForwardingState | null } {
+    const voice = this.ww?.voice;
+    const hub = voice?.sfu?.hub ?? null;
+    const mine = !hub || hub === voiceBridgePubkey(this.config);
+    const seen = hub && !mine ? voice?.sfu?.seen?.get?.(hub)?.quality : null;
+    return { room: this.channel, hub: !this.channel || !hub ? (this.channel ? "none" : "bridge") : (mine ? "bridge" : "other"), otherHubAudio: seen ? { bitrateKbps: seen.bitrateKbps ?? null, stereo: seen.stereo ?? null, source: seen.source ?? null } : null, policy: voice?._roomPolicy ?? null, forwarding: this.forwarding?.state() ?? null };
+  }
   private keepalive = 0;
 
   private announcePresenceBurst(channelName: string): void {
@@ -249,6 +275,12 @@ export class ZellousVoiceBridge {
     if (this.wiredVoice === voice) return voice;
     this.wiredVoice = voice;
     voice.setPttMode(false);
+    const roles = this.ww.roles;
+    if (roles) {
+      voice.roles = roles;
+      roles.subscribe(this.serverId);
+      roles.addEventListener("updated", () => { if (voice._qualityPending) voice._onQualityEvent?.(voice._qualityPending); });
+    }
     this.listen(voice, "dbg", (event) => {
       const detail = event.detail ?? {};
       if (this.config.voiceDiag) this.diag({ k: "dbg", detail: JSON.parse(JSON.stringify(detail, (_key, value) => typeof value === "string" && value.length > 120 ? value.slice(0, 120) : value)) });
@@ -259,6 +291,20 @@ export class ZellousVoiceBridge {
       const pc = new (globalThis as unknown as { RTCPeerConnection: new (configuration: Record<string, unknown>) => WirePeerConnection }).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0 });
       return acceptMungedOffers(pc);
     };
+    voice.setAudioSettings?.({ hubBitrateKbps: OPUS_MAX_KBPS, hubStereo: true, hubFec: true });
+    const own = voiceBridgePubkey(this.config);
+    const munge = voice._mungeDtx;
+    if (munge) voice._mungeDtx = (sdp: string) => {
+      const edited = munge.call(voice, sdp);
+      const quality = this.ww?.voiceQuality;
+      return quality && voice.sfu?.hub === own && voice._roomPolicy ? capAudioBandwidth(quality.mungeRemoteOpus(edited, voice._roomPolicy), voice._roomPolicy.bitrateKbps) : edited;
+    };
+    this.forwarding = new HubForwarding(() => this.ww?.voice as unknown as ForwardVoice | null, own);
+    if (this.forwardTimer) clearInterval(this.forwardTimer);
+    this.forwardTimer = setInterval(() => {
+      try { this.forwarding?.tick(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
+    }, FORWARD_TICK_MS);
+    this.forwardTimer.unref();
     this.startDiagnostics(voice);
     return voice;
   }
@@ -300,6 +346,8 @@ export class ZellousVoiceBridge {
   async close(): Promise<void> {
     if (this.channel) await this.leave(this.channel);
     if (this.diagTimer) { clearInterval(this.diagTimer); this.diagTimer = null; }
+    if (this.forwardTimer) { clearInterval(this.forwardTimer); this.forwardTimer = null; }
+    this.forwarding = null;
     this.unlisten();
     this.lastSequence.clear();
     if (this.ww) this.ww.pool.disconnect();

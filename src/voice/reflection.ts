@@ -296,6 +296,14 @@ export class VoiceReflection {
     return this.zellousBridge.state();
   }
 
+  zellousForwardingSamples() {
+    return this.zellousBridge.forwardingSamples();
+  }
+
+  zellousHub() {
+    return this.zellousBridge.hubView();
+  }
+
   private refreshIdentityCount(): void {
     this.proof = { ...this.proof, identityCount: this.discordPool.readyCount() };
   }
