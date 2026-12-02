@@ -109,6 +109,7 @@
     "name:witness": "node scripts/name-witness.mjs",
     "thread:witness": "node scripts/thread-witness.mjs",
     "dogfood": "node scripts/dogfood.mjs",
+    "catchup:witness": "node scripts/restart-gap-witness.mjs",
     "sb-commands:witness": "node scripts/sb-commands-witness.mjs",
     "sound:witness": "node scripts/sound-witness.mjs",
     "limiter:vectors": "node scripts/limiter-vectors.mjs",

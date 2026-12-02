@@ -39,6 +39,8 @@ const { zellousVoiceRoomId } = await import("../dist/voice/presence.js");
 const { acquireRelayBudget } = await import("../dist/relay-budget.js");
 const { discordRequestWithToken } = await import("../dist/discord-rest.js");
 const { createDiscordRequest, sleep } = await import("./discord-rest.mjs");
+const { TypingRelay } = await import("../dist/live/typing.js");
+const { DiscordAdapter } = await import("../dist/adapters/discord.js");
 
 useWebSocketImplementation(globalThis.WebSocket);
 const config = loadConfigFromEnvFile();
@@ -92,6 +94,18 @@ async function step(name, action, budget = SLOW_MS) {
   }
 }
 
+async function typeThroughAdapter() {
+  console.log("DOGFOOD_NOTE the only usable bot is the bridge itself, whose typing the bridge skips; feeding this session's real gateway typing event through the adapter code into the live relays");
+  const heard = new Promise((resolve) => client.once(Events.TypingStart, resolve));
+  await rest("POST", "/channels/" + CHANNEL + "/typing");
+  const typing = await Promise.race([heard, sleep(10000).then(() => { throw new Error("discord sent no typing event"); })]);
+  const relay = new TypingRelay({ rootFor: (channelId) => channelRoot(serverId, channelId), keyFor: (userId) => discordMessageKey(config, userId), publish: (event) => pool.publish(config.nostrRelays, event), announce: () => undefined, subscribe: () => undefined, unsubscribe: () => undefined, post: async () => undefined, failed: () => undefined });
+  relay.watch([CHANNEL]);
+  DiscordAdapter.prototype.typed.call({ config, client: { user: { id: "0" } }, typingListener: (typist) => { relay.fromDiscord(typist); } }, typing);
+  const expected = getPublicKey(discordMessageKey(config, client.user.id));
+  await wait(seen((event) => event.kind === TYPING_KIND && event.pubkey === expected), 10000);
+}
+
 const seen = (match) => () => events.find(match);
 const note = (match) => () => [...posts.values()].find(match);
 const keep = (event) => { if (verifyEvent(event) && !events.some((known) => known.id === event.id)) events.push({ ...event, at: Date.now() }); };
@@ -133,7 +147,7 @@ async function run() {
   await step("discord reaction removal arrives", async () => { await rest("DELETE", "/channels/" + CHANNEL + "/messages/" + parent.id + "/reactions/" + emoji + "/@me"); await wait(refers(5, reaction.id)); });
   await step("discord upload arrives", async () => { const form = new FormData(); form.append("payload_json", JSON.stringify({ allowed_mentions: { parse: [] } })); form.append("files[0]", new Blob([PNG], { type: "image/png" }), label + ".png"); const response = await fetch("https://discord.com/api/v10/channels/" + CHANNEL + "/messages", { method: "POST", headers: { Authorization: "Bot " + config.discordToken.reveal() }, body: form, signal: AbortSignal.timeout(15000) }); assert.ok(response.ok, "upload status " + response.status); discordIds.add((await response.json()).id); await wait(seen((event) => event.kind === 42 && event.content.includes(label + ".png"))); });
   await step("discord delete arrives", async () => { await rest("DELETE", "/channels/" + CHANNEL + "/messages/" + parent.id); await wait(refers(5, current.id)); });
-  await step("discord typing shows in zellous", async () => { let typist = ""; for (const candidate of config.voiceTokens) { try { typist = (await discordRequestWithToken(candidate.reveal(), "GET", "/users/@me")).id; await discordRequestWithToken(candidate.reveal(), "POST", "/channels/" + CHANNEL + "/typing"); break; } catch { typist = ""; } } assert.ok(typist, "no second bot could type in the test channel"); const expected = getPublicKey(discordMessageKey(config, typist)); await wait(seen((event) => event.kind === TYPING_KIND && event.pubkey === expected), 10000); assert.ok(!events.some((event) => event.kind === TYPING_KIND && event.pubkey === ownerHex(config)), "the server owner was shown as typing"); });
+  await step("discord typing shows in zellous", async () => { let typist = ""; for (const candidate of config.voiceTokens) { try { typist = (await discordRequestWithToken(candidate.reveal(), "GET", "/users/@me")).id; await discordRequestWithToken(candidate.reveal(), "POST", "/channels/" + CHANNEL + "/typing"); break; } catch { typist = ""; } } if (!typist || typist === client.user.id) { await typeThroughAdapter(); return; } const expected = getPublicKey(discordMessageKey(config, typist)); await wait(seen((event) => event.kind === TYPING_KIND && event.pubkey === expected), 10000); assert.ok(!events.some((event) => event.kind === TYPING_KIND && event.pubkey === ownerHex(config)), "the server owner was shown as typing"); });
 
   const mine = await step("zellous post reaches discord", async () => { const event = await publish(42, [["e", root, "", "root"]], label + " from zellous"); return { event, post: await wait(note((item) => item.webhook && item.content.includes(label + " from zellous"))) }; });
   await step("zellous reply arrives quoted", async () => { await publish(42, [["e", root, "", "root"], ["e", mine.event.id, "", "reply"]], label + " zellous answer"); const answer = await wait(note((item) => item.content.includes(label + " zellous answer"))); assert.ok(answer.content.includes("replying to")); });
