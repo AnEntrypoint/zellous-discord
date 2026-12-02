@@ -4,6 +4,8 @@ function judge(result) {
   assert.ok(result.audio.sentKbps >= 170 && result.audio.heardKbps >= 170 && result.audio.toBridgeKbps >= 170, "a chosen 192 kbps did not reach the other person and the bridge through the bridge hub");
   assert.ok(result.maxPreset.sentKbps >= 400 && result.maxPreset.heardKbps >= 400 && result.maxPreset.toBridgeKbps >= 400, "the Max preset did not reach the other person and the bridge at its bitrate");
   assert.ok(result.fullQuality === "maintain-resolution", "a viewer asking for Full video did not reach the sender through the bridge hub");
+  assert.ok(result.mutedPeer.rebuilds === 0, "a muted person's connection was rebuilt");
+  assert.ok(result.lostJoin.bytes > 20000 && result.lostJoin.ms <= 40000, "a reloaded page whose join never reached the bridge got no audio through");
   assert.ok(result.screenSound.mutedRms < 200 && result.screenSound.sharingRms > 500, "shared screen sound did not reach the bridge while the microphone was muted");
   assert.ok(result.hubClaim.effectiveKbps === 192 && result.hubClaim.hubKbps === 510, "the bridge hub claims a ceiling it does not apply");
   assert.ok(result.camera.width === 1280 && result.camera.frames > 20 && result.camera.kbps > 50 && result.camera.kbps <= 750, "the chosen camera size and cap did not reach the viewer unchanged");
@@ -17,9 +19,9 @@ function judge(result) {
 }
 
 if (process.argv.includes("--self-test")) {
-  const good = { maxPreset: { sentKbps: 505, heardKbps: 500, toBridgeKbps: 500 }, fullQuality: "maintain-resolution", screenSound: { mutedRms: 0, sharingRms: 4000 }, audio: { sentKbps: 192, heardKbps: 190, toBridgeKbps: 192 }, hubClaim: { effectiveKbps: 192, hubKbps: 510 }, camera: { width: 1280, frames: 90, kbps: 580 }, lateViewer: { frames: 60 }, lowData: { oneAsksWidth: 1280, allAskWidth: 426, backWidth: 1280 }, codec: { warned: true, frames: 40 }, screen: { frames: 20 }, policy: { underKbps: 62, limitsKbps: 64, afterKbps: 190 }, limits: { hub: "bridge", videoRelays: 2, discordVideo: false } };
+  const good = { mutedPeer: { rebuilds: 0 }, lostJoin: { ms: 14000, bytes: 30000 }, maxPreset: { sentKbps: 505, heardKbps: 500, toBridgeKbps: 500 }, fullQuality: "maintain-resolution", screenSound: { mutedRms: 0, sharingRms: 4000 }, audio: { sentKbps: 192, heardKbps: 190, toBridgeKbps: 192 }, hubClaim: { effectiveKbps: 192, hubKbps: 510 }, camera: { width: 1280, frames: 90, kbps: 580 }, lateViewer: { frames: 60 }, lowData: { oneAsksWidth: 1280, allAskWidth: 426, backWidth: 1280 }, codec: { warned: true, frames: 40 }, screen: { frames: 20 }, policy: { underKbps: 62, limitsKbps: 64, afterKbps: 190 }, limits: { hub: "bridge", videoRelays: 2, discordVideo: false } };
   judge(good);
-  for (const bad of [{ maxPreset: { sentKbps: 193, heardKbps: 193, toBridgeKbps: 193 } }, { fullQuality: "balanced" }, { screenSound: { mutedRms: 0, sharingRms: 0 } }, { audio: { ...good.audio, heardKbps: 1 } }, { hubClaim: { effectiveKbps: 128, hubKbps: 128 } }, { camera: { ...good.camera, frames: 0 } }, { lateViewer: { frames: 0 } }, { lowData: { ...good.lowData, oneAsksWidth: 426 } }, { lowData: { ...good.lowData, allAskWidth: 1280 } }, { codec: { warned: false, frames: 40 } }, { screen: { frames: 0 } }, { policy: { ...good.policy, underKbps: 190 } }, { limits: { ...good.limits, discordVideo: true } }]) assert.throws(() => judge({ ...good, ...bad }));
+  for (const bad of [{ mutedPeer: { rebuilds: 1 } }, { lostJoin: { ms: 40000, bytes: 0 } }, { maxPreset: { sentKbps: 193, heardKbps: 193, toBridgeKbps: 193 } }, { fullQuality: "balanced" }, { screenSound: { mutedRms: 0, sharingRms: 0 } }, { audio: { ...good.audio, heardKbps: 1 } }, { hubClaim: { effectiveKbps: 128, hubKbps: 128 } }, { camera: { ...good.camera, frames: 0 } }, { lateViewer: { frames: 0 } }, { lowData: { ...good.lowData, oneAsksWidth: 426 } }, { lowData: { ...good.lowData, allAskWidth: 1280 } }, { codec: { warned: false, frames: 40 } }, { screen: { frames: 0 } }, { policy: { ...good.policy, underKbps: 190 } }, { limits: { ...good.limits, discordVideo: true } }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("AV_WITNESS_SELF_TEST_PASS");
   process.exit(0);
 }
@@ -36,6 +38,7 @@ const { ZellousVoiceBridge } = await import("../dist/voice/zellous.js");
 const { voiceLimits } = await import("../dist/voice/limits.js");
 const { startRig } = await import("./lib/av-rig.mjs");
 const { default: OpusScript } = await import("opusscript");
+const { randomBytes } = await import("node:crypto");
 useWebSocketImplementation(globalThis.WebSocket);
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -63,7 +66,8 @@ try {
     loud.set(peer, window.slice(-250));
   });
   await bridge.join("av");
-  const join = async (name) => { const page = await rig.openPage(); page.key = await page.evaluate("rig.join(" + [rig.relayUrl, serverId, "av", name].map((value) => JSON.stringify(value)).join(",") + ")"); return page; };
+  const join = async (name, secret = randomBytes(32).toString("hex"), loseJoin = false) => { const page = await rig.openPage(); page.secret = secret; page.key = await page.evaluate("rig.join(" + [rig.relayUrl, serverId, "av", name, secret, loseJoin].map((value) => JSON.stringify(value)).join(",") + ")"); return page; };
+  const rebuilds = () => bridge.forwardingSamples().find((sample) => sample.name === "voice.dead_peer_rebuilds")?.value ?? 0;
   const rate = async (page, field, ms = 8000) => { const first = await page.evaluate("rig.stats()"); await sleep(ms); const second = await page.evaluate("rig.stats()"); return Math.round((second[field] - first[field]) * 8 / (second.at - first.at)); };
   const frames = async (page, ms = 6000) => { const first = await page.evaluate("rig.stats()"); await sleep(ms); const second = await page.evaluate("rig.stats()"); return { frames: second.framesDecoded - first.framesDecoded, width: second.width }; };
   const until = async (probe, ms = 45000) => { const deadline = Date.now() + ms; let value = await probe(); while (!value.done && Date.now() < deadline) { await sleep(2000); value = await probe(); } return value.value; };
@@ -143,6 +147,18 @@ try {
   await sleep(8000);
   const state = bridge.hubView();
   note("limits", { hub: state.hub, videoRelays: state.forwarding?.videoRelays ?? 0, keyframeRequests: state.forwarding?.keyframeRequests ?? 0, discordVideo: view.discord.video });
+  await sender.evaluate("rig.voice.setCamera(false)");
+  const beforeMute = rebuilds();
+  await sender.evaluate("rig.voice.setMuted(true); 1");
+  await sleep(25000);
+  note("mutedPeer", { rebuilds: rebuilds() - beforeMute });
+  await sender.evaluate("rig.voice.setMuted(false); 1");
+  await sleep(3000);
+  await sender.close();
+  const heardBefore = heard.get(sender.key) ?? 0;
+  const reloadedAt = Date.now();
+  await join("A", sender.secret, true);
+  note("lostJoin", await until(async () => { const bytes = (heard.get(sender.key) ?? 0) - heardBefore; return { done: bytes > 20000, value: { ms: Date.now() - reloadedAt, bytes } }; }, 40000));
   judge(result);
   console.log("AV_WITNESS_PASS isolated relay, headless browsers with a fake camera and microphone; nothing reached the live room");
 } catch (error) {
