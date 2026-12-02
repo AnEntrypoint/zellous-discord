@@ -1,15 +1,19 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+export const WELCOME_HEADING = "**This channel is bridged to Zellous.**";
+
 export const WELCOME_TEXT = [
-  "**This channel is bridged to Zellous.**",
-  "Both ways: messages, replies, edits, deletes, reactions, files and images, pins as a notice, and @mentions. People writing from Zellous show here under their own name.",
-  "Not carried: direct messages, messages inside threads (only that a thread was opened or archived), polls and slash command answers. Stickers cross as a link.",
-  "Voice: join a voice channel and the bridge joins too and connects it to the Zellous voice room of the same name.",
+  WELCOME_HEADING,
+  "Both ways: messages, replies, edits, deletes, reactions, images and file links, and @mentions. People writing from Zellous show here under their own name.",
+  "From Discord only: pins and new or archived threads show in Zellous as a short notice, and stickers as a link.",
+  "Not carried: direct messages, what is said inside a thread of this channel, and polls.",
+  "Voice: join a voice channel and the bridge joins and connects it to the Zellous voice room of the same name, one voice channel at a time.",
   "Soundboard and radio: `/sb help` and `/radio status`."
 ].join("\n");
 
 export interface WelcomeActions {
+  find?(channelId: string): Promise<string | null>;
   post(channelId: string, text: string): Promise<string>;
   pin(channelId: string, messageId: string): Promise<void>;
 }
@@ -33,6 +37,12 @@ export class Welcome {
     if (entry?.pinned) return false;
     try {
       if (!entry) {
+        const existing = await this.actions.find?.(channelId);
+        if (existing) {
+          this.done[channelId] = { messageId: existing, pinned: true };
+          this.persist();
+          return false;
+        }
         const messageId = await this.actions.post(channelId, this.text);
         entry = { messageId, pinned: false };
         this.done[channelId] = entry;

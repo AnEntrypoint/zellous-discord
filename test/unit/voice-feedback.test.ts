@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chimePcm, FAILURE_NOTICE, RECOVERY_NOTICE, VoiceFeedback, type ChannelVoiceState } from "../../src/voice/feedback.js";
-import { Welcome, WELCOME_TEXT } from "../../src/live/welcome.js";
+import { Welcome, WELCOME_HEADING, WELCOME_TEXT } from "../../src/live/welcome.js";
 import { quietPin } from "../../src/live/render.js";
 import { customStatusText } from "../../src/mappers.js";
 import { AudioSettings } from "../../src/voice/audio-settings.js";
@@ -78,7 +78,11 @@ test("the welcome message is posted and pinned once per channel, and a failed pi
     assert.equal(await new Welcome(path, actions).ensure("1"), false);
     assert.deepEqual(calls, ["post 1", "pin 1", "pin 1"]);
     assert.equal(statSync(path).mode & 0o777, 0o600);
-    assert.ok(WELCOME_TEXT.length <= 2000 && WELCOME_TEXT.includes("/sb help") && WELCOME_TEXT.includes("Not carried"));
+    assert.ok(WELCOME_TEXT.length <= 2000 && WELCOME_TEXT.startsWith(WELCOME_HEADING) && WELCOME_TEXT.includes("/sb help") && WELCOME_TEXT.includes("Not carried"));
+    const adopted = new Welcome(join(dir, "lost.json"), { ...actions, find: async () => "old" });
+    assert.equal(await adopted.ensure("2"), false);
+    assert.equal(adopted.posted, 0);
+    assert.equal(calls.length, 3);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
