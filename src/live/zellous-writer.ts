@@ -31,7 +31,7 @@ export class ZellousWriter {
   deletes = 0;
   reactionsSent = 0;
 
-  constructor(private readonly config: Config, private readonly serverId: string, private readonly pool: WirePool, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks, private readonly logger: Logger) {}
+  constructor(private readonly config: Config, private readonly serverId: string, private readonly pool: WirePool, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks, private readonly logger: Logger, private readonly watchPool: Pick<WirePool, "subscribe" | "unsubscribe"> = pool) {}
 
   private keyFor(userId: string): Uint8Array {
     return discordMessageKey(this.config, userId);
@@ -183,15 +183,15 @@ export class ZellousWriter {
       const key = ids.join();
       if (key === watched) return;
       watched = key;
-      this.pool.unsubscribe?.(subId);
+      this.watchPool.unsubscribe?.(subId);
       if (ids.length === 0) return;
-      this.pool.subscribe(subId, [{ kinds: [5, 7], "#e": ids, since }], (event: Event) => {
+      this.watchPool.subscribe(subId, [{ kinds: [5, 7], "#e": ids, since }], (event: Event) => {
         try { observe(event); } catch (error) { this.logger.warn("zellous reaction or deletion handling failed", { message: error instanceof Error ? error.message : String(error) }); }
       });
     };
     const stop = this.links.onChange(() => { timer ??= setTimeout(subscribe, WATCH_DEBOUNCE_MS); });
     subscribe();
-    return () => { stop(); if (timer) clearTimeout(timer); this.pool.unsubscribe?.(subId); };
+    return () => { stop(); if (timer) clearTimeout(timer); this.watchPool.unsubscribe?.(subId); };
   }
 
   samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
