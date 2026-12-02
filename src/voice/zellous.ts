@@ -49,6 +49,35 @@ export function voiceBridgePubkey(config: Config): string {
   return publicKeyHex(voiceBridgeKey(config));
 }
 
+interface SessionText {
+  type?: string;
+  sdp?: string;
+}
+
+export interface Negotiator {
+  createOffer: (...args: unknown[]) => Promise<SessionText>;
+  createAnswer: (...args: unknown[]) => Promise<SessionText>;
+  setLocalDescription?: (description?: SessionText) => Promise<unknown>;
+}
+
+export function acceptMungedOffers<T extends Negotiator>(pc: T): T {
+  const generated = new WeakMap<object, string>();
+  const plain = (original: Negotiator["createOffer"]) => async (...args: unknown[]): Promise<SessionText> => {
+    const description = await original.apply(pc, args);
+    const copy = { type: description.type, sdp: description.sdp };
+    generated.set(copy, String(description.sdp ?? ""));
+    return copy;
+  };
+  pc.createOffer = plain(pc.createOffer);
+  pc.createAnswer = plain(pc.createAnswer);
+  const apply = pc.setLocalDescription;
+  if (apply) pc.setLocalDescription = (description?: SessionText) => {
+    const own = description ? generated.get(description) : undefined;
+    return apply.call(pc, description && description.type === "offer" && own ? { type: "offer", sdp: own } : description);
+  };
+  return pc;
+}
+
 export interface ZellousVoiceState {
   channel: string | null;
   connected: boolean;
@@ -228,10 +257,7 @@ export class ZellousVoiceBridge {
     this.listen(voice, "error", (event) => { this.logger.warn("zellous voice error", { message: String(event.detail?.message ?? "") }); });
     voice.createPeerConnection = (configuration: Record<string, unknown>) => {
       const pc = new (globalThis as unknown as { RTCPeerConnection: new (configuration: Record<string, unknown>) => WirePeerConnection }).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0 });
-      const plain = (original: (...args: unknown[]) => Promise<{ type?: string; sdp?: string }>) => async (...args: unknown[]) => { const description = await original.apply(pc, args); return { type: description.type, sdp: description.sdp }; };
-      pc.createOffer = plain(pc.createOffer);
-      pc.createAnswer = plain(pc.createAnswer);
-      return pc;
+      return acceptMungedOffers(pc);
     };
     this.startDiagnostics(voice);
     return voice;
