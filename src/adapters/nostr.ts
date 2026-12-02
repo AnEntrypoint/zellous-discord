@@ -120,8 +120,6 @@ export class NostrAdapter implements BridgeAdapter {
     } else if (event.operation === "message.reaction") {
       const reaction = event.payload.reaction as DiscordReaction | undefined;
       if (reaction) this.writer.reaction(reaction);
-    } else if (event.operation === "message.typing") {
-      await this.ww.chat.sendTyping();
     } else if (event.operation === "presence.update") {
       const presence = event.payload.presence as { userId?: string; status?: string; custom?: string } | undefined;
       if (presence?.status && /^[0-9]{17,20}$/.test(String(presence.userId))) this.writer.presence(String(presence.userId), presence.status, presence.custom ?? "");
@@ -141,10 +139,9 @@ export class NostrAdapter implements BridgeAdapter {
     };
     attach(this.ww.channels, "updated", (detail) => this.roomEvent(detail, "room.upsert"));
     const lanes = new InboundLanes(this.startedAt - 60000, (error) => { this.logger.warn("zellous message handling failed", { message: error instanceof Error ? error.message : String(error) }); }, (count, ms) => { this.logger.info("zellous message backlog handled", { count, ms }); });
-    this.ww.pool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: Event) => {
+    this.sidePool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: Event) => {
       lanes.push(Number(event.created_at ?? 0) * 1000, async () => { await handler(await this.messageEvent(event, "message.create")); });
     });
-    attach(this.ww.chat, "typing", (detail) => this.sideEvent("message.typing", detail));
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
     const stopSide = this.writer.watch({
       reaction: (reaction, createdAt) => { void handler(this.reactionEvent(reaction, createdAt)).catch((error: unknown) => this.logger.warn("zellous reaction not bridged", { message: error instanceof Error ? error.message : String(error) })); },
@@ -207,7 +204,7 @@ export class NostrAdapter implements BridgeAdapter {
         return;
       }
       const byDTag = new Map(rooms.map((room) => ["zellous-voice:" + room.roomId, room]));
-      this.ww.pool.subscribe("zdb-voice-" + this.serverId, [{ kinds: [30078], "#d": [...byDTag.keys()], since: Math.floor(Date.now() / 1000) - 60 }], (event: Event) => {
+      this.sidePool.subscribe("zdb-voice-" + this.serverId, [{ kinds: [30078], "#d": [...byDTag.keys()], since: Math.floor(Date.now() / 1000) - 60 }], (event: Event) => {
         const dTag = (event.tags ?? []).find((tag: string[]) => tag[0] === "d")?.[1];
         const room = byDTag.get(String(dTag));
         if (!room) return;
@@ -326,7 +323,7 @@ export class NostrAdapter implements BridgeAdapter {
     });
   }
 
-  private sideEvent(operation: "message.typing" | "presence.update" | "message.reaction", detail: WireDetail): CanonicalEvent {
+  private sideEvent(operation: "presence.update" | "message.reaction", detail: WireDetail): CanonicalEvent {
     return createCanonicalEvent({
       schemaVersion: 1,
       source: this.source,
