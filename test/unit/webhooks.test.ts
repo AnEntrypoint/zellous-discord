@@ -23,9 +23,11 @@ test("username rules: control characters cleaned, 80 characters, empty and disco
   assert.equal(webhookUsername("  Ann\u0007  Lee "), "Ann Lee");
   assert.equal(webhookUsername("x".repeat(120))?.length, 80);
   assert.equal(webhookUsername("   "), null);
-  assert.equal(webhookUsername("Discord bridge"), "Disc0rd bridge");
-  assert.equal(webhookUsername("my CLYDE bot"), "my C1YDE bot");
-  assert.equal(webhookUsername("antidiscord clyde"), "antidisc0rd c1yde");
+  assert.equal(webhookUsername("Discord bridge"), "Dis-cord bridge");
+  assert.equal(webhookUsername("my CLYDE bot"), "my CL-YDE bot");
+  assert.equal(webhookUsername("Everyone"), "Everyone (Zellous)");
+  assert.equal(webhookUsername("discord".repeat(20))?.length, 80);
+  assert.equal(webhookUsername("antidiscord clyde"), "antidis-cord cl-yde");
 });
 
 test("picture rules: https only, bounded, no whitespace", () => {
@@ -73,7 +75,7 @@ test("a failing post returns null for the prefix fallback, blocks the channel fo
     if (path === "/users/@me") return { id: BOT };
     if (method === "GET") return [];
     if (path.endsWith("/webhooks")) return { id: "222222222222222222", token: "SECRETTOKEN".repeat(6) };
-    throw new Error("Discord REST failed with status 400 at " + path);
+    throw new Error("Discord REST failed with status 403 at " + path);
   }, { info: () => undefined, warn: (message, detail) => warnings.push(message + JSON.stringify(detail)) }, () => clock, 600000);
   assert.equal(await failing.post("1", { username: "Ann", avatarUrl: "", content: "x" }), null);
   assert.equal(failing.failures, 1);
@@ -87,6 +89,15 @@ test("a failing post returns null for the prefix fallback, blocks the channel fo
   clock += 700000;
   assert.equal(await failing.post("1", { username: "Ann", avatarUrl: "", content: "x" }), null);
   assert.equal(failing.failures, 2);
+});
+
+test("one message Discord rejects falls back alone and the channel keeps its webhook", async () => {
+  const broken = rig([], true);
+  assert.equal(await broken.sender.post("1", { username: "Ann", avatarUrl: "", content: "x" }), null);
+  assert.equal(await broken.sender.post("1", { username: "Ann", avatarUrl: "", content: "x" }), null);
+  assert.equal(broken.sender.failures, 2);
+  assert.equal(broken.sender.mode().mode, "webhook");
+  assert.equal(broken.calls.filter((call) => call.path.startsWith("/webhooks/")).length, 2);
 });
 
 test("a refused username falls back without calling Discord", async () => {

@@ -22,7 +22,8 @@ export interface WebhookPost {
 export function webhookUsername(name: string): string | null {
   const cleaned = name.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   if (cleaned.length < 1) return null;
-  return cleaned.replace(/(d)(isc)o(rd)/gi, "$1$20$3").replace(/(c)l(yde)/gi, "$11$2");
+  const split = cleaned.replace(/(dis)(cord)/gi, "$1-$2").replace(/(cl)(yde)/gi, "$1-$2");
+  return (/^(everyone|here)$/i.test(split) ? split + " (Zellous)" : split).slice(0, 80);
 }
 
 export class WebhookSender {
@@ -75,6 +76,11 @@ export class WebhookSender {
     } catch (error) {
       this.failures += 1;
       this.fallbacks += 1;
+      if (/status 400\b/.test(error instanceof Error ? error.message : "")) {
+        this.lastError = "Discord rejected one webhook message (status 400)";
+        this.log.warn("webhook message rejected, this one posts as the bot with a [name] prefix", { error: this.lastError });
+        return null;
+      }
       this.hooks.delete(channelId);
       this.blockedUntil.set(channelId, this.now() + this.blockMs);
       if (this.fallbacks === 1 || this.failures % 20 === 1) this.log.warn("degraded prefix mode: Zellous messages post as the bot with a [name] prefix; grant Manage Webhooks to restore names and avatars", { channels: this.blockedUntil.size });
