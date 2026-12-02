@@ -43,6 +43,7 @@ const { MessageLinks } = await import("../dist/live/links.js");
 const { createDiscordRequest, sleep } = await import("./discord-rest.mjs");
 const { finalizeEvent, generateSecretKey } = await import("nostr-tools/pure");
 const { MappingStore } = await import("../dist/mapping.js");
+const { Ledger } = await import("../dist/ledger.js");
 const { discordMessageKey } = await import("../dist/live/source.js");
 const { bridgeSecretKey } = await import("../dist/identity.js");
 const { acquireRelayBudget } = await import("../dist/relay-budget.js");
@@ -125,7 +126,7 @@ async function failureMark() {
 
 async function zellousFailure() {
   const live = new Set((await rest("GET", "/guilds/" + config.discordGuildId + "/channels")).map((channel) => channel.id));
-  const gone = new MappingStore(config.bridgeStateDir).allRooms().find((room) => room.type === "text" && /^[0-9]{17,20}$/.test(String(room.discordId ?? "")) && !live.has(room.discordId));
+  const gone = new MappingStore(new Ledger(join(config.bridgeStateDir, "bridge-ledger.jsonl"))).allRooms().find((room) => room.type === "text" && /^[0-9]{17,20}$/.test(String(room.discordId ?? "")) && !live.has(room.discordId));
   assert.ok(gone, "no mapped room without a Discord channel to fail against");
   const serverId = resolveServerId(config, ownerHex(config));
   const root = channelRoot(serverId, gone.discordId);
