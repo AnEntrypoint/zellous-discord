@@ -73,6 +73,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private client: Client | null = null;
   readonly profiles: ProfileResolver;
   private readonly ownReactions = new Set<string>();
+  readonly ownPins = new Set<string>();
   private gatewayDisconnects = 0;
   private gatewayReconnecting = 0;
   private gatewayResumes = 0;
@@ -375,7 +376,7 @@ export class DiscordAdapter implements BridgeAdapter {
     if (correction && !message.editedTimestamp) return;
     const type = Number(message.type ?? 0);
     if (!BRIDGED_MESSAGE_TYPES.has(type)) return;
-    if (type === PIN_MESSAGE_TYPE && message.author?.id === this.client?.user?.id) return;
+    if (type === PIN_MESSAGE_TYPE && this.ownPins.has(String(message.reference?.messageId ?? ""))) return;
     const channelId = String(message.channelId ?? message.channel?.id ?? "");
     let parts = messageParts(message);
     if (type === PIN_MESSAGE_TYPE) parts = { content: "📌 pinned a message to this channel", attachments: [], stickers: [], embeds: [] };
