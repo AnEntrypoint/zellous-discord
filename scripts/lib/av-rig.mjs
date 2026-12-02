@@ -12,15 +12,16 @@ const PAGE = `import * as NostrTools from "nostr-tools";
 import * as XState from "xstate";
 import { createWireweave } from "wireweave";
 window.rig = {
-  async join(relay, serverId, channel, name) {
-    const ww = createWireweave({ nostrTools: NostrTools, xstate: XState, relays: [relay], storage: localStorage });
-    ww.auth.importKey(Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join(""));
+  async join(relay, serverId, channel, name, key, loseJoin) {
+    const ww = createWireweave({ nostrTools: NostrTools, xstate: XState, relays: [].concat(relay), storage: localStorage });
+    ww.auth.importKey(key || Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join(""));
     ww.pool.autoRotate = false;
     ww.pool.connect();
     const voice = ww.ensureVoice({ serverId, displayName: name, onAudioTrack: () => {}, onVideoTrack: () => {} });
     this.voice = voice; this.ww = ww; this.warnings = [];
     voice.addEventListener("media-warning", (event) => this.warnings.push(event.detail.message));
     voice.setPttMode(false);
+    if (loseJoin) { const publish = voice._publishPresence.bind(voice); voice._publishPresence = (action) => publish(action === "join" ? "heartbeat" : action); }
     await voice.connect(channel, { displayName: name });
     return ww.auth.pubkey;
   },
@@ -76,7 +77,8 @@ export async function startRig(root) {
     const session = (await send("Target.attachToTarget", { targetId: target, flatten: true })).sessionId;
     const evaluate = async (expression) => { const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, session); if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text); return result.result.value; };
     for (let attempt = 0; attempt < 100; attempt += 1) { if (await evaluate("window.rigReady === true").catch(() => false)) break; await sleep(200); }
-    return { evaluate };
+    const close = async () => { await send("Target.disposeBrowserContext", { browserContextId: context }); };
+    return { evaluate, close };
   }
   const close = async () => { socket.close(); browser.kill("SIGKILL"); http.close(); relay.wss.close(); await sleep(500); rmSync(work, { recursive: true, force: true, maxRetries: 5 }); };
   return { work, relayUrl: relay.url, relay, openPage, close };

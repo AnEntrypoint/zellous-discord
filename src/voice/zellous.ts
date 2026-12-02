@@ -7,6 +7,7 @@ import { appendBounded, writeFileAtomic } from "../state-files.js";
 import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
 import { HubForwarding, type ForwardVoice, type ForwardingState } from "./hub-forward.js";
+import { DeadSessionWatch, type WatchedVoice } from "./dead-session.js";
 import { capAudioBandwidth, OPUS_MAX_KBPS } from "./limits.js";
 import type { WireAudioTrack, WireEvent, WireEventTarget, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
 
@@ -131,10 +132,12 @@ export class ZellousVoiceBridge {
   private keepaliveTimer: NodeJS.Timeout | null = null;
   private forwardTimer: NodeJS.Timeout | null = null;
   private forwarding: HubForwarding | null = null;
+  private deadSessions: DeadSessionWatch | null = null;
 
   forwardingSamples(): Array<{ name: string; value: number; kind: "gauge" | "counter" }> {
     const state = this.forwarding?.state();
     return [
+      { name: "voice.dead_peer_rebuilds", value: this.deadSessions?.rebuilds ?? 0, kind: "counter" },
       { name: "voice.hub_is_bridge", value: state?.bridgeIsHub ? 1 : 0, kind: "gauge" },
       { name: "voice.hub_video_sources", value: state?.videoSources ?? 0, kind: "gauge" },
       { name: "voice.hub_video_relays", value: state?.videoRelays ?? 0, kind: "gauge" },
@@ -300,9 +303,10 @@ export class ZellousVoiceBridge {
       return quality && voice.sfu?.hub === own && voice._roomPolicy ? capAudioBandwidth(quality.mungeRemoteOpus(edited, voice._roomPolicy), voice._roomPolicy.bitrateKbps) : edited;
     };
     this.forwarding = new HubForwarding(() => this.ww?.voice as unknown as ForwardVoice | null, own);
+    this.deadSessions = new DeadSessionWatch(() => this.ww?.voice as unknown as WatchedVoice | null, (peer) => this.logger.warn("zellous voice peer rebuilt", { peer: peer.pubkey.slice(0, 8), why: peer.why, forMs: peer.forMs }));
     if (this.forwardTimer) clearInterval(this.forwardTimer);
     this.forwardTimer = setInterval(() => {
-      try { this.forwarding?.tick(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
+      try { this.deadSessions?.tick(); this.forwarding?.tick(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
     }, FORWARD_TICK_MS);
     this.forwardTimer.unref();
     this.startDiagnostics(voice);
