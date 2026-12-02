@@ -63,6 +63,8 @@ Voice and presence comforts (docs/RUNBOOK.md section 17): voice channel status, 
 
 Never attach a debugger or Node inspector to the live service: a probe expression killed it on 2026-12-02; read /health, /metrics and the log, or add a field to them.
 
+Bridge as voice hub (docs/RUNBOOK.md section 15a): the bridge forwards Zellous audio, camera and screen share unchanged (VP8), relays keyframe requests, applies the room quality policy at the senders and publishes the limits in /health limits; Discord gets audio only. npm run av:witness proves it on an isolated relay with headless browsers.
+
 Zellous author names and relay request slots (docs/RUNBOOK.md section 16): some relays cap one connection at about 20 subscriptions, so lookups and the bridge's own watches use a second set of relay connections; /health relays.requests and relays.lookupRequests must show nothing waiting (npm run name:witness).
 
 Message fidelity (docs/RUNBOOK.md section 16): src/live/links.ts pairs the two copies of a message (data/message-links.json); replies, edits, deletes and reactions only cross for paired messages. npm run fidelity:witness is the live witness and cleans up after itself.
