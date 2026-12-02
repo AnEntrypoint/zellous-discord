@@ -66,7 +66,7 @@ const entries = [
   { name: "welcome:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "name:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "name:speed", args: ["--self-test"], windows: ["offline"] },
-  { name: "name:speed", windows: ["b"], live: true },
+  { name: "name:speed", windows: ["chaos"], live: true },
   { name: "thread:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "dogfood", args: ["--self-test"], windows: ["offline"] },
   { name: "catchup:witness", args: ["--self-test"], windows: ["offline"] },
