@@ -35,7 +35,7 @@ if (process.argv.includes("--self-test")) {
 
 const { loadConfigFromEnvFile } = await import("../dist/config.js");
 const { ownerHex, resolveServerId } = await import("../dist/identity.js");
-const { channelRoot } = await import("../dist/live/source.js");
+const { channelRoot, discordMessageKey } = await import("../dist/live/source.js");
 const { acquireRelayBudget } = await import("../dist/relay-budget.js");
 const { createDiscordRequest, sleep } = await import("./discord-rest.mjs");
 
@@ -73,8 +73,8 @@ const referencing = (kind, id) => query({ kinds: [kind], "#e": [id], limit: 20 }
 const recent = async () => await rest("GET", "/channels/" + CHANNEL + "/messages?limit=50");
 const message = async (body) => { const created = await rest("POST", "/channels/" + CHANNEL + "/messages", { allowed_mentions: { parse: [] }, ...body }); discordIds.add(created.id); return created; };
 
-async function publish(kind, tags, content) {
-  const event = finalizeEvent({ kind, created_at: Math.floor(Date.now() / 1000), tags, content }, key);
+async function publish(kind, tags, content, signer = key) {
+  const event = finalizeEvent({ kind, created_at: Math.floor(Date.now() / 1000), tags, content }, signer);
   await acquireRelayBudget(config, 1);
   const settled = await Promise.race([Promise.allSettled(pool.publish(config.nostrRelays, event)), sleep(10000).then(() => [])]);
   assert.ok(settled.some((entry) => entry.status === "fulfilled"), "no relay accepted a test event");
@@ -170,10 +170,17 @@ async function cleanup() {
   for (const item of await recent()) if (item.content?.includes(label) || discordIds.has(item.id) || (item.type === 6 || item.type === 18) && item.timestamp && Date.parse(item.timestamp) / 1000 >= startedAt) {
     await rest("DELETE", "/channels/" + CHANNEL + "/messages/" + item.id).catch(() => failures.push(item.id));
   }
-  await sleep(8000);
+  await sleep(10000);
   for (const id of zellousIds) await publish(5, [["e", id]], "deleted").catch(() => failures.push("zellous " + id.slice(0, 8)));
+  const noticeKey = discordMessageKey(config, "discord-notices");
+  for (const notice of (await chat()).filter((event) => event.pubkey === getPublicKey(noticeKey) && event.content.includes(label))) await publish(5, [["e", notice.id]], "deleted", noticeKey).catch(() => failures.push("notice"));
+  await sleep(5000);
+  const mine = (await chat()).filter((event) => event.content.includes(label));
+  const removals = mine.length === 0 ? [] : await query({ kinds: [5], "#e": mine.map((event) => event.id), limit: 100 });
+  const undeleted = mine.filter((event) => !removals.some((removal) => removal.pubkey === event.pubkey && removal.tags.some((tag) => tag[1] === event.id)));
+  if (undeleted.length > 0) process.exitCode = 1;
   const left = (await recent()).filter((item) => item.content?.includes(label) || discordIds.has(item.id));
-  console.log("FIDELITY_CLEANUP discordLeft=" + left.length + " failures=" + failures.length);
+  console.log("FIDELITY_CLEANUP discordLeft=" + left.length + " zellousUndeleted=" + undeleted.length + " failures=" + failures.length);
   pool.destroy();
   if (left.length > 0) process.exitCode = 1;
 }

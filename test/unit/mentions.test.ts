@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nip19, type Event } from "nostr-tools";
-import { MemberDirectory, resolveMentions, type DirectoryMember } from "../../src/live/mentions.js";
+import { MemberDirectory, mentionTagsOf, resolveMentions, type DirectoryMember } from "../../src/live/mentions.js";
 import { parseMentionMap } from "../../src/live/render.js";
 import { MessageLinks } from "../../src/live/links.js";
 import { ZellousWriter } from "../../src/live/zellous-writer.js";
@@ -22,7 +22,8 @@ const three = member("100000000000000003", key("3"), "hookah smoking catterpilla
 const twinA = member("100000000000000004", key("4"), "Sam");
 const twinB = member("100000000000000005", key("5"), "sam");
 const members = [long, longDong, three, twinA, twinB];
-const plain = { pubkeys: [], reply: false, author: key("f") };
+const plain = { tags: [], reply: false, author: key("f") };
+const tag = (pubkey: string, name: string) => ({ pubkey, name });
 
 test("names with spaces match longest first and stop at punctuation", () => {
   assert.deepEqual(resolveMentions("@long dong, @LONG and (@hookah smoking catterpillar)!", plain, members), { content: "<@" + longDong.id + ">, <@" + long.id + "> and (<@" + three.id + ">)!", users: [longDong.id, long.id, three.id] });
@@ -34,17 +35,26 @@ test("unknown names, longer words, e-mail addresses, code, links, everyone and a
   assert.deepEqual(resolveMentions(text, plain, [...members, member("100000000000000009", key("9"), "everyone")]), { content: text, users: [] });
 });
 
-test("a p tag settles an ambiguous name, resolves npub references and pings when the text has no name", () => {
-  assert.deepEqual(resolveMentions("hi @Sam", { ...plain, pubkeys: [key("5")] }, members).users, [twinB.id]);
+test("a mention tag settles an ambiguous name, resolves npub references and pings when the text lacks the name", () => {
+  assert.deepEqual(resolveMentions("hi @Sam", { ...plain, tags: [tag(key("5"), "Sam")] }, members).users, [twinB.id]);
   assert.equal(resolveMentions("see nostr:" + nip19.npubEncode(key("3")), plain, members).content, "see <@" + three.id + ">");
-  assert.deepEqual(resolveMentions("hello", { ...plain, pubkeys: [key("2"), key("e"), key("f")] }, members), { content: "hello <@" + longDong.id + ">", users: [longDong.id] });
-  assert.deepEqual(resolveMentions("hello", { ...plain, reply: true, pubkeys: [key("2")] }, members), { content: "hello", users: [] });
+  assert.deepEqual(resolveMentions("hello", { ...plain, tags: [tag(key("2"), "long dong"), tag(key("e"), "nobody")] }, members), { content: "hello <@" + longDong.id + ">", users: [longDong.id] });
+  assert.deepEqual(resolveMentions("hello", { ...plain, reply: true, tags: [tag(key("2"), "long dong")] }, members), { content: "hello", users: [] });
+});
+
+test("a tag naming a Zellous person never pings the Discord member who shares that name, and a tag on the bridge key falls back to the name", () => {
+  assert.deepEqual(resolveMentions("hi @long dong", { ...plain, tags: [tag(key("e"), "long dong")] }, members), { content: "hi @long dong", users: [] });
+  assert.deepEqual(resolveMentions("hi @long dong", { ...plain, tags: [tag(key("e"), "long dong")], bridgePubkeys: [key("e")] }, members).users, [longDong.id]);
+});
+
+test("only marked p tags are mentions", () => {
+  assert.deepEqual(mentionTagsOf([["p", key("1")], ["p", key("2"), "", "mention", "long dong"], ["p", "zz", "", "mention", "x"], ["p", key("3"), "", "mention"]]), [tag(key("2"), "long dong")]);
 });
 
 test("configured aliases and linked Zellous accounts ping the mapped Discord user", () => {
   const map = parseMentionMap("boss=" + long.id + "," + key("a") + "=" + three.id);
   assert.deepEqual(resolveMentions("@boss", plain, members, map).users, [long.id]);
-  assert.deepEqual(resolveMentions("yo", { ...plain, pubkeys: [key("a")] }, members, map).users, [three.id]);
+  assert.deepEqual(resolveMentions("yo", { ...plain, tags: [tag(key("a"), "Boss")] }, members, map).users, [three.id]);
   assert.throws(() => parseMentionMap("ann=nope"));
 });
 
@@ -86,7 +96,7 @@ test("a Discord mention reaches Zellous as a p tag for the mentioned user's brid
     const message: MessageRecord = { messageId: "m", discordId: "1000000000000000001", zellousEventId: null, roomId: "room-805320534370943016", author: { source: "discord", sourceUserId: "400000000000000001", bridgePubkey: key("b"), displayName: "Ann", avatarUrl: null }, content: "hi @long dong", createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [longDong.id], mentionRefs: [{ userId: longDong.id, name: "long dong", avatarUrl: null }], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 };
     await writer.message(message, false);
     const chat = published.find((event) => event.kind === 42)!;
-    assert.deepEqual(chat.tags.filter((tag) => tag[0] === "p").map((tag) => tag[1]), [discordMessagePubkey(config, longDong.id), key("a")]);
+    assert.deepEqual(chat.tags.filter((entry) => entry[0] === "p"), [["p", discordMessagePubkey(config, longDong.id), "", "mention", "long dong"], ["p", key("a"), "", "mention", "long dong"]]);
     assert.ok(published.some((event) => event.kind === 0 && event.pubkey === discordMessagePubkey(config, longDong.id) && event.content.includes("long dong")));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

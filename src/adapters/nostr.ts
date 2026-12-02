@@ -18,6 +18,7 @@ import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type
 import { ZellousNames, type NamePool } from "../live/names.js";
 import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap } from "../live/source.js";
 import { InboundLanes } from "../live/lanes.js";
+import { mentionTagsOf } from "../live/mentions.js";
 import { MessageLinks } from "../live/links.js";
 import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
@@ -271,7 +272,8 @@ export class NostrAdapter implements BridgeAdapter {
     };
     if (!message.content && (message.attachments.length === 0 || createdAt < this.startedAt - 300000)) return this.suppressedEvent(eventId, operation);
     const parent = message.replyTo ? this.links.byZellous(message.replyTo) : null;
-    message.mentions = [...new Set(tags.filter((tag) => tag[0] === "p" && /^[0-9a-f]{64}$/.test(tag[1] ?? "")).map((tag) => tag[1]))];
+    message.mentionTags = mentionTagsOf(tags);
+    message.mentions = [...new Set(message.mentionTags.map((tag) => tag.pubkey))];
     if (parent) message.replyContext = { name: parent.name, text: excerpt(parent.text) };
     return createCanonicalEvent({
       schemaVersion: 1,

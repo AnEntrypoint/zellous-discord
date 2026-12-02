@@ -1,4 +1,5 @@
 import { guestVoiceState, type GuestVoiceStateOut } from "../guests/voice-state.js";
+import { bridgeSecretKey, publicKeyHex } from "../identity.js";
 import type { GatewayState } from "../connectivity.js";
 import { Client, Events, GatewayIntentBits, Partials, type PartialUser, type User, type AnyThreadChannel, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
 import { createHash } from "node:crypto";
@@ -148,8 +149,9 @@ export class DiscordAdapter implements BridgeAdapter {
     if (this.links.byZellous(zellousId)) return;
     const channelId = messageChannelId(message, this.mapping, roomRef);
     const body = withAttachmentUrls(message.content, message.attachments);
-    const wanted = message.mentions.length > 0 || /@|nostr:npub1/.test(body);
-    const mentions = wanted ? resolveMentions(body, { pubkeys: message.mentions, reply: Boolean(message.replyTo), author: message.author.sourceUserId }, await this.members.list(), this.config.mentionMap) : { content: body, users: [] as string[] };
+    const mentionTags = message.mentionTags ?? [];
+    const wanted = mentionTags.length > 0 || /@|nostr:npub1/.test(body);
+    const mentions = wanted ? resolveMentions(body, { tags: mentionTags, reply: Boolean(message.replyTo), author: message.author.sourceUserId, bridgePubkeys: [publicKeyHex(bridgeSecretKey(this.config))] }, await this.members.list(), this.config.mentionMap) : { content: body, users: [] as string[] };
     let text = mentions.content;
     const parent = message.replyTo ? this.links.byZellous(message.replyTo) : null;
     if (message.replyTo) {

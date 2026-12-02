@@ -163,7 +163,8 @@ export interface MessageRecord {
   deleted: boolean;
   contentVersion: number;
   replyContext?: ReplyContext | null
-  mentionRefs?: MentionRef[];
+  mentionRefs?: MentionRef[]
+  mentionTags?: { pubkey: string; name: string }[];
 }
 
 export interface PresenceRecord {
