@@ -44,7 +44,8 @@ import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
 import { RadioCommand } from "./radio/command.js";
 import { chimePcm, VoiceFeedback } from "./voice/feedback.js";
-import { Welcome, WELCOME_HEADING } from "./live/welcome.js";
+import { Welcome, WELCOME_HEADING, welcomeText } from "./live/welcome.js";
+import { zellousJoinLink } from "./live/join.js";
 import { channelRoot } from "./live/source.js";
 import { TypingRelay } from "./live/typing.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
@@ -163,9 +164,9 @@ export class BridgeService {
       this.startTyping(config, serverId, mapping);
       if (config.sbCommands && this.discord instanceof DiscordAdapter) {
         this.sbPlayer = new ClipPlayer(this.voice!.clipSink());
-        this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config) });
+        this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config), joinLink: zellousJoinLink(serverId) });
         const sb = this.sb;
-        const radioCommand = new RadioCommand(() => this.radio!.snapshot());
+        const radioCommand = new RadioCommand(() => this.radio!.snapshot(), zellousJoinLink(serverId));
         this.discord.interactionHandler = async (interaction) => { const incoming = interaction as unknown as SbInteraction; await (incoming.commandName === "radio" ? radioCommand.handle(incoming) : sb.handle(incoming)); };
         if (process.env.ZDBRIDGE_PROBE !== "1") void registerSbCommands(config.discordToken.reveal(), config.discordGuildId).then((result) => { this.sbRegistration = result; if (result.registered) this.logger?.info("sb commands registered"); else this.logger?.warn("sb commands not registered", { error: result.error }); });
       }
@@ -323,7 +324,7 @@ export class BridgeService {
     this.feedbackTimer = setInterval(() => { void feedback.tick(voice.channelStates()); }, 5000);
     this.feedbackTimer.unref();
     if (!config.welcome) return;
-    const welcome = new Welcome(join(config.bridgeStateDir, "welcome.json"), { find: (channelId) => discord.findOwnPin(channelId, WELCOME_HEADING), post: (channelId, text) => discord.postNotice(channelId, text), pin: (channelId, messageId) => discord.pinOwn(channelId, messageId) }, (message, channelId) => log.warn("welcome message not pinned", { channelId, message: message.slice(0, 160) }));
+    const welcome = new Welcome(join(config.bridgeStateDir, "welcome.json"), { find: (channelId) => discord.findOwnPin(channelId, WELCOME_HEADING), post: (channelId, text) => discord.postNotice(channelId, text), pin: (channelId, messageId) => discord.pinOwn(channelId, messageId), edit: (channelId, messageId, text) => discord.editNotice(channelId, messageId, text) }, (message, channelId) => log.warn("welcome message not pinned or updated", { channelId, message: message.slice(0, 160) }), welcomeText(zellousJoinLink(resolveServerId(config, ownerHex(config)))));
     const round = async (): Promise<void> => {
       const live = new Set(await discord.textChannelIds());
       const bridged = [...new Set(mapping.allRooms().map((room) => String(room.discordId ?? "")))].filter((id) => live.has(id));
@@ -332,7 +333,7 @@ export class BridgeService {
         if (this.stopping) return;
         if (await welcome.ensure(channelId)) { pinned += 1; await new Promise((resolve) => setTimeout(resolve, 3000)); }
       }
-      log.info("welcome messages checked", { channels: bridged.length, pinned, posted: welcome.posted });
+      log.info("welcome messages checked", { channels: bridged.length, pinned, posted: welcome.posted, edited: welcome.edited });
     };
     let running = false;
     const guarded = (): void => { if (running || this.stopping) return; running = true; void round().catch((error: unknown) => log.warn("welcome round failed", { message: error instanceof Error ? error.message : String(error) })).finally(() => { running = false; }); };

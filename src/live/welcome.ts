@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -16,14 +17,22 @@ export interface WelcomeActions {
   find?(channelId: string): Promise<string | null>;
   post(channelId: string, text: string): Promise<string>;
   pin(channelId: string, messageId: string): Promise<void>;
+  edit?(channelId: string, messageId: string, text: string): Promise<void>;
 }
 
+export function welcomeText(joinLink: string): string {
+  return joinLink ? WELCOME_TEXT + "\nNew to Zellous? [Open this server in Zellous](<" + joinLink + ">). It needs no account: the first visit makes one in your browser." : WELCOME_TEXT;
+}
+
+const digest = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
 export class Welcome {
-  private readonly done: Record<string, { messageId: string; pinned: boolean }>;
+  private readonly done: Record<string, { messageId: string; pinned: boolean; text?: string }>;
   posted = 0;
+  edited = 0;
 
   constructor(private readonly path: string, private readonly actions: WelcomeActions, private readonly warn: (message: string, channelId: string) => void = () => undefined, private readonly text: string = WELCOME_TEXT) {
-    this.done = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Record<string, { messageId: string; pinned: boolean }> : {};
+    this.done = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Record<string, { messageId: string; pinned: boolean; text?: string }> : {};
   }
 
   private persist(): void {
@@ -32,19 +41,34 @@ export class Welcome {
     renameSync(this.path + ".tmp", this.path);
   }
 
+  private async refresh(channelId: string, entry: { messageId: string; text?: string }): Promise<boolean> {
+    const wanted = digest(this.text);
+    if (entry.text === wanted || !this.actions.edit) return false;
+    try {
+      await this.actions.edit(channelId, entry.messageId, this.text);
+      entry.text = wanted;
+      this.edited += 1;
+      this.persist();
+      return true;
+    } catch (error) {
+      this.warn(error instanceof Error ? error.message : String(error), channelId);
+      return false;
+    }
+  }
+
   async ensure(channelId: string): Promise<boolean> {
     let entry = this.done[channelId];
-    if (entry?.pinned) return false;
+    if (entry?.pinned) return await this.refresh(channelId, entry);
     try {
       if (!entry) {
         const existing = await this.actions.find?.(channelId);
         if (existing) {
           this.done[channelId] = { messageId: existing, pinned: true };
           this.persist();
-          return false;
+          return await this.refresh(channelId, this.done[channelId]);
         }
         const messageId = await this.actions.post(channelId, this.text);
-        entry = { messageId, pinned: false };
+        entry = { messageId, pinned: false, text: digest(this.text) };
         this.done[channelId] = entry;
         this.posted += 1;
         this.persist();
