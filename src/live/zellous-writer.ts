@@ -8,7 +8,7 @@ import type { DiscordReaction, MessageRecord, ZellousReaction } from "../types.j
 import type { WirePool } from "../wireweave-types.js";
 import type { MessageLinks, MessageLink } from "./links.js";
 import { linkedPubkeys, mentionTag } from "./mentions.js";
-import { confirmedPublish } from "./publish-confirm.js";
+import { confirmedPublish, publishWithRetry } from "./publish-confirm.js";
 import { reactionForZellous, replyPrefix } from "./render.js";
 import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent, EDIT_RETIRE } from "./source.js";
 
@@ -16,6 +16,7 @@ const PROFILE_REPEAT_MS = 30 * 60 * 1000;
 const WATCH_LIMIT = 400;
 const WATCH_DEBOUNCE_MS = 750;
 const FAILURE_MARK = "⚠️";
+export const PUBLISH_RETRY_MS = [4000, 15000];
 
 export interface ZellousSideHandlers {
   reaction(reaction: ZellousReaction, createdAt: number): void;
@@ -25,6 +26,7 @@ export interface ZellousSideHandlers {
 const CUSTOM_CAP = 60;
 
 export class ZellousWriter {
+  retryDelays: number[] = PUBLISH_RETRY_MS;
   private readonly publishedProfiles = new Map<string, { key: string; at: number }>();
   edits = 0;
   private statusesSent = 0;
@@ -107,7 +109,7 @@ export class ZellousWriter {
     if (existing) this.links.replace(existing.zellousId, link);
     else this.links.add(link);
     this.publishProfile(userId, username, message.author.avatarUrl);
-    if (!await confirmedPublish(this.pool, signed)) {
+    if (!await publishWithRetry(() => confirmedPublish(this.pool, signed), this.retryDelays)) {
       this.links.remove(signed.id);
       if (existing) this.links.add(existing);
       throw new Error("no relay accepted the bridged message");
