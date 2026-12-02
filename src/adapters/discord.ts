@@ -17,7 +17,7 @@ import type { ActorRef, AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEv
 import { MessageLinks, type MessageLink } from "../live/links.js";
 import { MemberDirectory, MENTION_LIMIT, resolveMentions } from "../live/mentions.js";
 import { isEmptyParts, messageParts, type MessageBody } from "../live/discord-parts.js";
-import { chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, quietPin, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
+import { chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, insideThread, quietPin, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
 
 export const BASE_INTENTS = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessageTyping, GatewayIntentBits.GuildVoiceStates];
 export const PRIVILEGED_INTENTS = [GatewayIntentBits.MessageContent, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildMembers];
@@ -459,6 +459,7 @@ export class DiscordAdapter implements BridgeAdapter {
     if (!BRIDGED_MESSAGE_TYPES.has(type)) return;
     if (type === PIN_MESSAGE_TYPE && quietPin(String(message.author?.id ?? ""), String(this.client?.user?.id ?? ""), Boolean(this.links.byDiscord(String(message.reference?.messageId ?? ""))))) return;
     const channelId = String(message.channelId ?? message.channel?.id ?? "");
+    if (insideThread(this.client?.channels.cache.get(channelId) ?? message.channel)) return;
     let parts = messageParts(message);
     if (type === PIN_MESSAGE_TYPE) parts = { content: "📌 pinned a message to this channel", attachments: [], stickers: [], embeds: [] };
     if (isEmptyParts(parts) || !message.author?.id) {

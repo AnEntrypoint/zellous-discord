@@ -61,6 +61,10 @@ Voice mixers use the soft limiter in src/voice/limiter.ts (npm run clip:witness)
 
 Voice and presence comforts (docs/RUNBOOK.md section 17): voice channel status, failure and recovery notices, bot status, custom status as Zellous presence, chime (off), and a pinned welcome per channel behind BRIDGE_WELCOME (default off, on in the live service since 2026-12-02 by owner request; npm run welcome:witness). Witness npm run comforts:witness. Slash commands: npm run sb-commands:witness.
 
+Never attach a debugger or Node inspector to the live service: a probe expression killed it on 2026-12-02; read /health, /metrics and the log, or add a field to them.
+
+Zellous author names and relay request slots (docs/RUNBOOK.md section 16): some relays cap one connection at about 20 subscriptions, so lookups and the bridge's own watches use a second set of relay connections; /health relays.requests and relays.lookupRequests must show nothing waiting (npm run name:witness).
+
 Message fidelity (docs/RUNBOOK.md section 16): src/live/links.ts pairs the two copies of a message (data/message-links.json); replies, edits, deletes and reactions only cross for paired messages. npm run fidelity:witness is the live witness and cleans up after itself.
 
 Alert delivery: one GitHub issue per alert kind on AnEntrypoint/zellous-discord (scripts/alert-issues.mjs from cron, the pin-drift workflow for pin drift), deduplicated and closed when the condition clears; docs/RUNBOOK.md section 13.
