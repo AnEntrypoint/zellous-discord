@@ -105,6 +105,7 @@
     "voice:tone-peer": "node scripts/voice-tone-peer.mjs",
     "sb:witness": "node scripts/sb-witness.mjs",
     "comforts:witness": "node scripts/comforts-witness.mjs",
+    "welcome:witness": "node scripts/welcome-witness.mjs",
     "sb-commands:witness": "node scripts/sb-commands-witness.mjs",
     "sound:witness": "node scripts/sound-witness.mjs",
     "limiter:vectors": "node scripts/limiter-vectors.mjs",

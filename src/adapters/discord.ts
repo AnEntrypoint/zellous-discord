@@ -232,6 +232,16 @@ export class DiscordAdapter implements BridgeAdapter {
     return id;
   }
 
+  async textChannelIds(): Promise<string[]> {
+    const channels = await discordRequest(this.config, "GET", "/guilds/" + this.config.discordGuildId + "/channels") as Array<{ id: string; type: number }>;
+    return channels.filter((channel) => channel.type === 0 || channel.type === 5).map((channel) => channel.id);
+  }
+
+  async findOwnPin(channelId: string, heading: string): Promise<string | null> {
+    const pins = await discordRequest(this.config, "GET", "/channels/" + channelId + "/pins") as Array<{ id: string; content?: string; author?: { id?: string } }>;
+    return pins.find((pin) => pin.author?.id === this.client?.user?.id && String(pin.content ?? "").startsWith(heading))?.id ?? null;
+  }
+
   async pinOwn(channelId: string, messageId: string): Promise<void> {
     await discordRequest(this.config, "PUT", "/channels/" + channelId + "/pins/" + messageId);
   }

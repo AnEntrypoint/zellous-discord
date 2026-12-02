@@ -44,7 +44,7 @@ import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
 import { RadioCommand } from "./radio/command.js";
 import { chimePcm, VoiceFeedback } from "./voice/feedback.js";
-import { Welcome } from "./live/welcome.js";
+import { Welcome, WELCOME_HEADING } from "./live/welcome.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
 import type { Config } from "./config.js";
@@ -306,15 +306,21 @@ export class BridgeService {
     this.feedbackTimer = setInterval(() => { void feedback.tick(voice.channelStates()); }, 5000);
     this.feedbackTimer.unref();
     if (!config.welcome) return;
-    const welcome = new Welcome(join(config.bridgeStateDir, "welcome.json"), { post: (channelId, text) => discord.postNotice(channelId, text), pin: (channelId, messageId) => discord.pinOwn(channelId, messageId) }, (message, channelId) => log.warn("welcome message not pinned", { channelId, message: message.slice(0, 160) }));
-    const timer = setTimeout(() => { void (async () => {
-      for (const room of mapping.allRooms()) {
+    const welcome = new Welcome(join(config.bridgeStateDir, "welcome.json"), { find: (channelId) => discord.findOwnPin(channelId, WELCOME_HEADING), post: (channelId, text) => discord.postNotice(channelId, text), pin: (channelId, messageId) => discord.pinOwn(channelId, messageId) }, (message, channelId) => log.warn("welcome message not pinned", { channelId, message: message.slice(0, 160) }));
+    const round = async (): Promise<void> => {
+      const live = new Set(await discord.textChannelIds());
+      const bridged = [...new Set(mapping.allRooms().map((room) => String(room.discordId ?? "")))].filter((id) => live.has(id));
+      let pinned = 0;
+      for (const channelId of bridged) {
         if (this.stopping) return;
-        if ((room.type === "text" || room.type === "announcement") && /^[0-9]{17,20}$/.test(String(room.discordId ?? "")) && await welcome.ensure(String(room.discordId))) await new Promise((resolve) => setTimeout(resolve, 3000));
+        if (await welcome.ensure(channelId)) { pinned += 1; await new Promise((resolve) => setTimeout(resolve, 3000)); }
       }
-      log.info("welcome messages checked", { posted: welcome.posted });
-    })(); }, 60000);
-    timer.unref();
+      log.info("welcome messages checked", { channels: bridged.length, pinned, posted: welcome.posted });
+    };
+    let running = false;
+    const guarded = (): void => { if (running || this.stopping) return; running = true; void round().catch((error: unknown) => log.warn("welcome round failed", { message: error instanceof Error ? error.message : String(error) })).finally(() => { running = false; }); };
+    setTimeout(guarded, 60000).unref();
+    setInterval(guarded, 3600000).unref();
   }
 
   private startGuests(config: Config, serverId: string, mapping: MappingStore): void {
