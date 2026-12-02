@@ -95,7 +95,7 @@ try {
   const reserved = generateSecretKey();
   await publish(reserved, { kind: 0, tags: [], content: JSON.stringify({ name: "discord clyde " + label.slice(-4) }) });
   await sleep(3000);
-  result.posts.push(await post("reserved words", reserved, "disc0rd c1yde " + label.slice(-4)));
+  result.posts.push(await post("reserved words", reserved, "dis-cord cl-yde " + label.slice(-4)));
   const expected = await ownerName();
   const ownerKey = bridgeSecretKey(config);
   assert.equal(getPublicKey(ownerKey), owner, "the configured key is not the owner key");
