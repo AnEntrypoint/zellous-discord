@@ -43,6 +43,7 @@ export const ALERT_RULES: AlertRule[] = [
   { name: "watchdog_circuit_open", severity: "error", describe: "the watchdog hit its restart cap (3 an hour) while the service was down or not ready; manual intervention is required", firing: (history) => (latest(history, "watchdog.circuit_open") ?? 0) >= 1 },
   { name: "publish_dropped", severity: "error", describe: "the relay publish queue dropped events (overflow or stale) in the last 10 minutes", firing: (history, now) => delta(history, now, "publish.dropped", 10 * MINUTE) >= 1 },
   { name: "guests_roster_stale", severity: "error", describe: "no voice-guests roster was published for more than three heartbeats (135 s) while guests are enabled", firing: (history) => latest(history, "guests.enabled") === 1 && (latest(history, "guests.roster_age_seconds") ?? 0) > 135 },
+  { name: "sb_commands_unregistered", severity: "warn", describe: "the /sb and /radio slash commands could not be registered on the guild at startup; check the bot's applications.commands scope (see /health soundboard.registration)", firing: (history) => latest(history, "sb.commands_registered") === 0 },
   { name: "voice_decode_errors", severity: "warn", describe: "100 or more Opus decode errors in the last 5 minutes", firing: (history, now) => delta(history, now, "voice.decode_errors", 5 * MINUTE) >= 100 }
 ];
 

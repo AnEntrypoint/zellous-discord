@@ -48,14 +48,21 @@ async function until(check, ms) {
 
 function interaction(userId, sub, clip) {
   const replies = [];
+  const calls = [];
+  const notices = [];
   return {
     replies,
+    calls,
+    notices,
     commandName: "sb",
     user: { id: userId },
     isChatInputCommand: () => true,
     isAutocomplete: () => false,
     options: { getSubcommand: () => sub, getString: () => clip, getFocused: () => "" },
-    reply: async (options) => { replies.push(options.content); },
+    reply: async (options) => { calls.push("reply"); replies.push(options.content); },
+    deferReply: async () => { calls.push("defer"); },
+    editReply: async (options) => { calls.push("edit"); replies.push(options.content); },
+    followUp: async (options) => { calls.push("followUp"); notices.push(options.content); },
     respond: async () => undefined
   };
 }
@@ -138,7 +145,11 @@ async function run() {
       await wait(400);
     }
     const before = outputs.discord.length;
-    result.playReply = await say("100", "play", "Beep");
+    const spoken = interaction("100", "play", "Beep");
+    await commands.handle(spoken);
+    result.playReply = spoken.replies[0];
+    result.playCalls = spoken.calls.join();
+    result.notice = spoken.notices.join();
     result.playStarted = await until(() => player.busy() && outputs.zellous.length > 20, 3000);
     await wait(500);
     const duringZ = window("zellous", 300);
@@ -159,6 +170,9 @@ async function run() {
       refusals[label] = await say(user, "play", clip);
     }
     result.refusals = refusals;
+    const quiet = interaction("200", "play", "Beep");
+    await commands.handle(quiet);
+    result.refusalCalls = quiet.calls.join();
     for (const [label, clip] of [["tampered", "Tamper"], ["tooBig", "Big"]]) { await wait(320); refusals[label] = await say("100", "play", clip); }
     await wait(300);
     result.silentAfterRefusals = outputs.zellous.length - marks.z + outputs.discord.length - marks.d;
@@ -215,6 +229,8 @@ async function run() {
 export function judge(m) {
   const problems = [];
   if (!m.playStarted) problems.push("the clip never reached the mixers");
+  if (m.playCalls !== "defer,edit,followUp" || !/played \*\*Beep\*\*/.test(m.notice ?? "")) problems.push("a play was not deferred first and announced once: " + m.playCalls + " " + m.notice);
+  if (m.refusalCalls !== "defer,edit") problems.push("a refused play was announced or not deferred: " + m.refusalCalls);
   if (!/^Playing/.test(m.playReply ?? "")) problems.push("the play reply was " + m.playReply);
   if (!/^Playing/.test(m.quiet?.reply ?? "") || !(m.quiet.amplitude > AMP * 0.35 && m.quiet.amplitude < AMP * 0.65)) problems.push("a clip with volume 0.5 played at " + Math.round(m.quiet?.amplitude ?? 0) + " instead of about " + AMP / 2);
   if (!(m.audible.zellous > AMP * 0.6)) problems.push("the clip is not audible on the Zellous side: " + Math.round(m.audible.zellous));
@@ -248,10 +264,12 @@ async function main() {
 
 function selfTest() {
   const refusals = { notInVoice: "Join the bridged voice channel first.", notServed: "The bridge is not serving your voice channel right now.", notBridged: "Your voice channel is not bridged to Zellous.", adminsOnly: "You are not allowed to play that clip from Discord.", arrayAllow: "You are not allowed to play that clip from Discord.", hiddenByAdmin: "No such clip.", unknown: "No such clip.", forged: "No such clip.", tampered: "That clip could not be played (CLIP_SHA_MISMATCH).", tooBig: "That clip could not be played (CLIP_TOO_LARGE)." };
-  const good = { mute: { bridgeMuted: "The soundboard is muted by a moderator.", memberMuteIgnored: "Playing Beep.", modCannotMuteAdmin: "Playing Beep." }, cap: ["Playing Beep.", "Playing Beep.", "The room is busy, try again in a few seconds."], roomCooldown: ["Playing Beep.", "Slow down a moment."], list: "- Beep [beep]\n- (restricted) AdminsOnly", playReply: "Playing Beep.", quiet: { reply: "Playing Quiet.", amplitude: 8000 }, playStarted: true, audible: { zellous: 15000, discord: 15000 }, peak: 20000, ended: true, sourcesAfter: 0, framesAfterEnd: 0, refusals, cooldown: "Slow down a moment.", nonAdminHideIgnored: true, privateRefusedReply: "That clip could not be played (CLIP_URL_URL_PRIVATE_ADDRESS).", privateErrors: 1, decoderMissing: "Clips cannot be decoded here: the operator has not installed ffmpeg.", silentAfterRefusals: 0 };
+  const good = { playCalls: "defer,edit,followUp", notice: "🔊 <@100> played **Beep**", refusalCalls: "defer,edit", mute: { bridgeMuted: "The soundboard is muted by a moderator.", memberMuteIgnored: "Playing Beep.", modCannotMuteAdmin: "Playing Beep." }, cap: ["Playing Beep.", "Playing Beep.", "The room is busy, try again in a few seconds."], roomCooldown: ["Playing Beep.", "Slow down a moment."], list: "- Beep [beep]\n- (restricted) AdminsOnly", playReply: "Playing Beep.", quiet: { reply: "Playing Quiet.", amplitude: 8000 }, playStarted: true, audible: { zellous: 15000, discord: 15000 }, peak: 20000, ended: true, sourcesAfter: 0, framesAfterEnd: 0, refusals, cooldown: "Slow down a moment.", nonAdminHideIgnored: true, privateRefusedReply: "That clip could not be played (CLIP_URL_URL_PRIVATE_ADDRESS).", privateErrors: 1, decoderMissing: "Clips cannot be decoded here: the operator has not installed ffmpeg.", silentAfterRefusals: 0 };
   assert.deepEqual(judge(good), []);
   const cases = [
     [{ ...good, playStarted: false }, "never played"],
+    [{ ...good, playCalls: "reply" }, "no defer"],
+    [{ ...good, refusalCalls: "defer,edit,followUp" }, "refusal announced"],
     [{ ...good, mute: { ...good.mute, bridgeMuted: "Playing Beep." } }, "muted bridge still plays"],
     [{ ...good, mute: { ...good.mute, memberMuteIgnored: "The soundboard is muted by a moderator." } }, "member mute accepted"],
     [{ ...good, mute: { ...good.mute, modCannotMuteAdmin: "The soundboard is muted by a moderator." } }, "mod muted an admin"],

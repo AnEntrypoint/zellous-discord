@@ -43,15 +43,15 @@ test("registration posts the sb command once and reports a failure without ids",
   const ok = await registerSbCommands("t", "367741339393327104", (async (_token: string, method: string, path: string, body?: unknown) => {
     calls.push(method + " " + path);
     if (method === "GET") return { id: "123456789012345678" };
-    assert.equal((body as { name: string }).name, "sb");
+    assert.ok(["sb", "radio"].includes((body as { name: string }).name));
     return {};
   }) as never);
   assert.equal(ok.registered, true);
-  assert.deepEqual(calls, ["GET /oauth2/applications/@me", "POST /applications/123456789012345678/guilds/367741339393327104/commands"]);
+  assert.deepEqual(calls, ["GET /oauth2/applications/@me", "POST /applications/123456789012345678/guilds/367741339393327104/commands", "POST /applications/123456789012345678/guilds/367741339393327104/commands"]);
   const failed = await registerSbCommands("t", "367741339393327104", (async () => { throw new Error("Discord REST failed with status 403 for 123456789012345678"); }) as never);
   assert.equal(failed.registered, false);
   assert.ok(!/[0-9]{17}/.test(String(failed.error)));
-  assert.equal(SB_COMMAND.options.length, 2);
+  assert.deepEqual(SB_COMMAND.options.map((option) => option.name), ["list", "play", "stop", "help"]);
 });
 
 test("blob fetch enforces size, hash, redirects and private hosts", async () => {
