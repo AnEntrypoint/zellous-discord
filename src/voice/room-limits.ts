@@ -41,6 +41,22 @@ export function roomLimits(limits: Record<string, unknown>, discordChannelId: st
   };
 }
 
+export interface BridgedRoom {
+  type?: string;
+  name?: string | null;
+  discordId?: string | number | null;
+}
+
+export function bridgedVoiceRooms(rooms: BridgedRoom[]): Array<{ name: string; discordId: string }> {
+  const byName = new Map<string, string>();
+  for (const room of rooms) {
+    if ((room.type !== "voice" && room.type !== "stage") || !room.name) continue;
+    const id = String(room.discordId ?? "");
+    if (/^[0-9]{17,20}$/.test(id)) byName.set(String(room.name), id);
+  }
+  return [...byName].map(([name, discordId]) => ({ name, discordId }));
+}
+
 export interface RoomLimitsPool {
   publish(event: Event): unknown;
 }

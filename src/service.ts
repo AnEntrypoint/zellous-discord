@@ -1,5 +1,5 @@
 import { voiceLimits } from "./voice/limits.js";
-import { RoomLimitsPublisher, roomLimits } from "./voice/room-limits.js";
+import { bridgedVoiceRooms, RoomLimitsPublisher, roomLimits } from "./voice/room-limits.js";
 import { readFileSync } from "node:fs";
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
 import { connectivityFeatures } from "./connectivity.js";
@@ -437,11 +437,10 @@ export class BridgeService {
       try {
         if (!this.audio || !this.voice || !this.discordTierLimit) return;
         const view = this.voice.zellousHub();
-        for (const room of mapping.allRooms()) {
-          if ((room.type !== "voice" && room.type !== "stage") || !room.name || !room.discordId) continue;
-          const here = view.room === String(room.name);
+        for (const room of bridgedVoiceRooms(mapping.allRooms())) {
+          const here = view.room === room.name;
           const limits = this.limits(here ? view : { ...view, room: null, hub: "idle", otherHubAudio: null, policy: null, forwarding: null });
-          if (limits) this.roomLimits?.offer(zellousVoiceRoomId(serverId, String(room.name)), roomLimits(limits, String(room.discordId)));
+          if (limits) this.roomLimits?.offer(zellousVoiceRoomId(serverId, room.name), roomLimits(limits, room.discordId));
         }
       } catch (error) { this.logger?.warn("room limits tick failed", { message: error instanceof Error ? error.message : String(error) }); }
     }, 20000);
