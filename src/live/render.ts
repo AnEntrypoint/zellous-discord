@@ -166,3 +166,7 @@ export function reactionForDiscord(content: string, tags: string[][], guildEmoji
   }
   return value.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(value) ? value : null;
 }
+
+export function quietPin(authorId: string, bridgeBotId: string, pinnedMessageCrossed: boolean): boolean {
+  return bridgeBotId !== "" && authorId === bridgeBotId && !pinnedMessageCrossed;
+}
