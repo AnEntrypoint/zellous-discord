@@ -1,6 +1,7 @@
 FROM node:24-alpine AS build
 RUN apk add --no-cache git
 WORKDIR /app
+ENV npm_config_fetch_retries=6 npm_config_fetch_retry_mintimeout=20000 npm_config_fetch_retry_maxtimeout=120000
 COPY package*.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig*.json ./
