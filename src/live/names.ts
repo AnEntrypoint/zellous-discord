@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { verifyEvent, type Event, type Filter } from "nostr-tools";
 import { dtag } from "../nostr.js";
 import { liveClientAuthor } from "./source.js";
@@ -8,7 +10,13 @@ export interface NamePool {
   unsubscribe?(id: string): unknown;
 }
 
+export type NameMiss = "recovered" | "fallback";
+
 export interface NameOptions {
+  retryDelayMs?: number;
+  direct?: (filters: Filter[]) => Promise<Event[]>;
+  memoryPath?: string;
+  report?: (outcome: NameMiss, pubkey: string) => void;
   waitMs?: number;
   refreshMs?: number;
   missRefreshMs?: number;
@@ -16,9 +24,12 @@ export interface NameOptions {
   now?: () => number;
 }
 
-interface Entry {
+interface Known {
   nick: { at: number; value: string; avatar: string } | null;
   profile: { at: number; name: string; displayName: string; username: string; picture: string } | null;
+}
+
+interface Entry extends Known {
   subId: string;
   fetchedAt: number;
   settled: Promise<void>;
@@ -26,6 +37,9 @@ interface Entry {
 
 const KIND_METADATA = 0;
 const KIND_APP_DATA = 30078;
+const MEMORY_CAP = 3000;
+
+const nameOf = (known: Known): string => pickName(known.nick?.value ?? "", known.profile?.name ?? "", known.profile?.displayName ?? "", known.profile?.username ?? "");
 
 export function cleanName(value: unknown): string {
   if (typeof value !== "string") return "";
@@ -56,24 +70,55 @@ export class ZellousNames {
   private readonly maxWatched: number;
   private readonly now: () => number;
   private readonly nickD: string;
+  private readonly retryDelayMs: number;
+  private readonly memory = new Map<string, Known>();
 
-  constructor(private readonly pool: NamePool, serverId: string, options: NameOptions = {}) {
+  constructor(private readonly pool: NamePool, serverId: string, private readonly options: NameOptions = {}) {
     this.waitMs = options.waitMs ?? 4000;
     this.refreshMs = options.refreshMs ?? 600000;
-    this.missRefreshMs = options.missRefreshMs ?? 30000;
+    this.missRefreshMs = options.missRefreshMs ?? 10000;
+    this.retryDelayMs = options.retryDelayMs ?? 1500;
     this.maxWatched = options.maxWatched ?? 300;
     this.now = options.now ?? Date.now;
     this.nickD = dtag("nick", serverId);
+    this.load();
+  }
+
+  private load(): void {
+    const path = this.options.memoryPath;
+    if (!path || !existsSync(path)) return;
+    try {
+      for (const [pubkey, known] of Object.entries(JSON.parse(readFileSync(path, "utf8")) as Record<string, Known>)) if (nameOf(known)) this.memory.set(pubkey, known);
+    } catch {
+      this.memory.clear();
+    }
+  }
+
+  private remember(pubkey: string, entry: Entry): void {
+    if (!nameOf(entry)) return;
+    const known: Known = { nick: entry.nick, profile: entry.profile };
+    if (JSON.stringify(this.memory.get(pubkey)) === JSON.stringify(known)) return;
+    this.memory.delete(pubkey);
+    this.memory.set(pubkey, known);
+    while (this.memory.size > MEMORY_CAP) this.memory.delete(this.memory.keys().next().value as string);
+    const path = this.options.memoryPath;
+    if (!path) return;
+    try {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      writeFileSync(path + ".tmp", JSON.stringify(Object.fromEntries(this.memory)), { mode: 0o600 });
+      renameSync(path + ".tmp", path);
+    } catch {
+      return;
+    }
   }
 
   peek(pubkey: string): string | null {
-    const entry = this.entries.get(pubkey);
-    if (!entry) return null;
-    return pickName(entry.nick?.value ?? "", entry.profile?.name ?? "", entry.profile?.displayName ?? "", entry.profile?.username ?? "") || null;
+    const known = this.entries.get(pubkey) ?? this.memory.get(pubkey);
+    return (known && nameOf(known)) || null;
   }
 
   peekAvatar(pubkey: string): string {
-    const entry = this.entries.get(pubkey);
+    const entry = this.entries.get(pubkey) ?? this.memory.get(pubkey);
     return entry?.nick?.avatar || entry?.profile?.picture || "";
   }
 
@@ -131,7 +176,8 @@ export class ZellousNames {
     const subId = "zdb-name-" + pubkey.slice(0, 16) + "-" + this.now().toString(36);
     let release: () => void = () => {};
     const settled = new Promise<void>((resolve) => { release = resolve; });
-    const entry: Entry = { nick: previous?.nick ?? null, profile: previous?.profile ?? null, subId, fetchedAt: this.now(), settled };
+    const known = previous ?? this.memory.get(pubkey) ?? null;
+    const entry: Entry = { nick: known?.nick ?? null, profile: known?.profile ?? null, subId, fetchedAt: this.now(), settled };
     this.entries.set(pubkey, entry);
     const seen = new Set<string>();
     let done = false;
@@ -139,17 +185,34 @@ export class ZellousNames {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      release();
-      setTimeout(() => this.pool.unsubscribe?.(subId), 250).unref?.();
+      void this.complete(entry, pubkey, filters).finally(() => {
+        release();
+        setTimeout(() => this.pool.unsubscribe?.(subId), 250).unref?.();
+      });
     };
+    const filters: Filter[] = [{ kinds: [KIND_METADATA], authors: [pubkey] }, { kinds: [KIND_APP_DATA], authors: [pubkey], "#d": [this.nickD] }];
     const timer = setTimeout(finish, this.waitMs);
     timer.unref?.();
     const openCount = () => Math.max(1, [...(this.pool.relays?.values() ?? [])].filter((relay) => relay.ws?.readyState === 1).length);
-    this.pool.subscribe(subId, [{ kinds: [KIND_METADATA], authors: [pubkey] }, { kinds: [KIND_APP_DATA], authors: [pubkey], "#d": [this.nickD] }], (event) => this.accept(entry, pubkey, event), (url) => {
+    this.pool.subscribe(subId, filters, (event) => this.accept(entry, pubkey, event), (url) => {
       seen.add(String(url ?? seen.size));
       if (seen.size >= openCount()) finish();
     });
     return entry;
+  }
+
+  private async complete(entry: Entry, pubkey: string, filters: Filter[]): Promise<void> {
+    if (nameOf(entry)) { this.remember(pubkey, entry); return; }
+    await new Promise<void>((resolve) => { setTimeout(resolve, this.retryDelayMs); });
+    if (!nameOf(entry) && this.options.direct) {
+      try { for (const event of await this.options.direct(filters)) this.accept(entry, pubkey, event); } catch { entry.fetchedAt = 0; }
+    }
+    if (nameOf(entry)) {
+      this.remember(pubkey, entry);
+      this.options.report?.("recovered", pubkey);
+    } else {
+      this.options.report?.("fallback", pubkey);
+    }
   }
 
   private accept(entry: Entry, pubkey: string, event: Event): void {

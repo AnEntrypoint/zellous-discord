@@ -15,7 +15,9 @@ import { createNodeWireweave } from "../wireweave-node.js";
 import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomRecord, Source } from "../types.js";
 import { voiceBridgePubkey } from "../voice/zellous.js";
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
+import { join } from "node:path";
 import { ZellousNames, type NamePool } from "../live/names.js";
+import { freshRelayQuery, relayRequestState } from "../live/name-sources.js";
 import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap, editTarget } from "../live/source.js";
 import { InboundLanes } from "../live/lanes.js";
 import { mentionTagsOf } from "../live/mentions.js";
@@ -34,7 +36,15 @@ export class NostrAdapter implements BridgeAdapter {
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     this.ww = createNodeWireweave(config);
     this.writer = new ZellousWriter(config, serverId, this.ww.pool, echo, links, logger);
-    this.names = new ZellousNames(this.ww.pool as unknown as NamePool, serverId);
+    const namePool = this.ww.pool as unknown as NamePool;
+    this.names = new ZellousNames(namePool, serverId, {
+      memoryPath: join(config.bridgeStateDir, "zellous-names.json"),
+      direct: (filters) => freshRelayQuery(config.nostrRelays, filters),
+      report: (outcome, pubkey) => {
+        this.metrics.increment("zellous.names." + outcome);
+        this.logger.warn(outcome === "recovered" ? "zellous name found only on the second lookup" : "zellous author has no name on any relay", { pubkey: pubkey.slice(0, 12), relays: relayRequestState(namePool.relays) });
+      }
+    });
     this.ww.pool.addEventListener("publish-status", (event) => this.countPublish(event.detail));
     this.ww.pool.addEventListener("rate-limited", () => this.metrics.increment("relay.publish.rate_limited"));
     this.ww.channels.load(this.serverId, () => {});
