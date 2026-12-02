@@ -33,7 +33,7 @@ export class ZellousWriter {
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly pool: WirePool, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks, private readonly logger: Logger, private readonly watchPool: Pick<WirePool, "subscribe" | "unsubscribe"> = pool) {}
 
-  private keyFor(userId: string): Uint8Array {
+  keyFor(userId: string): Uint8Array {
     return discordMessageKey(this.config, userId);
   }
 

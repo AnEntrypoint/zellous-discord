@@ -18,7 +18,7 @@ import { HealthServer } from "./health.js";
 import { Metrics, renderPrometheus, type MetricSample } from "./observability.js";
 import { ownerHex, resolveServerId } from "./identity.js";
 import { BridgeEchoStore } from "./sync/echo.js";
-import { ForumBridge } from "./forum/bridge.js";
+import { ForumBridge, type ForumPool } from "./forum/bridge.js";
 import { ForumStore } from "./forum/store.js";
 import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
@@ -45,11 +45,21 @@ import { registerSbCommands, type SbRegistration } from "./soundboard/register.j
 import { RadioCommand } from "./radio/command.js";
 import { chimePcm, VoiceFeedback } from "./voice/feedback.js";
 import { Welcome, WELCOME_HEADING } from "./live/welcome.js";
+import { channelRoot } from "./live/source.js";
+import { TypingRelay } from "./live/typing.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
 import type { Config } from "./config.js";
 
 const STOP_STEP_CAP_MS = 6000;
+
+function sideSubscriptions(zellous: NostrAdapter): ForumPool {
+  return {
+    publish: (event) => zellous.pool.publish(event),
+    subscribe: (id, filters, onEvent, onEose) => zellous.sidePool.subscribe(id, filters, onEvent, onEose),
+    unsubscribe: (id) => zellous.sidePool.unsubscribe?.(id)
+  };
+}
 
 export class BridgeService {
   private readonly metrics = new Metrics();
@@ -82,6 +92,8 @@ export class BridgeService {
   private sbRegistration: SbRegistration | null = null;
   private feedback: VoiceFeedback | null = null;
   private feedbackTimer: NodeJS.Timeout | null = null;
+  private typing: TypingRelay | null = null;
+  private typingTimer: NodeJS.Timeout | null = null;
   private stopping = false;
   private readonly alerts = new AlertEngine();
   private alertTimer: NodeJS.Timeout | null = null;
@@ -130,7 +142,7 @@ export class BridgeService {
     await this.engine.start();
     phase("engine started");
     if (this.zellous instanceof NostrAdapter) {
-      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), this.zellous.pool, () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names);
+      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), sideSubscriptions(this.zellous), () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names);
       this.forum.start();
       const radioRooms = () => new Map(mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
       this.radio = new RadioController(this.zellous.sidePool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, fetchMode: config.radioFetchMode });
@@ -148,6 +160,7 @@ export class BridgeService {
       this.enforcer.start();
       this.startGuests(config, serverId, mapping);
       this.startComforts(config, mapping);
+      this.startTyping(config, serverId, mapping);
       if (config.sbCommands && this.discord instanceof DiscordAdapter) {
         this.sbPlayer = new ClipPlayer(this.voice!.clipSink());
         this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config) });
@@ -190,6 +203,8 @@ export class BridgeService {
     if (this.bitrateTimer) { clearInterval(this.bitrateTimer); this.bitrateTimer = null; }
     if (this.guestReconcileTimer) { clearInterval(this.guestReconcileTimer); this.guestReconcileTimer = null; }
     this.forum?.stop();
+    if (this.typingTimer) { clearInterval(this.typingTimer); this.typingTimer = null; }
+    this.typing?.stop();
     if (this.feedbackTimer) { clearInterval(this.feedbackTimer); this.feedbackTimer = null; }
     await step("voice feedback", this.feedback ? () => this.feedback!.close() : null);
     await this.radio?.stop();
@@ -231,6 +246,7 @@ export class BridgeService {
       ...(this.radio ? this.radio.samples() : []),
       ...(this.sb ? this.sb.samples() : []),
       ...(this.feedback ? this.feedback.samples() : []),
+      ...(this.typing ? this.typing.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
       ...(this.audio ? this.audio.samples() : []),
@@ -321,6 +337,34 @@ export class BridgeService {
     const guarded = (): void => { if (running || this.stopping) return; running = true; void round().catch((error: unknown) => log.warn("welcome round failed", { message: error instanceof Error ? error.message : String(error) })).finally(() => { running = false; }); };
     setTimeout(guarded, 60000).unref();
     setInterval(guarded, 3600000).unref();
+  }
+
+  private startTyping(config: Config, serverId: string, mapping: MappingStore): void {
+    if (!(this.discord instanceof DiscordAdapter) || !(this.zellous instanceof NostrAdapter) || process.env.ZDBRIDGE_PROBE === "1" || process.env.ZDBRIDGE_MOCK === "1") return;
+    const discord = this.discord;
+    const zellous = this.zellous;
+    const log = this.logger!.child("typing");
+    const typing = new TypingRelay({
+      rootFor: (channelId) => channelRoot(serverId, channelId),
+      keyFor: (userId) => zellous.writer.keyFor(userId),
+      publish: (event) => zellous.pool.publish(event),
+      announce: (userId, name, avatarUrl) => { zellous.writer.publishProfile(userId, name, avatarUrl); },
+      subscribe: (id, filters, onEvent) => { zellous.sidePool.subscribe(id, filters, onEvent); },
+      unsubscribe: (id) => { zellous.sidePool.unsubscribe?.(id); },
+      post: (channelId) => discord.startTyping(channelId),
+      failed: (message) => log.warn("typing not shown in discord", { message: message.slice(0, 160) })
+    });
+    this.typing = typing;
+    discord.onTyping((typist) => { typing.fromDiscord(typist); });
+    const refresh = async (): Promise<void> => {
+      if (this.stopping) return;
+      const live = new Set(await discord.textChannelIds());
+      typing.watch([...new Set(mapping.allRooms().map((room) => String(room.discordId ?? "")))].filter((id) => live.has(id)));
+    };
+    const guarded = (): void => { void refresh().catch((error: unknown) => log.warn("typing channel list failed", { message: error instanceof Error ? error.message : String(error) })); };
+    setTimeout(guarded, 3000).unref();
+    this.typingTimer = setInterval(guarded, 600000);
+    this.typingTimer.unref();
   }
 
   private startGuests(config: Config, serverId: string, mapping: MappingStore): void {

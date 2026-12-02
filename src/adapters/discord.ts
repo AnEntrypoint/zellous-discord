@@ -10,7 +10,8 @@ import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresence
 import { discordRequestWithToken } from "../discord-rest.js";
 import { discordChannelId, discordMessagePubkey, visibleDiscordContent } from "../live/source.js";
 import { WebhookSender } from "../live/webhooks.js";
-import { hintFromGatewayMessage, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
+import type { DiscordTypist } from "../live/typing.js";
+import { hintFromGatewayMessage, profileFromParts, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
 import type { MappingStore } from "../mapping.js";
 import type { BridgeEchoStore } from "../sync/echo.js";
 import type { ActorRef, AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, DiscordReaction, MentionRef, MessageRecord, ReplyContext, RoomRecord, Source, ZellousReaction } from "../types.js";
@@ -84,6 +85,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private handler: ((event: CanonicalEvent) => Promise<void>) | null = null;
   interactionHandler: ((interaction: Interaction) => Promise<void>) | null = null;
   voiceStateHandler: ((state: GuestVoiceState) => void) | null = null;
+  private typingListener: ((typist: DiscordTypist) => void) | null = null;
   readonly webhooks: WebhookSender | null;
   private recoveringSince: number | null = null;
   private rebuilding = false;
@@ -138,8 +140,6 @@ export class DiscordAdapter implements BridgeAdapter {
       if (reaction) await this.deliverReaction(reaction);
     } else if (event.operation === "message.delete") {
       if (message?.zellousEventId) await this.deliverDeletion(message.zellousEventId);
-    } else if (event.operation === "message.typing") {
-      if (message) await discordRequest(this.config, "POST", "/channels/" + messageChannelId(message, this.mapping, roomRef) + "/typing");
     }
     return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: false };
   }
@@ -338,7 +338,7 @@ export class DiscordAdapter implements BridgeAdapter {
       if (before.archived !== after.archived) await this.publishThreadNotice(after, "archived:" + String(after.archived), (after.archived ? "🗄️ thread archived: " : "📂 thread reopened: ") + after.name, publish);
       if (before.locked !== after.locked) await this.publishThreadNotice(after, "locked:" + String(after.locked), (after.locked ? "🔒 thread locked: " : "🔓 thread unlocked: ") + after.name, publish);
     });
-    client.on(Events.TypingStart, async (typing: Typing) => { await publish(this.typingEvent(typing)); });
+    client.on(Events.TypingStart, (typing: Typing) => { this.typed(typing); });
     client.on(Events.PresenceUpdate, async (oldPresence: Presence | null, newPresence: Presence) => {
       const presence = newPresence ?? oldPresence;
       if (!presence) return;
@@ -545,20 +545,21 @@ export class DiscordAdapter implements BridgeAdapter {
     return createCanonicalEvent({ schemaVersion: 1, source: this.source, sourceId: id, operation: "message.delete", version: stableDiscordVersion(id), occurredAt: Date.now(), actor: author, room: null, payload: { message: record }, suppressionKey: null, tracing: [this.source] });
   }
 
-  private typingEvent(typing: Typing): CanonicalEvent {
-    return createCanonicalEvent({
-      schemaVersion: 1,
-      source: this.source,
-      sourceId: String(typing.channel?.id ?? ""),
-      operation: "message.typing",
-      version: Date.now(),
-      occurredAt: Date.now(),
-      actor: bridgeActor(),
-      room: null,
-      payload: { typing: { userId: String(typing.user?.id ?? ""), channelId: String(typing.channel?.id ?? "") } },
-      suppressionKey: null,
-      tracing: [this.source]
-    });
+  onTyping(listener: (typist: DiscordTypist) => void): void {
+    this.typingListener = listener;
+  }
+
+  async startTyping(channelId: string): Promise<void> {
+    await discordRequest(this.config, "POST", "/channels/" + channelId + "/typing");
+  }
+
+  private typed(typing: Typing): void {
+    const userId = String(typing.user?.id ?? "");
+    if (!this.typingListener || !userId || userId === this.client?.user?.id || typing.guild?.id !== this.config.discordGuildId) return;
+    const member = typing.member as { nickname?: string | null; avatar?: string | null } | null;
+    const user = typing.user as { username?: string | null; globalName?: string | null; avatar?: string | null };
+    const profile = profileFromParts(this.config.discordGuildId, userId, { username: user.username ?? null, globalName: user.globalName ?? null, userAvatar: user.avatar ?? null, memberKnown: Boolean(member), nick: member?.nickname ?? null, guildAvatar: member?.avatar ?? null });
+    this.typingListener({ userId, channelId: String(typing.channel?.id ?? ""), name: user.username ? profile.name : "", avatarUrl: profile.avatarUrl });
   }
 
   private presenceEvent(presence: Presence): CanonicalEvent {
