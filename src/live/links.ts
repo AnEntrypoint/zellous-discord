@@ -1,0 +1,124 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { Source } from "../types.js";
+
+export interface MessageLink {
+  zellousId: string;
+  discordIds: string[];
+  channelId: string;
+  origin: Source;
+  authorPubkey: string;
+  discordUserId: string | null;
+  name: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface ReactionLink {
+  eventId: string;
+  zellousId: string;
+  discordId: string;
+  channelId: string;
+  emoji: string;
+  origin: Source;
+  pubkey: string;
+  discordUserId: string | null;
+}
+
+const MESSAGE_CAP = 5000;
+const REACTION_CAP = 5000;
+
+export class MessageLinks {
+  private readonly messages = new Map<string, MessageLink>();
+  private readonly byDiscordId = new Map<string, string>();
+  private readonly reactions = new Map<string, ReactionLink>();
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly path: string | null) {
+    if (!path || !existsSync(path)) return;
+    const saved = JSON.parse(readFileSync(path, "utf8")) as { messages?: MessageLink[]; reactions?: ReactionLink[] };
+    for (const link of saved.messages ?? []) this.index(link);
+    for (const reaction of saved.reactions ?? []) this.reactions.set(reaction.eventId, reaction);
+  }
+
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  private index(link: MessageLink): void {
+    this.messages.set(link.zellousId, link);
+    for (const id of link.discordIds) this.byDiscordId.set(id, link.zellousId);
+  }
+
+  private unindex(zellousId: string): void {
+    const link = this.messages.get(zellousId);
+    if (!link) return;
+    this.messages.delete(zellousId);
+    for (const id of link.discordIds) if (this.byDiscordId.get(id) === zellousId) this.byDiscordId.delete(id);
+  }
+
+  private persist(): void {
+    for (const listener of this.listeners) listener();
+    if (!this.path) return;
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    const temporary = this.path + ".tmp";
+    writeFileSync(temporary, JSON.stringify({ messages: [...this.messages.values()], reactions: [...this.reactions.values()] }), { mode: 0o600 });
+    renameSync(temporary, this.path);
+  }
+
+  add(link: MessageLink): void {
+    if (!link.zellousId || link.discordIds.length === 0) return;
+    this.unindex(link.zellousId);
+    this.index(link);
+    while (this.messages.size > MESSAGE_CAP) this.unindex(this.messages.keys().next().value as string);
+    this.persist();
+  }
+
+  byZellous(zellousId: string): MessageLink | null {
+    return this.messages.get(zellousId) ?? null;
+  }
+
+  byDiscord(discordId: string): MessageLink | null {
+    const zellousId = this.byDiscordId.get(discordId);
+    return zellousId ? this.messages.get(zellousId) ?? null : null;
+  }
+
+  replace(oldZellousId: string, next: MessageLink): void {
+    this.unindex(oldZellousId);
+    this.add(next);
+  }
+
+  remove(zellousId: string): void {
+    if (!this.messages.has(zellousId)) return;
+    this.unindex(zellousId);
+    this.persist();
+  }
+
+  trackedIds(limit: number): string[] {
+    const reactionIds = [...this.reactions.values()].filter((reaction) => reaction.origin === "zellous").map((reaction) => reaction.eventId);
+    return [...this.messages.keys(), ...reactionIds].slice(-limit);
+  }
+
+  addReaction(reaction: ReactionLink): void {
+    this.reactions.set(reaction.eventId, reaction);
+    while (this.reactions.size > REACTION_CAP) this.reactions.delete(this.reactions.keys().next().value as string);
+    this.persist();
+  }
+
+  reaction(eventId: string): ReactionLink | null {
+    return this.reactions.get(eventId) ?? null;
+  }
+
+  findReactions(match: (reaction: ReactionLink) => boolean): ReactionLink[] {
+    return [...this.reactions.values()].filter(match);
+  }
+
+  removeReaction(eventId: string): void {
+    if (this.reactions.delete(eventId)) this.persist();
+  }
+
+  counts(): { messages: number; reactions: number } {
+    return { messages: this.messages.size, reactions: this.reactions.size };
+  }
+}

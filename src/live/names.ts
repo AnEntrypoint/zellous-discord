@@ -39,6 +39,11 @@ export function cleanPicture(value: unknown): string {
   try { return new URL(text).protocol === "https:" ? text : ""; } catch { return ""; }
 }
 
+export function friendlyGuestName(pubkey: string): string {
+  const short = liveClientAuthor(pubkey);
+  return short ? "Zellous guest " + short.slice(-4) : "";
+}
+
 export function pickName(nick: string, profileName: string, displayName: string, username: string = ""): string {
   return nick || profileName || displayName || username;
 }
@@ -78,7 +83,7 @@ export class ZellousNames {
   }
 
   async resolve(pubkey: string): Promise<string> {
-    const fallback = liveClientAuthor(pubkey);
+    const fallback = friendlyGuestName(pubkey);
     if (!fallback) return "";
     try {
       const entry = this.ensure(pubkey);

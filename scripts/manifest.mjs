@@ -53,6 +53,7 @@ const entries = [
   { name: "guests:probe", windows: ["offline"] },
   { name: "audio:quality", windows: ["offline"] },
   { name: "quality:probe", windows: ["offline"] },
+  { name: "fidelity:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:probe", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:witness", windows: ["offline"] },

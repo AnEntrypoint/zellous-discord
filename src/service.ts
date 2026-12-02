@@ -23,6 +23,7 @@ import { ForumStore } from "./forum/store.js";
 import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
 import { RadioController, RADIO_DEFAULTS } from "./radio/controller.js";
+import { MessageLinks } from "./live/links.js";
 import { zellousVoiceRoomId } from "./voice/presence.js";
 import { voiceBridgePubkey } from "./voice/zellous.js";
 import { SoundboardBoard } from "./soundboard/board.js";
@@ -93,6 +94,7 @@ export class BridgeService {
     this.ledger = new Ledger(join(config.bridgeStateDir, "bridge-ledger.jsonl"));
     const mapping = new MappingStore(this.ledger);
     this.echo = new BridgeEchoStore(config.bridgeStateDir);
+    const links = new MessageLinks(join(config.bridgeStateDir, "message-links.json"));
     const startedAt = Date.now();
     const phase = (step: string) => this.logger?.info("bridge service start step", { step, sinceStartMs: Date.now() - startedAt });
     const audio = new AudioSettings(join(config.bridgeStateDir, "audio-settings.json"), process.env, { agcTargetRms: config.voiceAgcTargetRms, agcMaxGain: config.voiceAgcMaxGain });
@@ -109,16 +111,17 @@ export class BridgeService {
       this.zellous = new MockAdapter("zellous", serverId, config.discordGuildId);
     } else if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_DISCORD_MOCK === "1") {
       this.discord = new MockAdapter("discord", serverId, config.discordGuildId);
-      const nostr = new NostrAdapter(resolvedConfig, serverId, this.logger.child("zellous"), mapping, this.echo!);
+      const nostr = new NostrAdapter(resolvedConfig, serverId, this.logger.child("zellous"), mapping, this.echo!, links);
       nostr.metrics = this.metrics;
       this.zellous = nostr;
     } else {
-      this.discord = new DiscordAdapter(resolvedConfig, this.logger.child("discord"), mapping, this.echo!);
-      const nostr = new NostrAdapter(resolvedConfig, serverId, this.logger.child("zellous"), mapping, this.echo!);
+      this.discord = new DiscordAdapter(resolvedConfig, this.logger.child("discord"), mapping, this.echo!, links);
+      const nostr = new NostrAdapter(resolvedConfig, serverId, this.logger.child("zellous"), mapping, this.echo!, links);
       nostr.metrics = this.metrics;
       this.zellous = nostr;
     }
     this.engine = new SyncEngine(this.discord, this.zellous, this.ledger, mapping, this.logger, this.voice!);
+    if (!config.discordWebhooks) this.logger.warn("degraded prefix mode: DISCORD_WEBHOOKS is off, Zellous messages post as the bot with a [name] prefix");
     await this.engine.start();
     phase("engine started");
     if (this.zellous instanceof NostrAdapter) {
@@ -226,6 +229,7 @@ export class BridgeService {
       { name: "guests.enabled", value: this.guestsState === "on" ? 1 : 0, kind: "gauge" },
       ...(this.discord instanceof DiscordAdapter && this.discord.webhooks ? this.discord.webhooks.samples() : []),
       ...(this.guestPublisher ? this.guestPublisher.samples() : []),
+      ...(this.zellous instanceof NostrAdapter ? this.zellous.writer.samples() : []),
       ...(this.sbRegistration ? [{ name: "sb.commands_registered", value: this.sbRegistration.registered ? 1 : 0, kind: "gauge" as const }] : []),
       ...publishGate.samples(),
       ...this.connectivitySamples(),
@@ -416,7 +420,7 @@ export class BridgeService {
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
-      webhooks: this.discord instanceof DiscordAdapter && this.discord.webhooks ? { enabled: true, sent: this.discord.webhooks.sent, fallbacks: this.discord.webhooks.fallbacks, failures: this.discord.webhooks.failures, lastError: this.discord.webhooks.lastError } : { enabled: false },
+      webhooks: this.discord instanceof DiscordAdapter && this.discord.webhooks ? { enabled: true, ...this.discord.webhooks.mode(), sent: this.discord.webhooks.sent, fallbacks: this.discord.webhooks.fallbacks, failures: this.discord.webhooks.failures, lastError: this.discord.webhooks.lastError } : { enabled: false, mode: "degraded-prefix", hint: "DISCORD_WEBHOOKS is off: Zellous names and avatars show as a [name] prefix" },
       guests: { state: this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0, rooms: this.guestPublisher?.roomCount() ?? 0, lastRosterAt: this.guestPublisher?.lastRosterAt ? new Date(this.guestPublisher.lastRosterAt).toISOString() : null, lastRosterRoom: this.guestPublisher?.lastRosterRoom || null, lastRosterAgeMs: this.guestPublisher ? this.guestPublisher.rosterAgeMs() : null, heartbeatMs: GUESTS_HEARTBEAT_MS },
       soundboard: this.sb ? { registration: this.sbRegistration, plays: this.sb.plays, refusals: this.sb.refusals, errors: this.sb.errors } : null,
       rooms: state?.rooms.size ?? 0,

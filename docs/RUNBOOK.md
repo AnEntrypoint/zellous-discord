@@ -407,3 +407,26 @@ Radio and /sb: radioGain and clipGain multiply the volume that was signed on the
 Case 2026-12-01 13:04Z to 13:25Z: the owner said they were in Discord voice and every roster stayed empty. Findings: the guild has exactly three voice-capable channels (the-room-inside-the-room-inside 1070605940530880562, sleep-dungeon-do-not-disturb 1283057471031738379, the-room-inside-the-room-inside-the-room-inside 1554075312499859496, all type 2 under category 863839538966298654) and all three are mapped to Zellous voice rooms; there is no stage, AFK or forum voice channel (afk_channel_id is null, channel type counts 0:10, 2:3, 4:4, 15:4). An independent gateway session with the same bot (intents guilds and voice states) at 13:25:12Z read 0 voice states in all three channels and saw no voiceStateUpdate in 20 s; the live service showed humans 0, no voice session and no voice join in its log from the 12:44Z start to 13:25Z, and REST had no voice state for the earlier guest user (404). The empty rosters were therefore correct: nobody was in a Discord voice channel during the watch (a Zellous-side voice room is not a Discord guest). The log of that process shows no channel for the owner because no voice join happened; the earlier session of 10:04Z to 11:20Z had the owner (Discord user 491339737274253346) in the-room-inside-the-room-inside (channel 1070605940530880562, room zellousa73bcef7c792d36d).
 
 Hardening added for the cases that could hide a member: the service reconciles the guests roster against the gateway voice state cache every 15 s (joins a human the feed missed, fixes drifted mute and deaf flags, removes a missed leave; each correction is counted as zdb_guests_reconcile_joined, _left and _changed and logged as a warning, so a non-zero count means the update feed lost an event); a voice state whose member is not cached is fetched by REST before the guest is shown, so a bot is never shown as a guest and a name is not lost (zdb_voice_member_fetches); guests also work for stage channels that are bridged. Visibility: /health voiceStates lists every voice-capable channel with id, name, type, mapped, humans, bots, unknown members and each member (id, bot, mute, deaf, memberKnown), the number of voice state updates seen, the time of the last one and the reconcile corrections; /metrics has zdb_voice_humans_seen, zdb_voice_bots_seen, zdb_voice_unknown_members_seen, zdb_voice_state_cache_size, zdb_voice_state_updates, zdb_voice_state_update_age_seconds and per channel zdb_voice_humans_seen_channel_<id> and zdb_voice_bots_seen_channel_<id>. To check by hand: read /health voiceStates, then compare with an independent gateway session (guilds and voice states intents) or ask the user for the channel name.
+
+## 16. Message fidelity
+
+What a user sees, both directions:
+
+| Behaviour | What crosses |
+|---|---|
+| Discord attachment, sticker or embed with no text | the URLs (embed title and description when there is no URL) as the Zellous text, with the first image, video or audio as an imeta tag so the client shows it inline. Discord signs attachment URLs and they expire after about a day; the bridge does not rehost files |
+| Zellous image or file | its imeta URL is appended to the Discord text when the text does not already contain it |
+| Discord reply | a Zellous reply tag onto the bridged parent; when the parent was never bridged, a first line "↪ replying to name: excerpt" |
+| Zellous reply | a small quote line with the parent's name, excerpt and a jump link (webhooks cannot send a native Discord reply) |
+| Discord edit | the old bridged copy is deleted and a replacement marked "(edited)" takes its place at the original time |
+| Delete | Discord delete removes the Zellous copy (a moderator delete of a Zellous message is signed by the owner key); a Zellous delete signed by the author or the owner removes the Discord message and every part of it |
+| Mentions, channels, roles, custom emoji, commands, timestamps | readable text (@name, #channel, @role, :emoji:, /command, UTC time) |
+| Pings from Zellous | none, except aliases listed in BRIDGE_MENTION_MAP (alias=discordUserId, comma separated), typed as @alias |
+| Reactions | both directions, additions and removals; custom emoji keep name and id (NIP-30 emoji tag). The Zellous client shows one reaction per user per message and does not yet apply another user's removal (client side) |
+| Long Zellous text | split under 2000 characters on a line or word boundary |
+| Bridging failed | a ⚠️ reaction on the author's own message, on the side it came from |
+| Pins, new, archived and locked threads | one short notice in the bridged parent channel |
+| Webhooks unavailable or off | a warning in the log and webhooks.mode "degraded-prefix" with a hint in /health; names containing discord or clyde are posted as disc0rd and c1yde |
+| Zellous author with no profile | "Zellous guest xxxx"; a Discord guest with no avatar gets the Discord default avatar |
+
+The pairing of the two copies of each message is kept in data/message-links.json (mode 600, newest 5000, in the backup). Messages bridged before it existed have no pairing, so editing, deleting, replying or reacting to them does not cross. Witness: npm run fidelity:witness posts labelled messages in one bridged channel, checks each row above on the relays and Discord, and removes them.

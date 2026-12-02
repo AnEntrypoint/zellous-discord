@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Event, Filter } from "nostr-tools";
-import { cleanName, pickName, ZellousNames, type NamePool } from "../../src/live/names.js";
-import { liveClientAuthor } from "../../src/live/source.js";
+import { friendlyGuestName, cleanName, pickName, ZellousNames, type NamePool } from "../../src/live/names.js";
 import { dtag } from "../../src/nostr.js";
 
 const key = generateSecretKey();
@@ -45,10 +44,11 @@ test("the server nickname wins over the profile name, which wins over the displa
 
 test("an unnamed or silent author falls back to the npub form and a missing EOSE ends at the wait", async () => {
   const none = fakePool([]);
-  assert.equal(await new ZellousNames(none.pool, serverId).resolve(pubkey), liveClientAuthor(pubkey));
+  assert.equal(await new ZellousNames(none.pool, serverId).resolve(pubkey), friendlyGuestName(pubkey));
+  assert.match(friendlyGuestName(pubkey), /^Zellous guest \w{4}$/);
   const silent = fakePool([], false);
   const started = Date.now();
-  assert.equal(await new ZellousNames(silent.pool, serverId, { waitMs: 80 }).resolve(pubkey), liveClientAuthor(pubkey));
+  assert.equal(await new ZellousNames(silent.pool, serverId, { waitMs: 80 }).resolve(pubkey), friendlyGuestName(pubkey));
   assert.ok(Date.now() - started < 1000);
 });
 

@@ -9,6 +9,7 @@ export const BACKUP_FILES = [
   "bridge-seed.json",
   "bridge-ledger.jsonl",
   "bridge-echoes.json",
+  "message-links.json",
   "forum-map.json",
   "voice-bridge-key.json",
   "wireweave-storage.json",

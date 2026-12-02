@@ -96,6 +96,7 @@
     "sb:live": "node scripts/sb-live-prepare.mjs",
     "voice:level": "node scripts/voice-level-probe.mjs",
     "agc:witness": "node scripts/agc-witness.mjs",
+    "fidelity:witness": "node scripts/fidelity-witness.mjs",
     "guests:witness": "node scripts/guests-witness.mjs",
     "guests:probe": "node scripts/guests-probe.mjs",
     "audio:quality": "node scripts/opus-quality-probe.mjs",

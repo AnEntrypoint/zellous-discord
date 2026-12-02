@@ -1,18 +1,21 @@
 import { guestVoiceState, type GuestVoiceStateOut } from "../guests/voice-state.js";
 import type { GatewayState } from "../connectivity.js";
-import { Client, Events, GatewayIntentBits, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
+import { Client, Events, GatewayIntentBits, Partials, type PartialUser, type User, type AnyThreadChannel, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
 import { createHash } from "node:crypto";
 import { createCanonicalEvent } from "../canonical.js";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
-import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresenceToPresence, mapGatewayMessageToDiscordLike, mapMessageToDiscordPayload, roomToDiscordCreate, roomToDiscordPatch, stableDiscordVersion, type DiscordChannelLike, type GatewayMessageLike } from "../mappers.js";
+import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresenceToPresence, mapGatewayMessageToDiscordLike, roomToDiscordCreate, roomToDiscordPatch, stableDiscordVersion, type DiscordChannelLike, type GatewayMessageLike } from "../mappers.js";
 import { discordRequestWithToken } from "../discord-rest.js";
-import { discordChannelId, discordMessagePubkey } from "../live/source.js";
+import { discordChannelId, discordMessagePubkey, visibleDiscordContent } from "../live/source.js";
 import { WebhookSender } from "../live/webhooks.js";
 import { hintFromGatewayMessage, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
 import type { MappingStore } from "../mapping.js";
 import type { BridgeEchoStore } from "../sync/echo.js";
-import type { ActorRef, AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, MessageRecord, RoomRecord, Source } from "../types.js";
+import type { ActorRef, AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, DiscordReaction, MessageRecord, ReplyContext, RoomRecord, Source, ZellousReaction } from "../types.js";
+import { MessageLinks } from "../live/links.js";
+import { isEmptyParts, messageParts, type MessageBody } from "../live/discord-parts.js";
+import { applyMentions, chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
 
 export const BASE_INTENTS = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessageTyping, GatewayIntentBits.GuildVoiceStates];
 export const PRIVILEGED_INTENTS = [GatewayIntentBits.MessageContent, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildMembers];
@@ -35,6 +38,11 @@ function messageChannelId(message: MessageRecord | undefined, mapping: MappingSt
   const mapped = zellousId ? mapping?.getRoomByZellousId(zellousId) : undefined;
   return discordChannelId(roomId, room, mapped);
 }
+
+const BRIDGED_MESSAGE_TYPES = new Set([0, 6, 19, 20, 23]);
+const PIN_MESSAGE_TYPE = 6;
+const FAILURE_MARK = "⚠️";
+const NOTICE_AUTHOR = "discord-notices";
 
 function bridgeActor() {
   return { source: "discord" as Source, sourceUserId: "bridge", bridgePubkey: null, displayName: "bridge", avatarUrl: null };
@@ -64,6 +72,7 @@ export class DiscordAdapter implements BridgeAdapter {
   readonly source: Source = "discord";
   private client: Client | null = null;
   readonly profiles: ProfileResolver;
+  private readonly ownReactions = new Set<string>();
   private gatewayDisconnects = 0;
   private gatewayReconnecting = 0;
   private gatewayResumes = 0;
@@ -89,7 +98,7 @@ export class DiscordAdapter implements BridgeAdapter {
     return this.client;
   }
 
-  constructor(private readonly config: Config, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore) {
+  constructor(private readonly config: Config, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     this.webhooks = config.discordWebhooks ? new WebhookSender((method, path, body) => discordRequest(config, method, path, body), logger) : null;
     this.profiles = new ProfileResolver(config, async (userId) => {
       try { return await discordRequest(config, "GET", "/guilds/" + config.discordGuildId + "/members/" + userId) as DiscordMemberBody; } catch { return null; }
@@ -118,28 +127,97 @@ export class DiscordAdapter implements BridgeAdapter {
         if (room && room.discordId) await discordRequest(this.config, "DELETE", "/channels/" + room.discordId);
       }
     } else if (event.operation === "message.create" || event.operation === "message.correction" || event.operation === "message.attachment") {
-      if (message && this.webhooks && event.operation === "message.create" && message.author.source === "zellous" && !message.replyTo) {
-        const webhookId = await this.webhooks.post(messageChannelId(message, this.mapping, roomRef), { username: message.author.displayName, avatarUrl: message.author.avatarUrl ?? "", content: message.content });
-        if (webhookId !== null) {
-          if (webhookId) this.echo.rememberDiscord(webhookId);
-          return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: false };
-        }
-      }
-      if (message) {
-        const nonce = "zdb-" + createHash("sha256").update(message.zellousEventId ?? event.sourceId).digest("hex").slice(0, 16);
-        this.echo.rememberNonce(nonce);
-        const created = await discordRequest(this.config, "POST", "/channels/" + messageChannelId(message, this.mapping, roomRef) + "/messages", { ...mapMessageToDiscordPayload(message), nonce }) as { id?: string } | null;
-        if (created?.id) this.echo.rememberDiscord(String(created.id));
-      }
+      if (message) await this.deliver(message, roomRef, event.sourceId);
     } else if (event.operation === "message.reaction") {
-      const reactions = message?.reactions ?? [];
-      for (const reaction of reactions) await discordRequest(this.config, "PUT", "/channels/" + messageChannelId(message, this.mapping, roomRef) + "/messages/" + reaction.messageId + "/reactions/" + encodeURIComponent(reaction.emoji) + "/@me");
+      const reaction = event.payload.reaction as ZellousReaction | undefined;
+      if (reaction) await this.deliverReaction(reaction);
     } else if (event.operation === "message.delete") {
-      if (message?.discordId) await discordRequest(this.config, "DELETE", "/channels/" + messageChannelId(message, this.mapping, roomRef) + "/messages/" + message.discordId);
+      if (message?.zellousEventId) await this.deliverDeletion(message.zellousEventId);
     } else if (event.operation === "message.typing") {
       if (message) await discordRequest(this.config, "POST", "/channels/" + messageChannelId(message, this.mapping, roomRef) + "/typing");
     }
     return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: false };
+  }
+
+  private async deliver(message: MessageRecord, roomRef: RoomRecord | { discordId?: string | null } | null | undefined, sourceId: string): Promise<void> {
+    const zellousId = String(message.zellousEventId ?? sourceId);
+    if (this.links.byZellous(zellousId)) return;
+    const channelId = messageChannelId(message, this.mapping, roomRef);
+    let text = withAttachmentUrls(message.content, message.attachments);
+    const parent = message.replyTo ? this.links.byZellous(message.replyTo) : null;
+    if (message.replyTo) {
+      const jump = parent ? " <https://discord.com/channels/" + this.config.discordGuildId + "/" + parent.channelId + "/" + parent.discordIds[0] + ">" : "";
+      text = "-# " + replyPrefix(parent?.name ?? "an earlier message", parent?.text ?? "") + jump + "\n" + text;
+    }
+    const mentions = applyMentions(text, this.config.mentionMap);
+    const name = message.author.displayName || message.author.sourceUserId;
+    const posted: string[] = [];
+    const remember = (id: string) => {
+      if (!id) return;
+      posted.push(id);
+      this.echo.rememberDiscord(id);
+      this.links.add({ zellousId, discordIds: [...posted], channelId, origin: "zellous", authorPubkey: message.author.sourceUserId, discordUserId: null, name, text: message.content, createdAt: message.createdAt });
+    };
+    if (this.webhooks && message.author.source === "zellous") {
+      let delivered = 0;
+      for (const chunk of chunkText(mentions.content)) {
+        const id = await this.webhooks.post(channelId, { username: name, avatarUrl: message.author.avatarUrl ?? "", content: chunk, mentionUsers: mentions.users });
+        if (id === null) break;
+        delivered += 1;
+        remember(id);
+      }
+      if (delivered > 0) {
+        if (delivered < chunkText(mentions.content).length) throw new Error("only part of a long message was delivered");
+        return;
+      }
+    }
+    const room = DISCORD_CONTENT_LIMIT - visibleDiscordContent(name, "").length;
+    for (const [index, chunk] of chunkText(mentions.content, room).entries()) {
+      const nonce = "zdb-" + createHash("sha256").update(zellousId + ":" + String(index)).digest("hex").slice(0, 16);
+      this.echo.rememberNonce(nonce);
+      const body: Record<string, unknown> = { content: visibleDiscordContent(name, chunk), allowed_mentions: { parse: [], users: mentions.users }, nonce };
+      if (index === 0 && parent && parent.channelId === channelId) body.message_reference = { message_id: parent.discordIds[0], fail_if_not_exists: false };
+      const created = await discordRequest(this.config, "POST", "/channels/" + channelId + "/messages", body) as { id?: string } | null;
+      remember(String(created?.id ?? ""));
+    }
+  }
+
+  private async deliverDeletion(zellousId: string): Promise<void> {
+    const link = this.links.byZellous(zellousId);
+    if (!link || link.origin !== "zellous") return;
+    this.links.remove(zellousId);
+    for (const id of link.discordIds) {
+      if (this.webhooks && await this.webhooks.remove(link.channelId, id)) continue;
+      await discordRequest(this.config, "DELETE", "/channels/" + link.channelId + "/messages/" + id);
+    }
+  }
+
+  private reactionPath(channelId: string, messageId: string, emoji: string): string {
+    return "/channels/" + channelId + "/messages/" + messageId + "/reactions/" + encodeURIComponent(emoji) + "/@me";
+  }
+
+  private async deliverReaction(reaction: ZellousReaction): Promise<void> {
+    if (reaction.removed) {
+      const stored = this.links.reaction(reaction.eventId);
+      if (!stored) return;
+      this.links.removeReaction(reaction.eventId);
+      if (this.links.findReactions((item) => item.origin === "zellous" && item.discordId === stored.discordId && item.emoji === stored.emoji).length > 0) return;
+      await discordRequest(this.config, "DELETE", this.reactionPath(stored.channelId, stored.discordId, stored.emoji));
+      return;
+    }
+    const emoji = reactionForDiscord(reaction.content, reaction.tags, (name) => this.client?.guilds.cache.get(this.config.discordGuildId)?.emojis.cache.find((item) => item.name === name)?.id ?? null);
+    if (!emoji) return;
+    this.ownReactions.add(reaction.discordId + "|" + emoji);
+    await discordRequest(this.config, "PUT", this.reactionPath(reaction.channelId, reaction.discordId, emoji));
+    this.links.addReaction({ eventId: reaction.eventId, zellousId: reaction.zellousId, discordId: reaction.discordId, channelId: reaction.channelId, emoji, origin: "zellous", pubkey: reaction.pubkey, discordUserId: null });
+  }
+
+  async reportFailure(event: CanonicalEvent): Promise<void> {
+    const message = event.payload.message as MessageRecord | undefined;
+    if (!message?.discordId) return;
+    const channelId = String(message.roomId).replace("room-", "");
+    this.ownReactions.add(message.discordId + "|" + FAILURE_MARK);
+    await discordRequest(this.config, "PUT", this.reactionPath(channelId, message.discordId, FAILURE_MARK));
   }
 
   async subscribe(handler: (event: CanonicalEvent) => Promise<void>): Promise<() => Promise<void>> {
@@ -158,7 +236,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private async startClient(): Promise<void> {
     const handler = this.handler;
     if (!handler) return;
-    const client = new Client({ intents: gatewayIntents(this.config) });
+    const client = new Client({ intents: gatewayIntents(this.config), partials: [Partials.Message, Partials.Channel, Partials.Reaction, Partials.User] });
     this.client = client;
     let ready = false;
     const publish = async (event: CanonicalEvent) => {
@@ -173,15 +251,21 @@ export class DiscordAdapter implements BridgeAdapter {
     client.on(Events.ChannelUpdate, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.rename")); });
     client.on(Events.ChannelDelete, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.delete")); });
     client.on(Events.MessageCreate, async (message: GatewayMessageLike) => { await this.publishGatewayMessage(message, "message.create", publish); });
-    client.on(Events.MessageUpdate, async (message: GatewayMessageLike) => { await this.publishGatewayMessage(message, "message.correction", publish); });
+    client.on(Events.MessageUpdate, async (_before, after) => { await this.publishGatewayMessage(after as unknown as GatewayMessageLike, "message.correction", publish); });
     client.on(Events.GuildMemberUpdate, async (_old, member) => {
       const userId = String(member?.id ?? "");
       if (!userId || String(member?.guild?.id ?? this.config.discordGuildId) !== this.config.discordGuildId || !this.profiles.known(userId)) return;
       const profile = this.profiles.remember(userId, { username: member.user?.username, globalName: member.user?.globalName, userAvatar: member.user?.avatar, memberKnown: true, nick: member.nickname, guildAvatar: member.avatar });
       await publish(this.profileEvent(userId, profile));
     });
-    client.on(Events.MessageDelete, async (message: GatewayMessageLike) => { await publish(this.messageEvent(message, "message.delete")); });
-    client.on(Events.MessageReactionAdd, async (reaction: MessageReaction | PartialMessageReaction) => { await publish(this.reactionEvent(reaction, "message.reaction")); });
+    client.on(Events.MessageDelete, async (message) => { await publish(this.deleteEvent(message as unknown as GatewayMessageLike)); });
+    client.on(Events.MessageReactionAdd, async (reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => { await this.publishReaction(reaction, user, false, publish); });
+    client.on(Events.MessageReactionRemove, async (reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => { await this.publishReaction(reaction, user, true, publish); });
+    client.on(Events.ThreadCreate, async (thread: AnyThreadChannel, newlyCreated: boolean) => { if (newlyCreated) await this.publishThreadNotice(thread, "created", "🧵 new thread: " + thread.name, publish); });
+    client.on(Events.ThreadUpdate, async (before: AnyThreadChannel, after: AnyThreadChannel) => {
+      if (before.archived !== after.archived) await this.publishThreadNotice(after, "archived:" + String(after.archived), (after.archived ? "🗄️ thread archived: " : "📂 thread reopened: ") + after.name, publish);
+      if (before.locked !== after.locked) await this.publishThreadNotice(after, "locked:" + String(after.locked), (after.locked ? "🔒 thread locked: " : "🔓 thread unlocked: ") + after.name, publish);
+    });
     client.on(Events.TypingStart, async (typing: Typing) => { await publish(this.typingEvent(typing)); });
     client.on(Events.PresenceUpdate, async (oldPresence: Presence | null, newPresence: Presence) => {
       const presence = newPresence ?? oldPresence;
@@ -254,26 +338,82 @@ export class DiscordAdapter implements BridgeAdapter {
     return this.echo.isDiscord(id) || this.echo.isNonce(nonce) || nonce.startsWith("zdb-") || (this.webhooks?.ownsWebhook(message.webhookId ?? null) ?? false);
   }
 
-  private async fetchMessageContent(channelId: string, messageId: string): Promise<string> {
+  private async fetchMessageBody(channelId: string, messageId: string): Promise<MessageBody | null> {
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const fetched = await discordRequest(this.config, "GET", "/channels/" + channelId + "/messages/" + messageId) as { content?: string } | null;
-      const content = String(fetched?.content ?? "");
-      if (content) return content;
+      const fetched = await discordRequest(this.config, "GET", "/channels/" + channelId + "/messages/" + messageId) as MessageBody | null;
+      if (fetched && !isEmptyParts(messageParts(fetched))) return fetched;
       await new Promise<void>((resolve) => setTimeout(resolve, 250));
     }
-    return "";
+    return null;
+  }
+
+  private render(text: string, message: GatewayMessageLike): string {
+    const guild = this.client?.guilds.cache.get(this.config.discordGuildId);
+    const mentioned = new Map(Array.from(message.mentions?.users?.values() ?? []).map((user) => { const named = user as { id?: string; globalName?: string | null; username?: string }; return [String(named.id), String(named.globalName || named.username || "")] as [string, string]; }));
+    return renderTokens(text, {
+      user: (id) => guild?.members.cache.get(id)?.displayName ?? (mentioned.get(id) || null),
+      channel: (id) => guild?.channels.cache.get(id)?.name ?? this.mapping.getRoomByDiscordId(id)?.name ?? null,
+      role: (id) => guild?.roles.cache.get(id)?.name ?? null
+    });
+  }
+
+  private async replyContext(channelId: string, messageId: string, source: GatewayMessageLike): Promise<ReplyContext | null> {
+    const link = this.links.byDiscord(messageId);
+    if (link) return { name: link.name, text: excerpt(link.text) };
+    try {
+      const body = await discordRequest(this.config, "GET", "/channels/" + channelId + "/messages/" + messageId) as MessageBody & { author?: { username?: string; global_name?: string | null } };
+      return { name: String(body.author?.global_name || body.author?.username || ""), text: excerpt(this.render(composeText(messageParts(body)).content, source)) };
+    } catch {
+      return null;
+    }
   }
 
   private async publishGatewayMessage(message: GatewayMessageLike, operation: "message.create" | "message.correction", publish: (event: CanonicalEvent) => Promise<void>): Promise<void> {
     const id = String(message.id ?? "");
-    if (!id || this.isBridgeEcho(message) || this.echo.isDiscordSeen(id)) return;
+    const correction = operation === "message.correction";
+    if (!id || this.isBridgeEcho(message) || (!correction && this.echo.isDiscordSeen(id))) return;
+    if (correction && !message.editedTimestamp) return;
+    const type = Number(message.type ?? 0);
+    if (!BRIDGED_MESSAGE_TYPES.has(type)) return;
+    if (type === PIN_MESSAGE_TYPE && message.author?.id === this.client?.user?.id) return;
     const channelId = String(message.channelId ?? message.channel?.id ?? "");
-    const content = String(message.content ?? "") || await this.fetchMessageContent(channelId, id);
-    if (!content) return;
+    let parts = messageParts(message);
+    if (type === PIN_MESSAGE_TYPE) parts = { content: "📌 pinned a message to this channel", attachments: [], stickers: [], embeds: [] };
+    if (isEmptyParts(parts) || !message.author?.id) {
+      const fetched = await this.fetchMessageBody(channelId, id);
+      if (!fetched) return;
+      parts = messageParts(fetched);
+    }
+    const composed = composeText(parts);
+    if (!composed.content) return;
     this.echo.rememberDiscordSeen(id);
     const authorId = String(message.author?.id ?? "");
     const profile = authorId ? await this.profiles.resolve(authorId, hintFromGatewayMessage(message)) : undefined;
-    await publish(this.messageEvent({ ...message, id, channelId, content }, operation, profile));
+    const replyTo = message.reference?.messageId ? String(message.reference.messageId) : null;
+    const context = replyTo ? await this.replyContext(channelId, replyTo, message) : null;
+    await publish(this.messageEvent(message, channelId, operation, this.render(composed.content, message), composed.media, context, profile));
+  }
+
+  private async publishReaction(reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser, removed: boolean, publish: (event: CanonicalEvent) => Promise<void>): Promise<void> {
+    const discordId = String(reaction.message.id);
+    const userId = String(user.id);
+    const emoji = { name: String(reaction.emoji.name ?? ""), id: reaction.emoji.id ?? null, animated: Boolean(reaction.emoji.animated) };
+    const key = discordId + "|" + (emoji.id ? emoji.name + ":" + emoji.id : emoji.name);
+    if (userId === this.client?.user?.id && this.ownReactions.has(key)) return;
+    if (!this.links.byDiscord(discordId)) return;
+    const profile = await this.profiles.resolve(userId, { username: user.username ?? null, globalName: user.globalName ?? null, userAvatar: user.avatar ?? null });
+    const payload: DiscordReaction = { discordId, channelId: String(reaction.message.channelId), userId, name: profile.name, avatarUrl: profile.avatarUrl, emoji, removed };
+    await publish(createCanonicalEvent({ schemaVersion: 1, source: this.source, sourceId: key + "|" + userId, operation: "message.reaction", version: Date.now(), occurredAt: Date.now(), actor: bridgeActor(), room: null, payload: { reaction: payload }, suppressionKey: null, tracing: [this.source] }));
+  }
+
+  private async publishThreadNotice(thread: AnyThreadChannel, kind: string, text: string, publish: (event: CanonicalEvent) => Promise<void>): Promise<void> {
+    const parentId = String(thread.parentId ?? "");
+    const parent = parentId ? this.mapping.getRoomByDiscordId(parentId) : undefined;
+    if (!parent || (parent.type !== "text" && parent.type !== "announcement") || thread.guildId !== this.config.discordGuildId) return;
+    const now = Date.now();
+    const author: ActorRef = { source: this.source, sourceUserId: NOTICE_AUTHOR, bridgePubkey: discordMessagePubkey(this.config, NOTICE_AUTHOR), displayName: "Discord notices", avatarUrl: null };
+    const message: MessageRecord = { messageId: "notice-" + thread.id + "-" + kind, discordId: null, zellousEventId: null, roomId: "room-" + parentId, author, content: text + " https://discord.com/channels/" + this.config.discordGuildId + "/" + thread.id, createdAt: now, editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 };
+    await publish(createCanonicalEvent({ schemaVersion: 1, source: this.source, sourceId: thread.id + ":" + kind, operation: "message.create", version: now, occurredAt: now, actor: author, room: null, payload: { message }, suppressionKey: null, tracing: [this.source] }));
   }
 
   private profileEvent(userId: string, profile: DiscordProfile): CanonicalEvent {
@@ -292,19 +432,18 @@ export class DiscordAdapter implements BridgeAdapter {
     });
   }
 
-  private messageEvent(message: GatewayMessageLike, operation: "message.create" | "message.correction" | "message.delete", profile?: DiscordProfile): CanonicalEvent {
-    const channelId = String(message.channelId ?? message.channel?.id ?? "");
+  private messageEvent(message: GatewayMessageLike, channelId: string, operation: "message.create" | "message.correction", content: string, media: RichAttachment | null, context: ReplyContext | null, profile?: DiscordProfile): CanonicalEvent {
     const room = mapDiscordChannelToRoom({ id: channelId, type: 0, name: "channel" }, this.config.zellousServerId, this.config.discordGuildId);
-    const gateway = mapGatewayMessageToDiscordLike(message);
+    const gateway = mapGatewayMessageToDiscordLike({ ...message, id: String(message.id), channelId, content, attachments: null });
     const actor: ActorRef = { source: this.source, sourceUserId: gateway.author.id, bridgePubkey: discordMessagePubkey(this.config, gateway.author.id), displayName: profile?.name ?? gateway.author.username, avatarUrl: profile?.avatarUrl ?? null };
-    const mapped = mapDiscordMessageToMessage(gateway, room, actor);
+    const mapped: MessageRecord = { ...mapDiscordMessageToMessage(gateway, room, actor), replyTo: message.reference?.messageId ? String(message.reference.messageId) : null, replyContext: context, attachments: media ? [{ url: media.url, mime: media.mime, size: media.size, name: media.name || null, width: null, height: null, durationMs: null }] : [] };
     const nativeId = String(message.id);
     return createCanonicalEvent({
       schemaVersion: 1,
       source: this.source,
       sourceId: nativeId,
       operation,
-      version: stableDiscordVersion(nativeId),
+      version: operation === "message.correction" ? Number(message.editedTimestamp) : stableDiscordVersion(nativeId),
       occurredAt: mapped.createdAt,
       actor,
       room: null,
@@ -314,20 +453,12 @@ export class DiscordAdapter implements BridgeAdapter {
     });
   }
 
-  private reactionEvent(reaction: MessageReaction | PartialMessageReaction, operation: "message.reaction"): CanonicalEvent {
-    return createCanonicalEvent({
-      schemaVersion: 1,
-      source: this.source,
-      sourceId: String(reaction.message?.id ?? ""),
-      operation,
-      version: Date.now(),
-      occurredAt: Date.now(),
-      actor: bridgeActor(),
-      room: null,
-      payload: { reaction: { emoji: String(reaction.emoji?.name ?? reaction.emoji?.id ?? ""), userId: String(reaction.users.cache.last()?.id ?? "") } },
-      suppressionKey: null,
-      tracing: [this.source]
-    });
+  private deleteEvent(message: GatewayMessageLike): CanonicalEvent {
+    const id = String(message.id);
+    const channelId = String(message.channelId ?? message.channel?.id ?? "");
+    const author: ActorRef = { source: this.source, sourceUserId: "bridge", bridgePubkey: null, displayName: "bridge", avatarUrl: null };
+    const record: MessageRecord = { messageId: "message-" + id, discordId: id, zellousEventId: null, roomId: "room-" + channelId, author, content: "", createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: true, contentVersion: 2 };
+    return createCanonicalEvent({ schemaVersion: 1, source: this.source, sourceId: id, operation: "message.delete", version: stableDiscordVersion(id), occurredAt: Date.now(), actor: author, room: null, payload: { message: record }, suppressionKey: null, tracing: [this.source] });
   }
 
   private typingEvent(typing: Typing): CanonicalEvent {

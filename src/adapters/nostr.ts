@@ -5,10 +5,9 @@ import type { Event, Filter } from "nostr-tools";
 import type { Wireweave, WireDetail, WirePool } from "../wireweave-types.js";
 import { createCanonicalEvent } from "../canonical.js";
 import { channelHash } from "../nostr.js";
-import { finalizeEvent } from "nostr-tools/pure";
 import type { MappingStore } from "../mapping.js";
 import type { BridgeEchoStore } from "../sync/echo.js";
-import type { MessageRecord } from "../types.js";
+import type { DiscordReaction, MessageRecord, ZellousReaction } from "../types.js";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 import { mapZellousChannelToRoom, roomToZellousChannel, type ZellousChannelLike } from "../mappers.js";
@@ -17,7 +16,10 @@ import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomR
 import { voiceBridgePubkey } from "../voice/zellous.js";
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
 import { ZellousNames, type NamePool } from "../live/names.js";
-import { bridgedMessageEvent, BRIDGE_TAG, channelRoot, discordMessageKey, discordProfileEvent, resolveZellousMessage, rootChannelMap } from "../live/source.js";
+import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap } from "../live/source.js";
+import { MessageLinks } from "../live/links.js";
+import { excerpt, imetaAttachments } from "../live/render.js";
+import { ZellousWriter } from "../live/zellous-writer.js";
 
 export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
@@ -25,9 +27,12 @@ export class NostrAdapter implements BridgeAdapter {
   private listeners: Array<() => void> = [];
   private inbound: Promise<void> = Promise.resolve();
   readonly names: ZellousNames;
+  readonly writer: ZellousWriter;
+  private readonly startedAt = Date.now();
 
-  constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore) {
+  constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     this.ww = createNodeWireweave(config);
+    this.writer = new ZellousWriter(config, serverId, this.ww.pool, echo, links, logger);
     this.names = new ZellousNames(this.ww.pool as unknown as NamePool, serverId);
     this.ww.pool.addEventListener("publish-status", (event) => this.countPublish(event.detail));
     this.ww.pool.addEventListener("rate-limited", () => this.metrics.increment("relay.publish.rate_limited"));
@@ -91,14 +96,13 @@ export class NostrAdapter implements BridgeAdapter {
       if (room?.zellousId) await this.ww.channels.remove(room.zellousId);
     } else if (event.operation === "message.create" || event.operation === "message.correction") {
       const message = event.payload.message as MessageRecord | undefined;
-      if (message?.content) await this.publishMessage(message);
+      if (message?.content) await this.writer.message(message, event.operation === "message.correction");
     } else if (event.operation === "message.delete") {
-      const message = event.payload.message as { zellousEventId?: string } | undefined;
-      if (message?.zellousEventId) await this.ww.chat.deleteMessage(message.zellousEventId);
+      const message = event.payload.message as MessageRecord | undefined;
+      if (message?.discordId) this.writer.discordDeleted(message.discordId);
     } else if (event.operation === "message.reaction") {
-      const message = event.payload.message as { zellousEventId?: string; author?: { bridgePubkey?: string }; reactions?: Array<{ emoji: string }> } | undefined;
-      const emoji = message?.reactions?.at(-1)?.emoji ?? "+";
-      if (message?.zellousEventId) await this.ww.reactions.react(message.zellousEventId, message.author?.bridgePubkey ?? "", emoji);
+      const reaction = event.payload.reaction as DiscordReaction | undefined;
+      if (reaction) this.writer.reaction(reaction);
     } else if (event.operation === "message.typing") {
       await this.ww.chat.sendTyping();
     } else if (event.operation === "presence.update") {
@@ -106,7 +110,7 @@ export class NostrAdapter implements BridgeAdapter {
       if (presence?.status) await this.ww.presence.set(presence.status, presence.custom ?? "");
     } else if (event.operation === "profile.update") {
       const profile = event.payload.profile as { name?: string; avatarUrl?: string; discordUserId?: string } | undefined;
-      if (profile?.discordUserId && profile.name) await this.publishDiscordProfile(profile.discordUserId, profile.name, profile.avatarUrl ?? null);
+      if (profile?.discordUserId && profile.name) this.writer.publishProfile(profile.discordUserId, profile.name, profile.avatarUrl ?? null);
       else if (profile?.name) await this.ww.chat.updateProfile(this.ww.auth.pubkey, { name: profile.name, picture: profile.avatarUrl ?? "" });
     }
     return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: false };
@@ -124,13 +128,33 @@ export class NostrAdapter implements BridgeAdapter {
     });
     attach(this.ww.chat, "typing", (detail) => this.sideEvent("message.typing", detail));
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
-    attach(this.ww.reactions, "updated", (detail) => this.sideEvent("message.reaction", detail));
+    const stopSide = this.writer.watch({
+      reaction: (reaction, createdAt) => { void handler(this.reactionEvent(reaction, createdAt)).catch((error: unknown) => this.logger.warn("zellous reaction not bridged", { message: error instanceof Error ? error.message : String(error) })); },
+      deletion: (link, eventId, createdAt) => {
+        const message: MessageRecord = { messageId: "message-" + link.zellousId, discordId: link.discordIds[0], zellousEventId: link.zellousId, roomId: "room-" + link.channelId, author: { source: this.source, sourceUserId: link.authorPubkey, bridgePubkey: link.authorPubkey, displayName: link.name, avatarUrl: null }, content: link.text, createdAt: link.createdAt, editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: true, contentVersion: 2 };
+        void handler(this.deletionEvent(message, eventId, createdAt)).catch((error: unknown) => this.logger.warn("zellous deletion not bridged", { message: error instanceof Error ? error.message : String(error) }));
+      }
+    });
     const stopVoice = this.watchVoicePresence(handler);
     return async () => {
       stopVoice();
+      stopSide();
       for (const remove of this.listeners) remove();
       this.listeners = [];
     };
+  }
+
+  async reportFailure(event: CanonicalEvent): Promise<void> {
+    const message = event.payload.message as MessageRecord | undefined;
+    if (message?.zellousEventId) this.writer.markFailed(message.zellousEventId, message.author.sourceUserId);
+  }
+
+  private reactionEvent(reaction: ZellousReaction, createdAt: number): CanonicalEvent {
+    return createCanonicalEvent({ schemaVersion: 1, source: this.source, sourceId: reaction.eventId + (reaction.removed ? ":removed" : ""), operation: "message.reaction", version: createdAt, occurredAt: createdAt * 1000, actor: { source: this.source, sourceUserId: reaction.pubkey, bridgePubkey: reaction.pubkey, displayName: "zellous", avatarUrl: null }, room: null, payload: { reaction }, suppressionKey: null, tracing: [this.source] });
+  }
+
+  private deletionEvent(message: MessageRecord, eventId: string, createdAt: number): CanonicalEvent {
+    return createCanonicalEvent({ schemaVersion: 1, source: this.source, sourceId: eventId + ":" + String(message.zellousEventId), operation: "message.delete", version: createdAt, occurredAt: createdAt * 1000, actor: message.author, room: null, payload: { message }, suppressionKey: null, tracing: [this.source] });
   }
 
   private voiceRooms(): VoiceRoomRef[] {
@@ -234,9 +258,9 @@ export class NostrAdapter implements BridgeAdapter {
       content: String(raw.content ?? ""),
       createdAt,
       editedAt: null,
-      replyTo: raw.replyTo?.id ?? null,
+      replyTo: tags.find((tag) => tag[0] === "e" && tag[3] === "reply")?.[1] ?? null,
       mentions: [],
-      attachments: [],
+      attachments: imetaAttachments(tags).map((item) => ({ url: item.url, mime: item.mime, size: item.size, name: item.name || null, width: null, height: null, durationMs: null })),
       reactions: [],
       previews: [],
       announcement: false,
@@ -244,7 +268,9 @@ export class NostrAdapter implements BridgeAdapter {
       deleted: false,
       contentVersion: 1
     };
-    if (!message.content) return this.suppressedEvent(eventId, operation);
+    if (!message.content && (message.attachments.length === 0 || createdAt < this.startedAt - 300000)) return this.suppressedEvent(eventId, operation);
+    const parent = message.replyTo ? this.links.byZellous(message.replyTo) : null;
+    if (parent) message.replyContext = { name: parent.name, text: excerpt(parent.text) };
     return createCanonicalEvent({
       schemaVersion: 1,
       source: this.source,
@@ -274,32 +300,6 @@ export class NostrAdapter implements BridgeAdapter {
       suppressionKey: eventId,
       tracing: [this.source]
     });
-  }
-
-  private async publishMessage(message: MessageRecord): Promise<void> {
-    const discordId = message.roomId.replace("room-", "");
-    const root = channelRoot(this.serverId, discordId);
-    const username = message.author.displayName || message.author.sourceUserId;
-    const secretKey = discordMessageKey(this.config, message.author.sourceUserId || username);
-    const profile = this.profileIfChanged(message.author.sourceUserId || username, secretKey, username, message.author.avatarUrl);
-    const signed = bridgedMessageEvent(secretKey, root, message.content, username, message.author.avatarUrl, message.author.bridgePubkey ? [["p", message.author.bridgePubkey]] : []);
-    this.echo.rememberZellous(String(signed.id));
-    await Promise.all([profile ? this.ww.pool.publish(profile) : Promise.resolve(), this.ww.pool.publish(signed)]);
-  }
-
-  private readonly publishedProfiles = new Map<string, { key: string; at: number }>();
-
-  private profileIfChanged(userId: string, secretKey: Uint8Array, username: string, avatarUrl: string | null): Event | null {
-    const key = username + "|" + String(avatarUrl ?? "");
-    const last = this.publishedProfiles.get(userId);
-    if (last && last.key === key && Date.now() - last.at < 30 * 60 * 1000) return null;
-    this.publishedProfiles.set(userId, { key, at: Date.now() });
-    return discordProfileEvent(secretKey, username, avatarUrl);
-  }
-
-  private async publishDiscordProfile(userId: string, username: string, avatarUrl: string | null): Promise<void> {
-    const event = this.profileIfChanged(userId, discordMessageKey(this.config, userId), username, avatarUrl);
-    if (event) await this.ww.pool.publish(event);
   }
 
   private sideEvent(operation: "message.typing" | "presence.update" | "message.reaction", detail: WireDetail): CanonicalEvent {

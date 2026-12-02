@@ -208,6 +208,9 @@ export function roomToZellousChannel(room: RoomRecord): Record<string, unknown> 
 
 export interface GatewayMessageLike {
   id?: string;
+  type?: number;
+  stickers?: { values(): Iterable<{ id?: string; name?: string; format?: number }> } | null;
+  embeds?: Array<{ url?: string | null; title?: string | null; description?: string | null; image?: { url?: string | null } | null }> | null;
   nonce?: string | number | null;
   webhookId?: string | null;
   content?: string | null;
