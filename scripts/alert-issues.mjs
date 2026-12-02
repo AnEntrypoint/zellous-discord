@@ -21,6 +21,7 @@ export function healthConditions(health) {
   const pick = function(name) { return alerts === null ? null : alerts.includes(name); };
   return [
     { kind: "relays-below-quorum", firing: pick("relays_below_quorum"), title: "Relays below quorum", runbook: "7 and 11", details: { status: health ? health.status : null, relays: health ? health.relays : null } },
+    { kind: "relays-at-floor", firing: pick("relays_at_floor"), title: "No spare relay: one more failure drops below the quorum", runbook: "11", details: { status: health ? health.status : null, relays: health ? health.relays : null } },
     { kind: "gateway-down", firing: pick("discord_gateway_down"), title: "Discord gateway down", runbook: "11", details: { status: health ? health.status : null, gateway: health ? health.gateway : null } },
     { kind: "slash-commands-unregistered", firing: pick("sb_commands_unregistered"), title: "Slash commands /sb and /radio are not registered on the guild", runbook: "13 and 16", details: { status: health ? health.status : null, registration: health && health.soundboard ? health.soundboard.registration : null } }
   ];
@@ -95,6 +96,7 @@ if (process.argv.includes("--self-test")) {
   must(emptyKindState().issue === null, "empty state");
   must(healthConditions(null).every(function(item) { return item.firing === null; }), "an unreachable service must be unknown, not clear");
   must(healthConditions({ alerts: ["relays_below_quorum"] }).find(function(item) { return item.kind === "relays-below-quorum"; }).firing === true, "relay alert maps");
+  must(healthConditions({ alerts: ["relays_at_floor"] }).find(function(item) { return item.kind === "relays-at-floor"; }).firing === true, "floor alert maps");
   must(healthConditions({ alerts: ["sb_commands_unregistered"] }).find(function(item) { return item.kind === "slash-commands-unregistered"; }).firing === true, "registration alert maps");
   must(healthConditions({ alerts: [] }).every(function(item) { return item.firing === false; }), "no alerts is clear");
   must(watchdogCondition({ circuitOpenAt: 5, capHits: 1, restarts: [1, 2, 3] }, null).firing === true, "open circuit fires");

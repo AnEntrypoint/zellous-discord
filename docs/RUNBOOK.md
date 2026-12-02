@@ -80,6 +80,7 @@ The service evaluates rules every 30 seconds over the last 15 minutes of its own
 |---|---|
 | log_errors | an error line was logged in the last 5 minutes |
 | discord_gateway_down | the Discord gateway has been recovering or down for a full minute |
+| relays_at_floor | exactly as many relays as the quorum (3) are usable for a full minute: no spare is left (warn) |
 | relays_below_quorum | fewer relays are connected than the quorum (3) for a full minute |
 | backup_stale (warn) | no successful backup in 36 hours, none recorded, or the last run failed |
 | relay_publish_failed | a publish failed on every relay in the last 10 minutes |
@@ -257,6 +258,8 @@ Atomic reservation (fix 2026-11-30): the shared budget used to check room and th
 ## 11. Connectivity truth, self-healing and the chaos pass
 
 What health says. /health carries gateway and relays, and two more degraded features: discord-gateway (the gateway is recovering or not ready) and relays-below-quorum (fewer open relay sockets than the quorum of 3 out of the configured set), both of which make the status degraded (not degraded-idle). One relay down is reported in relays.down but keeps the status, because the quorum holds. A voice human whose bot has not joined reads idle JOINING for 20 seconds and then broken DISCORD_JOIN_STALLED.
+
+A relay that refuses the bridge (src/relay-blocks.ts). A publish answered with a refusal of the sender ("temporarily blocked", banned, "rate-limited:") puts that relay on backoff: 10 minutes for a block, 1 minute for a rate limit, doubling to 6 hours, or the time the relay states. No events are sent to it meanwhile; reads stay connected. When the time is up one publish is sent as a probe; an accept clears the block, another refusal doubles it. A refusal of one event (kind not accepted, bad signature) does nothing. While blocked the relay does not count toward the quorum of 3: /health relays.blocked and relays.refusals, /metrics zdb_relays_blocked, zdb_relays_at_floor and zdb_relays_publishes_withheld, alert relays_at_floor before the quorum is lost and relays_below_quorum after. State is kept in data/relay-blocks.json across restarts; delete the file and restart to retry at once.
 
 Three things the chaos pass found and fixed (2026-11-29):
 

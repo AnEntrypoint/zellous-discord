@@ -2,7 +2,8 @@ import { voiceLimits } from "./voice/limits.js";
 import { bridgedVoiceRooms, RoomLimitsPublisher, roomLimits } from "./voice/room-limits.js";
 import { readFileSync } from "node:fs";
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
-import { connectivityFeatures } from "./connectivity.js";
+import { relayBlocks } from "./relay-blocks.js";
+import { relaysAtFloor, connectivityFeatures } from "./connectivity.js";
 import { flapGateway, injectPublishBurst, killGateway, startChaosControl } from "./probe-faults.js";
 import { publishGate } from "./publish-gate.js";
 import { backupStatus } from "./backup.js";
@@ -463,7 +464,7 @@ export class BridgeService {
     const relays = this.zellous instanceof NostrAdapter ? this.zellous.relayState() : null;
     const out: MetricSample[] = [];
     if (gateway) out.push({ name: "discord.gateway.ready", value: gateway.ready ? 1 : 0, kind: "gauge" }, { name: "discord.gateway.down", value: gateway.ready ? 0 : 1, kind: "gauge" }, { name: "discord.gateway.ping_ms", value: gateway.pingMs, kind: "gauge" }, { name: "discord.gateway.disconnects", value: gateway.disconnects, kind: "counter" }, { name: "discord.gateway.reconnecting", value: gateway.reconnecting, kind: "counter" }, { name: "discord.gateway.resumes", value: gateway.resumes, kind: "counter" }, { name: "discord.gateway.rebuilds", value: gateway.rebuilds, kind: "counter" }, { name: "discord.gateway.recovering", value: gateway.recovering ? 1 : 0, kind: "gauge" });
-    if (relays) out.push({ name: "relays.configured", value: relays.configured.length, kind: "gauge" }, { name: "relays.connected", value: relays.connected.length, kind: "gauge" }, { name: "relays.below_quorum", value: relays.connected.length < Math.min(relays.quorum, relays.configured.length) ? 1 : 0, kind: "gauge" });
+    if (relays) out.push({ name: "relays.configured", value: relays.configured.length, kind: "gauge" }, { name: "relays.connected", value: relays.connected.length, kind: "gauge" }, { name: "relays.below_quorum", value: relays.connected.length < Math.min(relays.quorum, relays.configured.length) ? 1 : 0, kind: "gauge" }, { name: "relays.at_floor", value: relaysAtFloor(relays) ? 1 : 0, kind: "gauge" }, ...relayBlocks.samples());
     return out;
   }
 

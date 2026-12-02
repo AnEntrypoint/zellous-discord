@@ -14,6 +14,7 @@ export interface RelayState {
   configured: string[];
   connected: string[];
   down: string[];
+  blocked: string[];
   quorum: number;
 }
 
@@ -27,8 +28,13 @@ export function connectivityFeatures(gateway: GatewayState | null, relays: Relay
   return features;
 }
 
-export function relayStateFrom(configured: string[], active: string[], readyState: (url: string) => number | undefined, quorum: number): RelayState {
+export function relaysAtFloor(relays: RelayState): boolean {
+  return relays.configured.length > relays.quorum && relays.connected.length === relays.quorum;
+}
+
+export function relayStateFrom(configured: string[], active: string[], readyState: (url: string) => number | undefined, quorum: number, refusing: string[] = []): RelayState {
   const urls = active.length > 0 ? active : configured;
-  const connected = urls.filter((url) => readyState(url) === 1);
-  return { configured, connected, down: urls.filter((url) => !connected.includes(url)), quorum };
+  const blocked = urls.filter((url) => refusing.includes(url));
+  const connected = urls.filter((url) => readyState(url) === 1 && !blocked.includes(url));
+  return { configured, connected, down: urls.filter((url) => !connected.includes(url)), blocked, quorum };
 }
