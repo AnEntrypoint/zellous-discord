@@ -1,4 +1,7 @@
 import test from "node:test";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Event, Filter } from "nostr-tools";
@@ -44,11 +47,11 @@ test("the server nickname wins over the profile name, which wins over the displa
 
 test("an unnamed or silent author falls back to the npub form and a missing EOSE ends at the wait", async () => {
   const none = fakePool([]);
-  assert.equal(await new ZellousNames(none.pool, serverId).resolve(pubkey), friendlyGuestName(pubkey));
+  assert.equal(await new ZellousNames(none.pool, serverId, { retryDelayMs: 5 }).resolve(pubkey), friendlyGuestName(pubkey));
   assert.match(friendlyGuestName(pubkey), /^Zellous guest \w{4}$/);
   const silent = fakePool([], false);
   const started = Date.now();
-  assert.equal(await new ZellousNames(silent.pool, serverId, { waitMs: 80 }).resolve(pubkey), friendlyGuestName(pubkey));
+  assert.equal(await new ZellousNames(silent.pool, serverId, { waitMs: 80, retryDelayMs: 5 }).resolve(pubkey), friendlyGuestName(pubkey));
   assert.ok(Date.now() - started < 1000);
 });
 
@@ -103,4 +106,35 @@ test("a changed nickname shows after the refresh interval", async () => {
   (names as unknown as { pool: NamePool }).pool = next;
   clock += 600;
   assert.equal(await names.resolve(pubkey), "After");
+});
+
+test("a cold profile the shared pool misses is found by the second lookup and never posts under the pubkey tail", async () => {
+  const { pool } = fakePool([], false);
+  const outcomes: string[] = [];
+  const asked: Filter[][] = [];
+  const names = new ZellousNames(pool, serverId, { waitMs: 30, retryDelayMs: 40, report: (outcome) => { outcomes.push(outcome); }, direct: async (filters) => { asked.push(filters); return [meta("sloppy", "", 5)]; } });
+  const started = Date.now();
+  const [first, second] = await Promise.all([names.resolve(pubkey), names.resolve(pubkey)]);
+  assert.deepEqual([first, second], ["sloppy", "sloppy"]);
+  assert.notEqual(first, friendlyGuestName(pubkey));
+  assert.ok(Date.now() - started >= 65);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(outcomes, ["recovered"]);
+});
+
+test("the fallback appears only after the second lookup, and a name once known survives a restart with silent relays", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "zdb-names-"));
+  try {
+    const memoryPath = join(dir, "zellous-names.json");
+    let asked = 0;
+    const empty = new ZellousNames(fakePool([]).pool, serverId, { retryDelayMs: 5, memoryPath, direct: async () => { asked += 1; return []; } });
+    assert.equal(await empty.resolve(pubkey), friendlyGuestName(pubkey));
+    assert.equal(asked, 1);
+    assert.equal(await new ZellousNames(fakePool([meta("Kept", "", 5)]).pool, serverId, { memoryPath }).resolve(pubkey), "Kept");
+    assert.equal(statSync(memoryPath).mode & 0o777, 0o600);
+    const restarted = new ZellousNames(fakePool([], false).pool, serverId, { waitMs: 20, retryDelayMs: 5, memoryPath, direct: async () => { throw new Error("offline"); } });
+    assert.equal(await restarted.resolve(pubkey), "Kept");
+    const renamed = new ZellousNames(fakePool([meta("Renamed", "", 9)]).pool, serverId, { memoryPath });
+    assert.equal(await renamed.resolve(pubkey), "Renamed");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

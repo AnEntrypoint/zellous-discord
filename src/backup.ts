@@ -11,6 +11,7 @@ export const BACKUP_FILES = [
   "bridge-echoes.json",
   "message-links.json",
   "welcome.json",
+  "zellous-names.json",
   "forum-map.json",
   "voice-bridge-key.json",
   "wireweave-storage.json",
