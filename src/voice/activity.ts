@@ -13,10 +13,14 @@ export interface SessionView {
 
 export type VoiceActivityState = "unavailable" | "idle" | "active" | "broken";
 
+export type ZellousPathState = "NO_ZELLOUS_USER" | "ZELLOUS_PEER_NOT_CONNECTED" | "OBSERVING" | "ZELLOUS_NO_PACKETS" | "ZELLOUS_TO_DISCORD_STALLED" | "FLOWING";
+
 export interface VoiceActivity {
   state: VoiceActivityState;
   reason: string;
   humans: number;
+  zellousHumans?: number;
+  zellousToDiscord?: ZellousPathState;
 }
 
 export const ACTIVITY_WINDOW_MS = 30000;
@@ -57,6 +61,17 @@ export function classifyVoice(input: ActivityInput): VoiceActivity {
   if (zellousPackets >= STALL_MIN_PACKETS && zellousFrames * 4 < zellousPackets) return { state: "broken", reason: "ZELLOUS_TO_DISCORD_STALLED", humans };
   if (discordPackets > 0 || zellousPackets > 0) return { state: "active", reason: "FRAMES_FLOWING", humans };
   return { state: "idle", reason: "NO_SPEECH", humans };
+}
+
+export function zellousPath(zellousHumans: number, connectedPeers: number, samples: ActivitySample[], now: number): ZellousPathState {
+  if (zellousHumans === 0) return "NO_ZELLOUS_USER";
+  if (connectedPeers === 0) return "ZELLOUS_PEER_NOT_CONNECTED";
+  const recent = samples.filter((sample) => now - sample.at <= ACTIVITY_WINDOW_MS);
+  if (recent.length < 2 || recent[recent.length - 1].at - recent[0].at < ACTIVITY_MIN_SPAN_MS) return "OBSERVING";
+  const packets = recent[recent.length - 1].zellousPackets - recent[0].zellousPackets;
+  const frames = recent[recent.length - 1].zellousFrames - recent[0].zellousFrames;
+  if (packets === 0) return "ZELLOUS_NO_PACKETS";
+  return packets >= STALL_MIN_PACKETS && frames * 4 < packets ? "ZELLOUS_TO_DISCORD_STALLED" : "FLOWING";
 }
 
 export function healthStatus(degradedFeatures: string[], activity: VoiceActivity, stopping: boolean): "ok" | "degraded-idle" | "degraded" | "stopping" {

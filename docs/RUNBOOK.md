@@ -61,6 +61,17 @@ voiceActivity.state, decided from the Discord voice sessions, the Zellous bridge
 | broken | DISCORD_CONNECTION_DOWN, DISCORD_JOIN_STALLED, ZELLOUS_BRIDGE_ABSENT, DISCORD_TO_ZELLOUS_STALLED, ZELLOUS_TO_DISCORD_STALLED | humans are present and the path is down, a human has waited more than 20 seconds for the bot to join, the bridge peer is in no room, or at least 50 packets arrived in the window while fewer than a quarter as many frames left |
 | unavailable | VOICE_POOL_ABSENT, VOICE_TOKENS_UNUSABLE | no usable voice token |
 
+Before calling Zellous to Discord audio dead, read voiceActivity.zellousToDiscord and voiceActivity.zellousHumans. The cumulative frame counters and voiceReadinessReason stay at zero or unproven after a restart until a Zellous user has joined and spoken.
+
+| zellousToDiscord | Meaning |
+|---|---|
+| NO_ZELLOUS_USER | no Zellous user is in a bridged voice room; silence toward Discord is expected |
+| ZELLOUS_PEER_NOT_CONNECTED | a Zellous user is present in the room but the bridge has no connected voice peer |
+| OBSERVING | less than 10 seconds of history |
+| ZELLOUS_NO_PACKETS | present and a peer is connected, but no audio packets in the last 30 seconds: muted, silent or a dead session |
+| ZELLOUS_TO_DISCORD_STALLED | packets arrive from Zellous but frames do not leave for Discord |
+| FLOWING | Zellous audio is crossing |
+
 ## Alerts
 
 The service evaluates rules every 30 seconds over the last 15 minutes of its own counters, logs "alert firing" and "alert resolved" (warn and info, so they never feed the error alert), lists the firing names in /health alerts and sets zdb_alert_<name>. `npm run alerts:check` reads /health and exits 1 when an alert fires or status is degraded or stopping (degraded-idle passes), for cron or an external watcher; process death is for the container HEALTHCHECK or an external poll of /ready, not an in-process alert.

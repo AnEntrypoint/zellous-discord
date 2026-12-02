@@ -20,7 +20,7 @@ import { ToneInjector } from "./tone.js";
 import { Metrics, type MetricSample } from "../observability.js";
 import { playbackCounters } from "./discord.js";
 import { FrameClock, ssrcFor } from "./frame-clock.js";
-import { classifyVoice, type ActivitySample, type VoiceActivity } from "./activity.js";
+import { classifyVoice, zellousPath, type ActivitySample, type VoiceActivity } from "./activity.js";
 
 const clocks = new Map<string, FrameClock>();
 
@@ -229,7 +229,11 @@ export class VoiceReflection {
       pendingHumans += humans.size;
       pendingForMs = Math.max(pendingForMs, Date.now() - (this.pendingSince.get(channelId) ?? Date.now()));
     }
-    return classifyVoice({ pendingHumans, pendingForMs, joinGraceMs: this.joinGraceMs, poolState: readiness.voicePoolState, sessions: this.discordPool.boundIdentities().map((session) => ({ connection: session.connection, humanCount: session.humanUserIds.length })), bridgeConnected: this.zellousBridge.state().connected, samples: this.activitySamples, now: Date.now() });
+    const bridge = this.zellousBridge.state();
+    const verdict = classifyVoice({ pendingHumans, pendingForMs, joinGraceMs: this.joinGraceMs, poolState: readiness.voicePoolState, sessions: this.discordPool.boundIdentities().map((session) => ({ connection: session.connection, humanCount: session.humanUserIds.length })), bridgeConnected: bridge.connected, samples: this.activitySamples, now: Date.now() });
+    const zellousHumans = [...this.discordHumans.values()].flatMap((humans) => [...humans]).filter((id) => !/^[0-9]{17,20}$/.test(id)).length;
+    const connectedPeers = (bridge.peers ?? []).filter((peer) => peer.connection === "connected").length;
+    return { ...verdict, zellousHumans, zellousToDiscord: zellousPath(zellousHumans, connectedPeers, this.activitySamples, Date.now()) };
   }
 
   metricSamples(): MetricSample[] {
