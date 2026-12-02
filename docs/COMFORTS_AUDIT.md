@@ -37,6 +37,8 @@ The 30 bridge items of the comfort spec, checked against what runs. "Live" means
 
 ## What is left, ranked
 
+Superseded by the ranked ledger in docs/DOGFOOD.md (relay request slots, item 3 below, were fixed on 2026-12-02).
+
 1. A person presses /sb help, list, play, stop and /radio status once; add one soundboard clip first (items 15 to 22).
 2. The owner profile is on one of four relays only (relay.primal.net): saving the profile again in Zellous should spread it.
 3. Relay subscription slots: relay.primal.net and nostr.sathoarder.com allow about 20 per connection and the main connection uses them all; a voice join adds more, which can displace the library's own profile watches or wait. Trim the library subscriptions the bridge does not use, or move more watches to the second connections.
