@@ -49,15 +49,18 @@ export class RelayBlocks {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  persistTo(path: string): void {
+  persistTo(path: string, configured: string[]): void {
     if (this.path === path) return;
     this.path = path;
     if (!existsSync(path)) return;
+    let stored: RelayBlock[] = [];
     try {
-      for (const block of JSON.parse(readFileSync(path, "utf8")) as RelayBlock[]) if (typeof block?.url === "string" && Number.isFinite(block.until)) this.blocks.set(block.url, block);
+      stored = JSON.parse(readFileSync(path, "utf8")) as RelayBlock[];
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }
+    for (const block of stored) if (configured.includes(block?.url) && Number.isFinite(block.until)) this.blocks.set(block.url, block);
+    if (this.blocks.size !== stored.length) this.save();
   }
 
   private save(): void {

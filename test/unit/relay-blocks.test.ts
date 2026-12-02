@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RelayPool } from "wireweave/relay-pool";
@@ -45,11 +45,14 @@ test("the backoff survives a restart", () => {
   const dir = mkdtempSync(join(tmpdir(), "zdb-blocks-"));
   try {
     const first = new RelayBlocks(() => 5000);
-    first.persistTo(join(dir, "relay-blocks.json"));
+    first.persistTo(join(dir, "relay-blocks.json"), urls);
     first.rejected(urls[1], REFUSAL);
+    first.rejected("ws://127.0.0.1:44443", REFUSAL);
     const second = new RelayBlocks(() => 6000);
-    second.persistTo(join(dir, "relay-blocks.json"));
+    second.persistTo(join(dir, "relay-blocks.json"), urls);
     assert.equal(second.withhold(urls[1]), true);
+    assert.deepEqual(second.urls(), [urls[1]]);
+    assert.equal(readFileSync(join(dir, "relay-blocks.json"), "utf8").includes("127.0.0.1"), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

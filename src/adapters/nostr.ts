@@ -39,6 +39,7 @@ export class NostrAdapter implements BridgeAdapter {
   private readonly startedAt = Date.now();
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
+    if (process.env.ZDBRIDGE_PROBE !== "1") relayBlocks.persistTo(join(config.bridgeStateDir, "relay-blocks.json"), config.nostrRelays);
     this.ww = createNodeWireweave(config);
     this.nameRelays = createNameRelays(config.nostrRelays);
     this.watchedRelays = watchAuthors(this.nameRelays, (pubkey) => { if (pubkey !== this.publicKey && pubkey !== voiceBridgePubkey(this.config)) this.names.prefetch(pubkey); });
