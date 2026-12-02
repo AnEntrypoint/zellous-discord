@@ -106,7 +106,7 @@ async function typeThroughAdapter() {
     if (!typing) console.log("DOGFOOD_NOTE discord sent no typing event for attempt " + attempt);
   }
   assert.ok(typing, "DOGFOOD_FAIL discord sent no typing event in three attempts");
-  const relay = new TypingRelay({ rootFor: (channelId) => channelRoot(serverId, channelId), keyFor: (userId) => discordMessageKey(config, userId), publish: (event) => pool.publish(config.nostrRelays, event), announce: () => undefined, subscribe: () => undefined, unsubscribe: () => undefined, post: async () => undefined, failed: () => undefined });
+  const relay = new TypingRelay({ rootFor: (channelId) => channelRoot(serverId, channelId), keyFor: (userId) => discordMessageKey(config, userId), publish: (event) => { void Promise.allSettled(pool.publish(config.nostrRelays, event)); }, announce: () => undefined, subscribe: () => undefined, unsubscribe: () => undefined, post: async () => undefined, failed: () => undefined });
   relay.watch([CHANNEL]);
   DiscordAdapter.prototype.typed.call({ config, client: { user: { id: "0" } }, typingListener: (typist) => { relay.fromDiscord(typist); } }, typing);
   const expected = getPublicKey(discordMessageKey(config, client.user.id));
