@@ -161,6 +161,7 @@ async function run() {
   await sleep(Math.max(0, lastBotTyping + 12000 - Date.now()));
   await step("zellous typing shows in discord", async () => { const before = Date.now(); await publish(TYPING_KIND, [["e", root, "", "root"]], "", warm, false); await wait(() => typed.find((item) => item.user === client.user.id && item.at >= before), 10000); });
   await step("a sender without a profile reaches discord", async () => { await publish(42, [["e", root, "", "root"]], label + " nameless", bare); await wait(note((item) => item.content.includes(label + " nameless"))); }, 15000);
+  await step("the next message of a sender without a profile is quick", async () => { await publish(42, [["e", root, "", "root"]], label + " nameless again", bare); await wait(note((item) => item.content.includes(label + " nameless again"))); }, 2500);
   const stranger = generateSecretKey();
   await step("a named sender is not held up by a nameless one", async () => { await publish(42, [["e", root, "", "root"]], label + " stranger first", stranger); await publish(42, [["e", root, "", "root"]], label + " behind it"); await wait(note((item) => item.content.includes(label + " behind it"))); });
   await wait(note((item) => item.content.includes(label + " stranger first"))).catch(() => undefined);
@@ -173,7 +174,7 @@ async function run() {
   let joined = null;
   const beats = [];
   await step("zellous voice join brings a bot into discord voice", async () => { assert.ok(room, "no empty voice channel"); const before = Date.now(); await heartbeat("heartbeat"); beats.push(setInterval(() => { void heartbeat("heartbeat").catch(() => undefined); }, 10000)); joined = await wait(() => voiceMoves.find((move) => move.bot && move.to === room.id && move.at >= before)); }, 8000);
-  await step("the voice channel says who is there", async () => { await wait(() => statuses.find((entry) => entry.channel === room?.id && entry.status.length > 0), 20000); }, 8000);
+  await step("the voice channel says who is there", async () => { await wait(() => statuses.find((entry) => entry.channel === room?.id && entry.status.length > 0), 20000); }, 3000);
   for (const timer of beats) clearInterval(timer);
   await step("zellous voice leave releases the bot", async () => { assert.ok(joined, "nothing joined"); const before = Date.now(); await heartbeat("leave"); await wait(() => voiceMoves.find((move) => move.user === joined.user && move.to === null && move.at >= before)); }, 8000);
   await step("the voice channel status is cleared", async () => { await wait(() => statuses.filter((entry) => entry.channel === room?.id).at(-1)?.status === "", 20000); }, 8000);
