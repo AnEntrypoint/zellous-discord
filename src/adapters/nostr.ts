@@ -17,6 +17,7 @@ import { voiceBridgePubkey } from "../voice/zellous.js";
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
 import { ZellousNames, type NamePool } from "../live/names.js";
 import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap } from "../live/source.js";
+import { InboundLanes } from "../live/lanes.js";
 import { MessageLinks } from "../live/links.js";
 import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
@@ -25,7 +26,6 @@ export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
   private readonly ww: Wireweave;
   private listeners: Array<() => void> = [];
-  private inbound: Promise<void> = Promise.resolve();
   readonly names: ZellousNames;
   readonly writer: ZellousWriter;
   private readonly startedAt = Date.now();
@@ -123,8 +123,9 @@ export class NostrAdapter implements BridgeAdapter {
       this.listeners.push(() => target.removeEventListener(name, listener));
     };
     attach(this.ww.channels, "updated", (detail) => this.roomEvent(detail, "room.upsert"));
+    const lanes = new InboundLanes(this.startedAt - 60000, (error) => { this.logger.warn("zellous message handling failed", { message: error instanceof Error ? error.message : String(error) }); }, (count, ms) => { this.logger.info("zellous message backlog handled", { count, ms }); });
     this.ww.pool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: Event) => {
-      this.inbound = this.inbound.then(async () => { await handler(await this.messageEvent(event, "message.create")); }).catch((error) => { this.logger.warn("zellous message handling failed", { message: error instanceof Error ? error.message : String(error) }); });
+      lanes.push(Number(event.created_at ?? 0) * 1000, async () => { await handler(await this.messageEvent(event, "message.create")); });
     });
     attach(this.ww.chat, "typing", (detail) => this.sideEvent("message.typing", detail));
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
