@@ -36,8 +36,8 @@ export class NostrAdapter implements BridgeAdapter {
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     this.ww = createNodeWireweave(config);
-    this.writer = new ZellousWriter(config, serverId, this.ww.pool, echo, links, logger);
     this.nameRelays = createNameRelays(config.nostrRelays);
+    this.writer = new ZellousWriter(config, serverId, this.ww.pool, echo, links, logger, this.nameRelays as unknown as WirePool);
     const namePool = this.nameRelays;
     this.names = new ZellousNames(namePool, serverId, {
       memoryPath: join(config.bridgeStateDir, "zellous-names.json"),
@@ -55,9 +55,9 @@ export class NostrAdapter implements BridgeAdapter {
 
   metrics: Metrics = new Metrics();
 
-  relayState(): RelayState & { requests: Array<Record<string, unknown>> } {
+  relayState(): RelayState & { requests: Array<Record<string, unknown>>; lookupRequests: Array<Record<string, unknown>> } {
     const pool = this.ww.pool;
-    return { requests: relayRequestState(pool.relays as unknown as Map<string, unknown>), ...relayStateFrom(this.config.nostrRelays, pool.urls ?? [], (url) => pool.relays?.get(url)?.ws?.readyState, BRIDGE_RELAY_QUORUM) };
+    return { requests: relayRequestState(pool.relays as unknown as Map<string, unknown>), lookupRequests: relayRequestState(this.nameRelays.relays as unknown as Map<string, unknown>), ...relayStateFrom(this.config.nostrRelays, pool.urls ?? [], (url) => pool.relays?.get(url)?.ws?.readyState, BRIDGE_RELAY_QUORUM) };
   }
 
   private countPublish(detail: unknown): void {
