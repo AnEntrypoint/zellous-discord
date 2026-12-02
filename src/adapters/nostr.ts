@@ -164,7 +164,7 @@ export class NostrAdapter implements BridgeAdapter {
 
   async reportFailure(event: CanonicalEvent): Promise<void> {
     const message = event.payload.message as MessageRecord | undefined;
-    if (message?.zellousEventId) this.writer.markFailed(message.zellousEventId, message.author.sourceUserId);
+    if (message?.zellousEventId) this.writer.markFailed(message.zellousEventId, message.author.sourceUserId, String(message.roomId).replace("room-", ""), event.operation);
   }
 
   private reactionEvent(reaction: ZellousReaction, createdAt: number): CanonicalEvent {

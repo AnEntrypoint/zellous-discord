@@ -14,14 +14,16 @@ function judge(result) {
   assert.ok(result.welcomePinned && result.welcomePosts === 1, "the welcome was not pinned exactly once");
   assert.ok(result.customMapped >= 0 && result.zellousLeaks === 0, "a notice or welcome crossed to Zellous");
   assert.ok(result.failureMarked, "a failed bridging did not put the warning mark on the author message");
+  assert.ok(result.failureExplained && result.failureCleared, "the Discord failure notice did not say what to do or was not cleared after a retry");
+  assert.ok(result.zellousFailureMarked && result.zellousFailureExplained, "a real failed delivery to Discord did not tell the Zellous author what to do");
   assert.equal(result.left, 0, "test messages were left behind");
 }
 
-const good = { presence: "3:Zellous, /sb help", statusLogged: true, statusCleared: true, notices: ["having trouble", "working again"], welcomePinned: true, welcomePosts: 1, customMapped: 0, zellousLeaks: 0, failureMarked: true, left: 0 };
+const good = { presence: "3:Zellous, /sb help", statusLogged: true, statusCleared: true, notices: ["having trouble", "working again"], welcomePinned: true, welcomePosts: 1, customMapped: 0, zellousLeaks: 0, failureMarked: true, failureExplained: true, failureCleared: true, zellousFailureMarked: true, zellousFailureExplained: true, left: 0 };
 
 if (process.argv.includes("--self-test")) {
   judge(good);
-  for (const bad of [{ failureMarked: false }, { presence: "" }, { statusCleared: false }, { notices: ["having trouble"] }, { welcomePosts: 2 }, { zellousLeaks: 1 }, { left: 1 }]) assert.throws(() => judge({ ...good, ...bad }));
+  for (const bad of [{ failureMarked: false }, { failureExplained: false }, { failureCleared: false }, { zellousFailureExplained: false }, { presence: "" }, { statusCleared: false }, { notices: ["having trouble"] }, { welcomePosts: 2 }, { zellousLeaks: 1 }, { left: 1 }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("COMFORTS_WITNESS_SELF_TEST_PASS");
   process.exit(0);
 }
@@ -39,6 +41,12 @@ const { DiscordAdapter } = await import("../dist/adapters/discord.js");
 const { BridgeEchoStore } = await import("../dist/sync/echo.js");
 const { MessageLinks } = await import("../dist/live/links.js");
 const { createDiscordRequest, sleep } = await import("./discord-rest.mjs");
+const { finalizeEvent, generateSecretKey } = await import("nostr-tools/pure");
+const { MappingStore } = await import("../dist/mapping.js");
+const { discordMessageKey } = await import("../dist/live/source.js");
+const { bridgeSecretKey } = await import("../dist/identity.js");
+const { acquireRelayBudget } = await import("../dist/relay-budget.js");
+const { DISCORD_SEND_FAILED, ZELLOUS_SEND_FAILED } = await import("../dist/live/failure.js");
 
 useWebSocketImplementation(globalThis.WebSocket);
 const config = loadConfigFromEnvFile();
@@ -99,12 +107,45 @@ async function welcome() {
 }
 
 async function failureMark() {
-  const adapter = new DiscordAdapter(config, { info: () => undefined, warn: () => undefined, error: () => undefined, child: () => undefined }, {}, new BridgeEchoStore(dir), new MessageLinks(null));
+  const links = new MessageLinks(null);
+  const adapter = new DiscordAdapter(config, { info: () => undefined, warn: () => undefined, error: () => undefined, child: () => undefined }, {}, new BridgeEchoStore(dir), links);
   const id = await post(TEXT_CHANNEL, "a bridging failure mark follows");
   await adapter.reportFailure({ payload: { message: { discordId: id, roomId: "room-" + TEXT_CHANNEL } } });
   await sleep(2000);
   const message = await rest("GET", "/channels/" + TEXT_CHANNEL + "/messages/" + id);
-  return { failureMarked: Boolean(message.reactions?.some((entry) => entry.me && entry.emoji.name.startsWith("\u26a0"))) };
+  const notice = (await rest("GET", "/channels/" + TEXT_CHANNEL + "/messages?limit=10")).find((item) => item.content === DISCORD_SEND_FAILED && item.message_reference?.message_id === id);
+  if (notice) made.push([TEXT_CHANNEL, notice.id]);
+  links.add({ zellousId: "retried", discordIds: [id], channelId: TEXT_CHANNEL, origin: "discord", authorPubkey: "", discordUserId: null, name: "", text: "", createdAt: Date.now() });
+  await adapter.settleFailure(id);
+  await sleep(2000);
+  const after = await rest("GET", "/channels/" + TEXT_CHANNEL + "/messages?limit=10");
+  const cleared = Boolean(notice) && !after.some((item) => item.id === notice.id) && !after.find((item) => item.id === id)?.reactions?.length;
+  return { failureMarked: Boolean(message.reactions?.some((entry) => entry.me && entry.emoji.name.startsWith("\u26a0"))), failureExplained: Boolean(notice), failureCleared: cleared };
+}
+
+async function zellousFailure() {
+  const live = new Set((await rest("GET", "/guilds/" + config.discordGuildId + "/channels")).map((channel) => channel.id));
+  const gone = new MappingStore(config.bridgeStateDir).allRooms().find((room) => room.type === "text" && /^[0-9]{17,20}$/.test(String(room.discordId ?? "")) && !live.has(room.discordId));
+  assert.ok(gone, "no mapped room without a Discord channel to fail against");
+  const serverId = resolveServerId(config, ownerHex(config));
+  const root = channelRoot(serverId, gone.discordId);
+  const pool = new SimplePool();
+  const key = generateSecretKey();
+  const send = async (kind, tags, content, signer) => { const event = finalizeEvent({ kind, created_at: Math.floor(Date.now() / 1000), tags, content }, signer); await acquireRelayBudget(config, 1); await Promise.any(pool.publish(config.nostrRelays, event)); return event; };
+  const mine = await send(42, [["e", root, "", "root"]], label + " to a channel that is gone", key);
+  const find = async (filter) => await pool.querySync(config.nostrRelays, filter, { maxWait: 6000 });
+  let marks = [];
+  let notes = [];
+  for (let attempt = 0; attempt < 12 && !(marks.length && notes.length); attempt += 1) {
+    await sleep(3000);
+    marks = (await find({ kinds: [7], "#e": [mine.id] })).filter((event) => event.content.startsWith("\u26a0"));
+    notes = (await find({ kinds: [42], "#e": [mine.id] })).filter((event) => event.content === ZELLOUS_SEND_FAILED);
+  }
+  await send(5, [["e", mine.id]], "deleted", key).catch(() => undefined);
+  for (const note of notes) await send(5, [["e", note.id]], "deleted", discordMessageKey(config, "discord-notices")).catch(() => undefined);
+  for (const mark of marks) await send(5, [["e", mark.id]], "deleted", bridgeSecretKey(config)).catch(() => undefined);
+  pool.destroy();
+  return { zellousFailureMarked: marks.length > 0, zellousFailureExplained: notes.length === 1 };
 }
 
 async function leaks() {
@@ -134,7 +175,7 @@ async function cleanup() {
 
 let result = {};
 try {
-  result = { ...await presence(), ...await status(), ...await notices(), ...await welcome(), ...await failureMark() };
+  result = { ...await presence(), ...await status(), ...await notices(), ...await welcome(), ...await failureMark(), ...await zellousFailure() };
   result.zellousLeaks = await leaks();
 } catch (error) {
   console.error("COMFORTS_WITNESS_FAIL " + (error instanceof Error ? error.message : String(error)));

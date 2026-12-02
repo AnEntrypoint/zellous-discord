@@ -13,6 +13,7 @@ import { discordChannelId, discordMessagePubkey, visibleDiscordContent } from ".
 import { WebhookSender } from "../live/webhooks.js";
 import { DIRECT_HINT, DirectHints, isDirect } from "../live/direct.js";
 import { isPublicThread, isThreadChannel, mirrorScope, threadContent, type ThreadScope, type ThreadShape } from "../live/threads.js";
+import { failureText, NoticeLimit } from "../live/failure.js";
 import { DowntimeCatchUp } from "../live/catchup.js";
 import type { DiscordTypist } from "../live/typing.js";
 import { hintFromGatewayMessage, profileFromParts, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
@@ -92,6 +93,8 @@ export class DiscordAdapter implements BridgeAdapter {
   private typingListener: ((typist: DiscordTypist) => void) | null = null;
   private catchUp: DowntimeCatchUp | null = null;
   private readonly directHints = new DirectHints();
+  private readonly failureLimit = new NoticeLimit();
+  private readonly failed = new Map<string, { channelId: string; noticeId: string }>();
   private aliveTimer: NodeJS.Timeout | null = null;
   readonly webhooks: WebhookSender | null;
   private recoveringSince: number | null = null;
@@ -296,8 +299,29 @@ export class DiscordAdapter implements BridgeAdapter {
     const message = event.payload.message as MessageRecord | undefined;
     if (!message?.discordId) return;
     const channelId = message.threadId ?? String(message.roomId).replace("room-", "");
-    this.ownReactions.add(message.discordId + "|" + FAILURE_MARK);
-    await discordRequest(this.config, "PUT", this.reactionPath(channelId, message.discordId, FAILURE_MARK));
+    const deleted = event.operation === "message.delete";
+    if (!deleted) {
+      this.ownReactions.add(message.discordId + "|" + FAILURE_MARK);
+      await discordRequest(this.config, "PUT", this.reactionPath(channelId, message.discordId, FAILURE_MARK));
+    }
+    if (!this.failureLimit.claim(channelId)) return;
+    const nonce = "zdb-note-" + randomBytes(6).toString("hex");
+    this.echo.rememberNonce(nonce);
+    const created = await discordRequest(this.config, "POST", "/channels/" + channelId + "/messages", { content: failureText("discord", event.operation), nonce, allowed_mentions: { parse: [], replied_user: false }, ...(deleted ? {} : { message_reference: { message_id: message.discordId, fail_if_not_exists: false } }) }) as { id?: string } | null;
+    if (!created?.id) return;
+    this.echo.rememberDiscord(created.id);
+    if (!deleted) this.failed.set(message.discordId, { channelId, noticeId: created.id });
+    while (this.failed.size > 200) this.failed.delete(this.failed.keys().next().value as string);
+  }
+
+  private async settleFailure(discordId: string): Promise<void> {
+    const failed = this.failed.get(discordId);
+    if (!failed || !this.links.byDiscord(discordId)) return;
+    this.failed.delete(discordId);
+    try {
+      await discordRequest(this.config, "DELETE", this.reactionPath(failed.channelId, discordId, FAILURE_MARK));
+      await discordRequest(this.config, "DELETE", "/channels/" + failed.channelId + "/messages/" + failed.noticeId);
+    } catch (error) { this.logger.warn("failure notice not cleared", { message: error instanceof Error ? error.message.slice(0, 160) : String(error) }); }
   }
 
   async subscribe(handler: (event: CanonicalEvent) => Promise<void>): Promise<() => Promise<void>> {
@@ -500,6 +524,7 @@ export class DiscordAdapter implements BridgeAdapter {
     const refs = await this.mentionRefs(composed.content, message);
     const rendered = this.render(composed.content, message, refs);
     await publish(this.messageEvent(message, scope?.parentId ?? channelId, operation, scope ? threadContent(this.config.discordGuildId, scope, id, rendered) : rendered, composed.media, context, refs, profile, scope?.threadId));
+    if (correction) await this.settleFailure(id);
   }
 
   private async publishReaction(reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser, removed: boolean, publish: (event: CanonicalEvent) => Promise<void>): Promise<void> {

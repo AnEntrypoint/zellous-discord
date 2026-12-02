@@ -8,6 +8,7 @@ import type { DiscordReaction, MessageRecord, ZellousReaction } from "../types.j
 import type { WirePool } from "../wireweave-types.js";
 import type { MessageLinks, MessageLink } from "./links.js";
 import { linkedPubkeys, mentionTag } from "./mentions.js";
+import { failureText, NoticeLimit } from "./failure.js";
 import { confirmedPublish, publishWithRetry } from "./publish-confirm.js";
 import { reactionForZellous, replyPrefix } from "./render.js";
 import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent, EDIT_RETIRE } from "./source.js";
@@ -16,6 +17,7 @@ const PROFILE_REPEAT_MS = 30 * 60 * 1000;
 const WATCH_LIMIT = 400;
 const WATCH_DEBOUNCE_MS = 750;
 const FAILURE_MARK = "⚠️";
+const NOTICE_AUTHOR = "discord-notices";
 export const PUBLISH_RETRY_MS = [4000, 15000];
 
 export interface ZellousSideHandlers {
@@ -27,6 +29,7 @@ const CUSTOM_CAP = 60;
 
 export class ZellousWriter {
   retryDelays: number[] = PUBLISH_RETRY_MS;
+  private readonly failureLimit = new NoticeLimit();
   private readonly publishedProfiles = new Map<string, { key: string; at: number }>();
   edits = 0;
   private statusesSent = 0;
@@ -154,8 +157,12 @@ export class ZellousWriter {
     this.send(signed);
   }
 
-  markFailed(zellousId: string, authorPubkey: string): void {
+  markFailed(zellousId: string, authorPubkey: string, channelId = "", operation = "message.create"): void {
     this.send(finalizeEvent({ kind: 7, created_at: Math.floor(Date.now() / 1000), tags: [["e", zellousId], ["k", "42"], ["p", authorPubkey], ["t", BRIDGE_TAG]], content: FAILURE_MARK }, bridgeSecretKey(this.config)));
+    if (!channelId || !this.failureLimit.claim(channelId + ":" + authorPubkey)) return;
+    const key = this.keyFor(NOTICE_AUTHOR);
+    this.publishProfile(NOTICE_AUTHOR, "Discord notices", null);
+    this.send(bridgedMessageEvent(key, channelRoot(this.serverId, channelId), failureText("zellous", operation), "Discord notices", null, [["e", zellousId, "", "reply"], ["p", authorPubkey]], Math.floor(Date.now() / 1000)));
   }
 
   watch(handlers: ZellousSideHandlers): () => void {
