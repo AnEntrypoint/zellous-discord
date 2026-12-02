@@ -14,6 +14,7 @@ export interface MessageLink {
   createdAt: number;
   rootId?: string;
   threadId?: string;
+  zellousThread?: string;
   editedAt?: number;
 }
 

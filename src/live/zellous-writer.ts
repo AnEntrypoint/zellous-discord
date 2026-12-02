@@ -1,5 +1,5 @@
 import { finalizeEvent, verifyEvent, type Event } from "nostr-tools/pure";
-import { dtag } from "../nostr.js";
+import { channelHash, dtag } from "../nostr.js";
 import type { Config } from "../config.js";
 import { bridgeSecretKey, ownerHex, publicKeyHex } from "../identity.js";
 import type { Logger } from "../logger.js";
@@ -107,8 +107,9 @@ export class ZellousWriter {
     const media = message.attachments[0];
     if (media?.url && /^(image|video|audio)\//.test(media.mime)) extra.push(["imeta", "url " + media.url, "m " + media.mime, ...(media.size ? ["size " + String(media.size)] : [])]);
     if (correction) extra.push(["t", "bridge-correction"]);
-    const signed = bridgedMessageEvent(secretKey, channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, existing ? Math.max(originalAt, Math.floor(Date.now() / 1000)) : originalAt);
-    const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: originalAt * 1000, ...(rootId ? { rootId } : {}), ...(message.threadId ? { threadId: message.threadId } : {}) };
+    const zellousThread = existing?.zellousThread ?? (message.replyTo ? this.links.byDiscord(message.replyTo)?.zellousThread : undefined);
+    const signed = bridgedMessageEvent(secretKey, zellousThread ? channelHash(this.serverId, zellousThread) : channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, existing ? Math.max(originalAt, Math.floor(Date.now() / 1000)) : originalAt);
+    const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: originalAt * 1000, ...(rootId ? { rootId } : {}), ...(message.threadId ? { threadId: message.threadId } : {}), ...(zellousThread ? { zellousThread } : {}) };
     this.echo.rememberZellous(signed.id);
     if (existing) this.links.replace(existing.zellousId, link);
     else this.links.add(link);

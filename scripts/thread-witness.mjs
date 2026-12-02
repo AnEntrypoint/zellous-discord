@@ -11,13 +11,14 @@ function judge(result) {
   assert.ok(result.reaction, "a Zellous reaction did not reach the thread message");
   assert.equal(result.privateEvents, 0, "something from a private thread was published to the relays");
   assert.equal(result.lockedEvents, 0, "a message in a locked thread was published to the relays");
+  assert.ok(result.zellousThread.arrived && result.zellousThread.marked && result.zellousThread.replyReturned, "a Zellous member thread did not cross to Discord and back into the thread");
   assert.equal(result.left, 0, "test threads or messages were left behind");
 }
 
 if (process.argv.includes("--self-test")) {
-  const good = { public: { copies: 1, named: true, marked: true, linked: true }, edited: true, deleted: true, reply: { inThread: true, inChannel: false }, reaction: true, privateEvents: 0, lockedEvents: 0, left: 0 };
+  const good = { public: { copies: 1, named: true, marked: true, linked: true }, edited: true, deleted: true, reply: { inThread: true, inChannel: false }, reaction: true, privateEvents: 0, lockedEvents: 0, zellousThread: { arrived: true, marked: true, replyReturned: true }, left: 0 };
   judge(good);
-  for (const bad of [{ public: { ...good.public, copies: 0 } }, { public: { ...good.public, linked: false } }, { edited: false }, { deleted: false }, { reply: { inThread: false, inChannel: true } }, { reaction: false }, { privateEvents: 1 }, { lockedEvents: 1 }, { left: 1 }]) assert.throws(() => judge({ ...good, ...bad }));
+  for (const bad of [{ public: { ...good.public, copies: 0 } }, { public: { ...good.public, linked: false } }, { edited: false }, { deleted: false }, { reply: { inThread: false, inChannel: true } }, { reaction: false }, { privateEvents: 1 }, { lockedEvents: 1 }, { zellousThread: { arrived: true, marked: true, replyReturned: false } }, { left: 1 }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("THREAD_WITNESS_SELF_TEST_PASS");
   process.exit(0);
 }
@@ -29,6 +30,7 @@ const { loadConfigFromEnvFile } = await import("../dist/config.js");
 const { ownerHex, resolveServerId } = await import("../dist/identity.js");
 const { channelRoot, discordMessageKey } = await import("../dist/live/source.js");
 const { acquireRelayBudget } = await import("../dist/relay-budget.js");
+const { channelHash } = await import("../dist/nostr.js");
 const { createDiscordRequest, sleep } = await import("./discord-rest.mjs");
 
 useWebSocketImplementation(globalThis.WebSocket);
@@ -58,7 +60,9 @@ async function publish(kind, tags, content) {
   return event;
 }
 
-const result = { public: { copies: 0, named: false, marked: false, linked: false }, edited: false, deleted: false, reply: { inThread: false, inChannel: false }, reaction: false, privateEvents: -1, lockedEvents: -1, left: 0 };
+const result = { public: { copies: 0, named: false, marked: false, linked: false }, edited: false, deleted: false, reply: { inThread: false, inChannel: false }, reaction: false, privateEvents: -1, lockedEvents: -1, zellousThread: { arrived: false, marked: false, replyReturned: false }, left: 0 };
+const memberThread = "th-" + getPublicKey(key).slice(0, 16) + "-" + randomBytes(4).toString("hex");
+let threadMade = false;
 try {
   const starter = await send(CHANNEL, label + " thread starter (test, removed shortly)");
   channelMessages.push(starter);
@@ -89,6 +93,19 @@ try {
   await rest("DELETE", "/channels/" + open + "/messages/" + inside);
   result.deleted = Boolean(await until("thread delete in zellous", async () => (await query({ kinds: [5], "#e": [changed.id], limit: 5 })).length > 0));
   await publish(5, [["e", answer.id]], "deleted");
+  const threadTag = "zellous-thread:" + serverId;
+  await publish(30078, [["d", threadTag + ":" + memberThread], ["t", threadTag]], JSON.stringify({ id: memberThread, name: label + " zthread", parentChannelId: "room-" + CHANNEL, createdAt: Math.floor(Date.now() / 1000) }));
+  threadMade = true;
+  await sleep(20000);
+  const threadRoot = channelHash(serverId, memberThread);
+  await publish(42, [["e", threadRoot, "", "root"]], label + " zthreadwords");
+  const shown = await until("zellous thread message in discord", async () => (await rest("GET", "/channels/" + CHANNEL + "/messages?limit=20")).find((item) => item.content.includes(label + " zthreadwords")));
+  channelMessages.push(shown.id);
+  result.zellousThread.arrived = true;
+  result.zellousThread.marked = shown.content.startsWith("🧵 " + label + " zthread: ");
+  channelMessages.push((await rest("POST", "/channels/" + CHANNEL + "/messages", { content: label + " zthreadanswer", message_reference: { message_id: shown.id }, allowed_mentions: { parse: [], replied_user: false } })).id);
+  const back = await until("discord reply back inside the zellous thread", async () => (await bridged()).find((event) => event.content.includes(label + " zthreadanswer")));
+  result.zellousThread.replyReturned = back.tags.some((tag) => tag[0] === "e" && tag[1] === threadRoot);
   await sleep(8000);
   const all = await bridged();
   const anywhere = [...all, ...(await query({ kinds: [42], "#e": [root, channelRoot(serverId, secret), channelRoot(serverId, sealed)], since: startedAt, limit: 100 }))];
@@ -101,6 +118,7 @@ try {
 for (const thread of threads) await rest("DELETE", "/channels/" + thread).catch(() => undefined);
 for (const id of channelMessages) await rest("DELETE", "/channels/" + CHANNEL + "/messages/" + id).catch(() => undefined);
 await sleep(8000);
+if (threadMade) await publish(30078, [["d", "zellous-thread-mod:" + serverId + ":" + memberThread], ["t", "zellous-thread:" + serverId]], JSON.stringify({ id: memberThread, removed: true, name: "" })).catch(() => undefined);
 for (const id of published) await publish(5, [["e", id]], "deleted").catch(() => undefined);
 for (const notice of (await query({ kinds: [42], authors: [noticeKey], since: startedAt, limit: 50 })).filter((event) => event.content.includes(label))) { await acquireRelayBudget(config, 1); await Promise.any(pool.publish(config.nostrRelays, finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", notice.id]], content: "deleted" }, discordMessageKey(config, "discord-notices")))).catch(() => undefined); }
 const recent = await rest("GET", "/channels/" + CHANNEL + "/messages?limit=30");

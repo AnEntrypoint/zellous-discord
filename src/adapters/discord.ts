@@ -52,6 +52,10 @@ const BRIDGED_MESSAGE_TYPES = new Set([0, 6, 19, 20, 23]);
 const PIN_MESSAGE_TYPE = 6;
 const FAILURE_MARK = "⚠️";
 const NOTICE_AUTHOR = "discord-notices";
+
+export function ignoreMissing(error: unknown): void {
+  if (!/status 404\b/.test(error instanceof Error ? error.message : String(error))) throw error;
+}
 const UNKNOWN_MESSAGE = 10008;
 
 interface GapGatewayMessage {
@@ -196,7 +200,7 @@ export class DiscordAdapter implements BridgeAdapter {
       if (!id) return;
       posted.push(id);
       this.echo.rememberDiscord(id);
-      this.links.add({ zellousId, discordIds: [...posted], channelId, origin: "zellous", authorPubkey: message.author.sourceUserId, discordUserId: null, name, text: message.content, createdAt: message.createdAt, ...(threadId ? { threadId } : {}), ...(message.editOf ? { rootId: message.editOf } : {}) });
+      this.links.add({ zellousId, discordIds: [...posted], channelId, origin: "zellous", authorPubkey: message.author.sourceUserId, discordUserId: null, name, text: message.content, createdAt: message.createdAt, ...(threadId ? { threadId } : {}), ...(message.zellousThread ? { zellousThread: message.zellousThread } : {}), ...(message.editOf ? { rootId: message.editOf } : {}) });
     };
     if (this.webhooks && message.author.source === "zellous") {
       let delivered = 0;
@@ -285,7 +289,7 @@ export class DiscordAdapter implements BridgeAdapter {
     this.links.remove(zellousId);
     for (const id of link.discordIds) {
       if (this.webhooks && await this.webhooks.remove(link.channelId, id, link.threadId)) continue;
-      await discordRequest(this.config, "DELETE", "/channels/" + (link.threadId ?? link.channelId) + "/messages/" + id);
+      await discordRequest(this.config, "DELETE", "/channels/" + (link.threadId ?? link.channelId) + "/messages/" + id).catch(ignoreMissing);
     }
   }
 
@@ -299,13 +303,14 @@ export class DiscordAdapter implements BridgeAdapter {
       if (!stored) return;
       this.links.removeReaction(reaction.eventId);
       if (this.links.findReactions((item) => item.origin === "zellous" && item.discordId === stored.discordId && item.emoji === stored.emoji).length > 0) return;
-      await discordRequest(this.config, "DELETE", this.reactionPath(this.placeOf(stored.discordId, stored.channelId), stored.discordId, stored.emoji));
+      await discordRequest(this.config, "DELETE", this.reactionPath(this.placeOf(stored.discordId, stored.channelId), stored.discordId, stored.emoji)).catch(ignoreMissing);
       return;
     }
     const emoji = reactionForDiscord(reaction.content, reaction.tags, (name) => this.client?.guilds.cache.get(this.config.discordGuildId)?.emojis.cache.find((item) => item.name === name)?.id ?? null);
     if (!emoji) return;
     this.ownReactions.add(reaction.discordId + "|" + emoji);
-    await discordRequest(this.config, "PUT", this.reactionPath(this.placeOf(reaction.discordId, reaction.channelId), reaction.discordId, emoji));
+    try { await discordRequest(this.config, "PUT", this.reactionPath(this.placeOf(reaction.discordId, reaction.channelId), reaction.discordId, emoji)); }
+    catch (error) { ignoreMissing(error); return; }
     this.links.addReaction({ eventId: reaction.eventId, zellousId: reaction.zellousId, discordId: reaction.discordId, channelId: reaction.channelId, emoji, origin: "zellous", pubkey: reaction.pubkey, discordUserId: null });
   }
 
