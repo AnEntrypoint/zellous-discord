@@ -14,7 +14,8 @@ import { WebhookSender } from "../live/webhooks.js";
 import { DIRECT_HINT, DirectHints, isDirect } from "../live/direct.js";
 import { isPublicThread, isThreadChannel, mirrorScope, threadContent, type ThreadScope, type ThreadShape } from "../live/threads.js";
 import { failureText, NoticeLimit } from "../live/failure.js";
-import { DowntimeCatchUp } from "../live/catchup.js";
+import { GAP_FETCH, replayGap, type GapPorts, type GapReaction } from "../live/gap-replay.js";
+import { CATCHUP_MAX_MS, CATCHUP_OVERLAP_MS, DowntimeCatchUp } from "../live/catchup.js";
 import type { DiscordTypist } from "../live/typing.js";
 import { hintFromGatewayMessage, profileFromParts, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
 import type { MappingStore } from "../mapping.js";
@@ -51,6 +52,18 @@ const BRIDGED_MESSAGE_TYPES = new Set([0, 6, 19, 20, 23]);
 const PIN_MESSAGE_TYPE = 6;
 const FAILURE_MARK = "⚠️";
 const NOTICE_AUTHOR = "discord-notices";
+const UNKNOWN_MESSAGE = 10008;
+
+interface GapGatewayMessage {
+  id: string;
+  editedTimestamp?: number | null;
+  reactions: { cache: Map<string, { emoji: { id: string | null; name: string | null }; users: { fetch(options: { limit: number }): Promise<Map<string, { id: string }>> } }> };
+}
+
+interface GapMessages {
+  fetch(options: { limit: number }): Promise<Map<string, GapGatewayMessage>>;
+  fetch(options: { message: string; force: boolean }): Promise<unknown>;
+}
 export const BOT_PRESENCE = { status: "online" as const, activities: [{ name: "Zellous, /sb help", type: ActivityType.Watching }] };
 
 function bridgeActor() {
@@ -93,6 +106,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private typingListener: ((typist: DiscordTypist) => void) | null = null;
   private catchUp: DowntimeCatchUp | null = null;
   private readonly directHints = new DirectHints();
+  private replayed = 0;
   private readonly failureLimit = new NoticeLimit();
   private readonly failed = new Map<string, { channelId: string; noticeId: string }>();
   private aliveTimer: NodeJS.Timeout | null = null;
@@ -602,6 +616,43 @@ export class DiscordAdapter implements BridgeAdapter {
     return [...(active?.threads.values() ?? [])].filter((thread) => this.scopeOf(thread.id, thread as unknown as ThreadShape) !== null).map((thread) => thread.id);
   }
 
+  private gapPorts(client: Client, places: () => Promise<string[]>, publish: (event: CanonicalEvent) => Promise<void>): GapPorts<GapGatewayMessage> {
+    const box = async (place: string): Promise<GapMessages> => ((await client.channels.fetch(place)) as unknown as { messages: GapMessages }).messages;
+    const self = String(client.user?.id ?? "");
+    return {
+      places,
+      recent: async (place) => [...(await (await box(place)).fetch({ limit: GAP_FETCH })).values()].reverse(),
+      mirrored: (place) => this.links.fromDiscordIn(place),
+      linked: (messageId) => this.links.byDiscord(messageId) !== null,
+      gone: async (place, messageId) => {
+        try { await (await box(place)).fetch({ message: messageId, force: true }); return false; }
+        catch (error) { return Number((error as { code?: number }).code) === UNKNOWN_MESSAGE; }
+      },
+      actual: async (message) => {
+        const found: GapReaction[] = [];
+        for (const reaction of message.reactions.cache.values()) {
+          const emoji = reaction.emoji.id ? reaction.emoji.name + ":" + reaction.emoji.id : String(reaction.emoji.name ?? "");
+          const users = await reaction.users.fetch({ limit: 100 });
+          if (users.size >= 100) return null;
+          for (const user of users.values()) {
+            if (user.id === self && (emoji === FAILURE_MARK || this.links.findReactions((item) => item.origin === "zellous" && item.discordId === message.id && item.emoji === emoji).length > 0)) continue;
+            found.push({ userId: user.id, emoji });
+          }
+        }
+        return found;
+      },
+      bridged: (messageId) => this.links.findReactions((item) => item.origin === "discord" && item.discordId === messageId).map((item) => ({ userId: String(item.discordUserId), emoji: item.emoji })),
+      edit: async (message) => { if (this.links.byDiscord(message.id)?.origin === "discord") await this.publishGatewayMessage(message as unknown as GatewayMessageLike, "message.correction", publish); },
+      remove: async (place, messageId) => { await publish(this.deleteEvent({ id: messageId, channelId: place } as unknown as GatewayMessageLike)); },
+      react: async (place, message, item, removed) => {
+        const [name, id] = item.emoji.split(":");
+        const user = await client.users.fetch(item.userId);
+        await this.publishReaction({ message: { id: message.id, channelId: place }, emoji: { name, id: id ?? null, animated: false } } as unknown as MessageReaction, user, removed, publish);
+      },
+      failed: (place, message) => this.logger.warn("missed changes not read", { channelId: place, message: message.slice(0, 160) })
+    };
+  }
+
   private recoverMissed(client: Client, publish: (event: CanonicalEvent) => Promise<void>): void {
     const catchUp = this.catchUp;
     if (!catchUp) return;
@@ -609,8 +660,9 @@ export class DiscordAdapter implements BridgeAdapter {
     if (this.aliveTimer) clearInterval(this.aliveTimer);
     const alive = (): void => { if (client.isReady() && this.recoveringSince === null) catchUp.mark(); };
     const settle = (): void => { this.aliveTimer = setInterval(alive, 3000); this.aliveTimer.unref(); alive(); };
+    const places = async (): Promise<string[]> => [...(await this.textChannelIds()).filter((id) => this.mapping.getRoomByDiscordId(id)), ...await this.openThreadIds(client)];
     void catchUp.run(stopped, {
-      channels: async () => [...(await this.textChannelIds()).filter((id) => this.mapping.getRoomByDiscordId(id)), ...await this.openThreadIds(client)],
+      channels: places,
       after: async (channelId, messageId) => {
         const channel = await client.channels.fetch(channelId) as unknown as { messages: { fetch(options: { after: string; limit: number }): Promise<Map<string, GatewayMessageLike & { id: string }>> } };
         return [...(await channel.messages.fetch({ after: messageId, limit: 100 })).values()].reverse();
@@ -618,13 +670,19 @@ export class DiscordAdapter implements BridgeAdapter {
       known: (messageId) => this.links.byDiscord(messageId) !== null,
       deliver: (message) => this.publishGatewayMessage(message, "message.create", publish),
       failed: (channelId, message) => this.logger.warn("missed messages not read", { channelId, message: message.slice(0, 160) })
-    }).then((count) => { if (stopped !== null) this.logger.info("missed discord messages checked", { recovered: count, downSeconds: Math.round((Date.now() - stopped) / 1000) }); })
+    }).then(async (count) => {
+      if (stopped === null) return;
+      this.logger.info("missed discord messages checked", { recovered: count, downSeconds: Math.round((Date.now() - stopped) / 1000) });
+      const changes = await replayGap(Math.max(stopped - CATCHUP_OVERLAP_MS, Date.now() - CATCHUP_MAX_MS), this.gapPorts(client, places, publish));
+      this.replayed += changes.edits + changes.deletes + changes.reactions;
+      this.logger.info("missed discord changes checked", { ...changes });
+    })
       .catch((error: unknown) => this.logger.warn("missed message recovery failed", { message: error instanceof Error ? error.message : String(error) }))
       .finally(settle);
   }
 
   samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
-    return [{ name: "bridge.missed_messages_recovered", value: this.catchUp?.recovered ?? 0, kind: "counter" }, { name: "bridge.direct_hints", value: this.directHints.sent, kind: "counter" }];
+    return [{ name: "bridge.missed_messages_recovered", value: this.catchUp?.recovered ?? 0, kind: "counter" }, { name: "bridge.missed_changes_replayed", value: this.replayed, kind: "counter" }, { name: "bridge.direct_hints", value: this.directHints.sent, kind: "counter" }];
   }
 
   private async answerDirect(message: GatewayMessageLike): Promise<void> {

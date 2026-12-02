@@ -78,6 +78,10 @@ export class MessageLinks {
     this.persist();
   }
 
+  fromDiscordIn(place: string): string[] {
+    return [...this.messages.values()].filter((link) => link.origin === "discord" && (link.threadId ?? link.channelId) === place && link.discordIds[0]).map((link) => link.discordIds[0]);
+  }
+
   byZellous(zellousId: string): MessageLink | null {
     return this.messages.get(zellousId) ?? null;
   }

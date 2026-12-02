@@ -15,6 +15,7 @@ import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discor
 
 const PROFILE_REPEAT_MS = 30 * 60 * 1000;
 const WATCH_LIMIT = 400;
+const SIDE_REPLAY_S = 900;
 const WATCH_DEBOUNCE_MS = 750;
 const FAILURE_MARK = "⚠️";
 const NOTICE_AUTHOR = "discord-notices";
@@ -167,7 +168,7 @@ export class ZellousWriter {
 
   watch(handlers: ZellousSideHandlers): () => void {
     const subId = "zdb-side-" + this.serverId;
-    const since = Math.floor(Date.now() / 1000) - 120;
+    const since = Math.floor(Date.now() / 1000) - SIDE_REPLAY_S;
     let watched = "";
     let timer: NodeJS.Timeout | null = null;
     const observe = (event: Event) => {
