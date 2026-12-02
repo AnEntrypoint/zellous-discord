@@ -140,7 +140,10 @@ export class NostrAdapter implements BridgeAdapter {
     attach(this.ww.channels, "updated", (detail) => this.roomEvent(detail, "room.upsert"));
     const lanes = new InboundLanes(this.startedAt - 60000, (error) => { this.logger.warn("zellous message handling failed", { message: error instanceof Error ? error.message : String(error) }); }, (count, ms) => { this.logger.info("zellous message backlog handled", { count, ms }); });
     this.sidePool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), (event: Event) => {
-      lanes.push(Number(event.created_at ?? 0) * 1000, async () => { await handler(await this.messageEvent(event, "message.create")); });
+      const createdAt = Number(event.created_at ?? 0) * 1000;
+      const channel = (event.tags ?? []).find((tag: string[]) => tag[0] === "e")?.[1] ?? "";
+      if (createdAt >= this.startedAt - 60000 && !this.links.byZellous(event.id)) void this.names.resolveProfile(event.pubkey).catch(() => undefined);
+      lanes.push(createdAt, async () => { await handler(await this.messageEvent(event, "message.create")); }, channel);
     });
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
     const stopSide = this.writer.watch({

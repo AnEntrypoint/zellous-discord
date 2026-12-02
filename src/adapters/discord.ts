@@ -11,6 +11,7 @@ import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresence
 import { discordRequestWithToken } from "../discord-rest.js";
 import { discordChannelId, discordMessagePubkey, visibleDiscordContent } from "../live/source.js";
 import { WebhookSender } from "../live/webhooks.js";
+import { DIRECT_HINT, DirectHints, isDirect } from "../live/direct.js";
 import { DowntimeCatchUp } from "../live/catchup.js";
 import type { DiscordTypist } from "../live/typing.js";
 import { hintFromGatewayMessage, profileFromParts, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
@@ -22,7 +23,7 @@ import { MemberDirectory, MENTION_LIMIT, resolveMentions } from "../live/mention
 import { isEmptyParts, messageParts, type MessageBody } from "../live/discord-parts.js";
 import { chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, insideThread, quietPin, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
 
-export const BASE_INTENTS = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessageTyping, GatewayIntentBits.GuildVoiceStates];
+export const BASE_INTENTS = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessageTyping, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.DirectMessages];
 export const PRIVILEGED_INTENTS = [GatewayIntentBits.MessageContent, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildMembers];
 
 export function gatewayIntents(config: Config): number[] {
@@ -89,6 +90,7 @@ export class DiscordAdapter implements BridgeAdapter {
   voiceStateHandler: ((state: GuestVoiceState) => void) | null = null;
   private typingListener: ((typist: DiscordTypist) => void) | null = null;
   private catchUp: DowntimeCatchUp | null = null;
+  private readonly directHints = new DirectHints();
   private aliveTimer: NodeJS.Timeout | null = null;
   readonly webhooks: WebhookSender | null;
   private recoveringSince: number | null = null;
@@ -327,8 +329,11 @@ export class DiscordAdapter implements BridgeAdapter {
     client.on(Events.ChannelCreate, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.create")); });
     client.on(Events.ChannelUpdate, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.rename")); });
     client.on(Events.ChannelDelete, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.delete")); });
-    client.on(Events.MessageCreate, async (message: GatewayMessageLike) => { await this.publishGatewayMessage(message, "message.create", publish); });
-    client.on(Events.MessageUpdate, async (_before, after) => { await this.publishGatewayMessage(after as unknown as GatewayMessageLike, "message.correction", publish); });
+    client.on(Events.MessageCreate, async (message: GatewayMessageLike) => {
+      if (isDirect(message as { guildId?: string | null })) { await this.answerDirect(message); return; }
+      await this.publishGatewayMessage(message, "message.create", publish);
+    });
+    client.on(Events.MessageUpdate, async (_before, after) => { if (!isDirect(after as { guildId?: string | null })) await this.publishGatewayMessage(after as unknown as GatewayMessageLike, "message.correction", publish); });
     client.on(Events.GuildMemberAdd, () => { this.members.invalidate(); });
     client.on(Events.GuildMemberUpdate, async (_old, member) => {
       this.members.invalidate();
@@ -337,7 +342,7 @@ export class DiscordAdapter implements BridgeAdapter {
       const profile = this.profiles.remember(userId, { username: member.user?.username, globalName: member.user?.globalName, userAvatar: member.user?.avatar, memberKnown: true, nick: member.nickname, guildAvatar: member.avatar });
       await publish(this.profileEvent(userId, profile));
     });
-    client.on(Events.MessageDelete, async (message) => { await publish(this.deleteEvent(message as unknown as GatewayMessageLike)); });
+    client.on(Events.MessageDelete, async (message) => { if (!isDirect(message as { guildId?: string | null })) await publish(this.deleteEvent(message as unknown as GatewayMessageLike)); });
     client.on(Events.MessageReactionAdd, async (reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => { await this.publishReaction(reaction, user, false, publish); });
     client.on(Events.MessageReactionRemove, async (reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => { await this.publishReaction(reaction, user, true, publish); });
     client.on(Events.ThreadCreate, async (thread: AnyThreadChannel, newlyCreated: boolean) => { if (newlyCreated) await this.publishThreadNotice(thread, "created", "🧵 new thread: " + thread.name, publish); });
@@ -574,7 +579,14 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
-    return [{ name: "bridge.missed_messages_recovered", value: this.catchUp?.recovered ?? 0, kind: "counter" }];
+    return [{ name: "bridge.missed_messages_recovered", value: this.catchUp?.recovered ?? 0, kind: "counter" }, { name: "bridge.direct_hints", value: this.directHints.sent, kind: "counter" }];
+  }
+
+  private async answerDirect(message: GatewayMessageLike): Promise<void> {
+    const author = message.author as { id?: string; bot?: boolean } | null | undefined;
+    if (!author || author.bot || !this.directHints.claim(String(author.id ?? ""))) return;
+    try { await this.postNotice(String(message.channelId ?? message.channel?.id ?? ""), DIRECT_HINT); }
+    catch (error) { this.logger.warn("direct message hint not sent", { message: error instanceof Error ? error.message.slice(0, 160) : String(error) }); }
   }
 
   onTyping(listener: (typist: DiscordTypist) => void): void {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig } from "../../src/config.js";
-import { discordProfileEvent } from "../../src/live/source.js";
+import { BRIDGED_ABOUT, discordProfileEvent } from "../../src/live/source.js";
 import { generateSecretKey } from "nostr-tools/pure";
 import { hintFromGatewayMessage, ProfileResolver, serverAvatarUrl, serverDisplayName } from "../../src/live/profile.js";
 
@@ -67,7 +67,7 @@ test("a member update replaces the cached profile", async () => {
 test("the Nostr profile event carries name, display_name and picture only for an https avatar", () => {
   const key = generateSecretKey();
   const withPicture = JSON.parse(discordProfileEvent(key, "Nick", "https://cdn.discordapp.com/avatars/1/a.png").content);
-  assert.deepEqual(withPicture, { name: "Nick", display_name: "Nick", picture: "https://cdn.discordapp.com/avatars/1/a.png" });
+  assert.deepEqual(withPicture, { name: "Nick", display_name: "Nick", about: BRIDGED_ABOUT, picture: "https://cdn.discordapp.com/avatars/1/a.png" });
   assert.equal("picture" in JSON.parse(discordProfileEvent(key, "Nick", "a1b2c3").content), false);
   assert.equal("picture" in JSON.parse(discordProfileEvent(key, "Nick").content), false);
 });

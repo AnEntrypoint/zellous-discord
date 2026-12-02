@@ -14,7 +14,7 @@ import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discor
 
 const PROFILE_REPEAT_MS = 30 * 60 * 1000;
 const WATCH_LIMIT = 400;
-const WATCH_DEBOUNCE_MS = 3000;
+const WATCH_DEBOUNCE_MS = 750;
 const FAILURE_MARK = "⚠️";
 
 export interface ZellousSideHandlers {
