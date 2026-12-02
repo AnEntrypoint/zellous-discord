@@ -11,7 +11,7 @@ export class ClipPlayer {
   private sequence = 0;
   played = 0;
 
-  constructor(private readonly sink: ClipSink) {}
+  constructor(private readonly sink: ClipSink, private readonly prefix: string = "sb") {}
 
   busy(): boolean {
     return this.active !== null;
@@ -19,7 +19,7 @@ export class ClipPlayer {
 
   play(pcm: Buffer): Promise<void> | null {
     if (this.active) return null;
-    const id = "sb-" + (this.sequence += 1);
+    const id = this.prefix + "-" + (this.sequence += 1);
     let offset = 0;
     return new Promise((resolve) => {
       const finish = () => {

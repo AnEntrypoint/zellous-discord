@@ -1,4 +1,5 @@
 import { finalizeEvent, verifyEvent, type Event } from "nostr-tools/pure";
+import { dtag } from "../nostr.js";
 import type { Config } from "../config.js";
 import { bridgeSecretKey, ownerHex, publicKeyHex } from "../identity.js";
 import type { Logger } from "../logger.js";
@@ -21,9 +22,12 @@ export interface ZellousSideHandlers {
   deletion(link: MessageLink, eventId: string, createdAt: number): void;
 }
 
+const CUSTOM_CAP = 60;
+
 export class ZellousWriter {
   private readonly publishedProfiles = new Map<string, { key: string; at: number }>();
   edits = 0;
+  private statusesSent = 0;
   deletes = 0;
   reactionsSent = 0;
 
@@ -42,12 +46,31 @@ export class ZellousWriter {
     return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", targetId], ["t", BRIDGE_TAG]], content: reason }, secretKey);
   }
 
+  private readonly customs = new Map<string, { status: string; custom: string }>();
+  private readonly sentCustoms = new Map<string, string>();
+
+  presence(userId: string, status: string, custom: string): void {
+    this.customs.set(userId, { status, custom: custom.trim().slice(0, CUSTOM_CAP) });
+    this.flushPresence(userId);
+  }
+
+  private flushPresence(userId: string): void {
+    const current = this.customs.get(userId);
+    if (!current || !(this.publishedProfiles.has(userId) || this.links.authored(userId))) return;
+    const sent = this.sentCustoms.get(userId) ?? "";
+    if (current.custom === sent) return;
+    this.sentCustoms.set(userId, current.custom);
+    this.statusesSent += 1;
+    this.pool.publish(finalizeEvent({ kind: 30078, created_at: Math.floor(Date.now() / 1000), tags: [["d", dtag("presence", "status")], ["t", BRIDGE_TAG]], content: JSON.stringify({ status: current.status, custom: current.custom }) }, this.keyFor(userId)));
+  }
+
   publishProfile(userId: string, username: string, avatarUrl: string | null): void {
     const key = username + "|" + String(avatarUrl ?? "");
     const last = this.publishedProfiles.get(userId);
     if (last && last.key === key && Date.now() - last.at < PROFILE_REPEAT_MS) return;
     this.publishedProfiles.set(userId, { key, at: Date.now() });
     this.pool.publish(discordProfileEvent(this.keyFor(userId), username, avatarUrl));
+    this.flushPresence(userId);
   }
 
   async message(message: MessageRecord, correction: boolean): Promise<void> {
@@ -174,6 +197,7 @@ export class ZellousWriter {
   samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
     const counts = this.links.counts();
     return [
+      { name: "bridge.custom_statuses_to_zellous", value: this.statusesSent, kind: "counter" },
       { name: "bridge.edits", value: this.edits, kind: "counter" },
       { name: "bridge.deletes", value: this.deletes, kind: "counter" },
       { name: "bridge.reactions_to_zellous", value: this.reactionsSent, kind: "counter" },

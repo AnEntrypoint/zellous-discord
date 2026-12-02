@@ -9,7 +9,9 @@ export const RADIO_COMMAND = {
 
 const STATES: Record<string, string> = {
   idle: "not playing",
-  connecting: "connecting",
+  off: "not playing",
+  "not-served": "waiting for the bridge to be in that room",
+  starting: "starting",
   playing: "playing",
   backoff: "retrying",
   failed: "stopped after repeated failures",
@@ -28,7 +30,7 @@ export function radioStatusText(snapshot: RadioSnapshot): string {
   }
   return [
     "Station: **" + plainName(snapshot.config.name || "unnamed station") + "**",
-    "Switched " + (snapshot.config.on ? "on" : "off") + ", " + (STATES[snapshot.state] ?? snapshot.state) + ".",
+    snapshot.config.on ? "Switched on, " + (STATES[snapshot.state] ?? snapshot.state) + "." : "Switched off.",
     "Last error: " + (snapshot.lastError ? safeError(snapshot.lastError) : "none")
   ].join("\n");
 }

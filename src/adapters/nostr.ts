@@ -107,8 +107,8 @@ export class NostrAdapter implements BridgeAdapter {
     } else if (event.operation === "message.typing") {
       await this.ww.chat.sendTyping();
     } else if (event.operation === "presence.update") {
-      const presence = event.payload.presence as { status?: string; custom?: string } | undefined;
-      if (presence?.status) await this.ww.presence.set(presence.status, presence.custom ?? "");
+      const presence = event.payload.presence as { userId?: string; status?: string; custom?: string } | undefined;
+      if (presence?.status && /^[0-9]{17,20}$/.test(String(presence.userId))) this.writer.presence(String(presence.userId), presence.status, presence.custom ?? "");
     } else if (event.operation === "profile.update") {
       const profile = event.payload.profile as { name?: string; avatarUrl?: string; discordUserId?: string } | undefined;
       if (profile?.discordUserId && profile.name) this.writer.publishProfile(profile.discordUserId, profile.name, profile.avatarUrl ?? null);

@@ -1,12 +1,12 @@
 import { guestVoiceState, type GuestVoiceStateOut } from "../guests/voice-state.js";
 import { bridgeSecretKey, publicKeyHex } from "../identity.js";
 import type { GatewayState } from "../connectivity.js";
-import { Client, Events, GatewayIntentBits, Partials, type PartialUser, type User, type AnyThreadChannel, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
-import { createHash } from "node:crypto";
+import { ActivityType, Client, Events, GatewayIntentBits, Partials, type PartialUser, type User, type AnyThreadChannel, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
+import { createHash, randomBytes } from "node:crypto";
 import { createCanonicalEvent } from "../canonical.js";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
-import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresenceToPresence, mapGatewayMessageToDiscordLike, roomToDiscordCreate, roomToDiscordPatch, stableDiscordVersion, type DiscordChannelLike, type GatewayMessageLike } from "../mappers.js";
+import { mapDiscordChannelToRoom, mapDiscordMessageToMessage, mapDiscordPresenceToPresence, customStatusText, mapGatewayMessageToDiscordLike, roomToDiscordCreate, roomToDiscordPatch, stableDiscordVersion, type DiscordChannelLike, type GatewayMessageLike } from "../mappers.js";
 import { discordRequestWithToken } from "../discord-rest.js";
 import { discordChannelId, discordMessagePubkey, visibleDiscordContent } from "../live/source.js";
 import { WebhookSender } from "../live/webhooks.js";
@@ -45,6 +45,7 @@ const BRIDGED_MESSAGE_TYPES = new Set([0, 6, 19, 20, 23]);
 const PIN_MESSAGE_TYPE = 6;
 const FAILURE_MARK = "⚠️";
 const NOTICE_AUTHOR = "discord-notices";
+export const BOT_PRESENCE = { status: "online" as const, activities: [{ name: "Zellous, /sb help", type: ActivityType.Watching }] };
 
 function bridgeActor() {
   return { source: "discord" as Source, sourceUserId: "bridge", bridgePubkey: null, displayName: "bridge", avatarUrl: null };
@@ -219,6 +220,24 @@ export class DiscordAdapter implements BridgeAdapter {
     }
   }
 
+  async setVoiceStatus(channelId: string, status: string): Promise<void> {
+    await discordRequest(this.config, "PUT", "/channels/" + channelId + "/voice-status", { status });
+  }
+
+  async postNotice(channelId: string, content: string): Promise<string> {
+    const nonce = "zdb-note-" + randomBytes(6).toString("hex");
+    this.echo.rememberNonce(nonce);
+    const created = await discordRequest(this.config, "POST", "/channels/" + channelId + "/messages", { content, nonce, allowed_mentions: { parse: [] } }) as { id?: string } | null;
+    const id = String(created?.id ?? "");
+    if (id) this.echo.rememberDiscord(id);
+    return id;
+  }
+
+  async pinOwn(channelId: string, messageId: string): Promise<void> {
+    this.ownPins.add(messageId);
+    await discordRequest(this.config, "PUT", "/channels/" + channelId + "/pins/" + messageId);
+  }
+
   private async deliverDeletion(zellousId: string): Promise<void> {
     const link = this.links.byZellous(zellousId);
     if (!link || link.origin !== "zellous") return;
@@ -273,7 +292,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private async startClient(): Promise<void> {
     const handler = this.handler;
     if (!handler) return;
-    const client = new Client({ intents: gatewayIntents(this.config), partials: [Partials.Message, Partials.Channel, Partials.Reaction, Partials.User] });
+    const client = new Client({ intents: gatewayIntents(this.config), partials: [Partials.Message, Partials.Channel, Partials.Reaction, Partials.User], presence: BOT_PRESENCE });
     this.client = client;
     let ready = false;
     const publish = async (event: CanonicalEvent) => {
@@ -528,7 +547,7 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   private presenceEvent(presence: Presence): CanonicalEvent {
-    const mapped = mapDiscordPresenceToPresence(String(presence.userId ?? presence.user?.id ?? ""), String(presence.status ?? "online"), null, false, false);
+    const mapped = mapDiscordPresenceToPresence(String(presence.userId ?? presence.user?.id ?? ""), String(presence.status ?? "online"), null, false, false, customStatusText(presence.activities as unknown as Parameters<typeof customStatusText>[0]));
     return createCanonicalEvent({
       schemaVersion: 1,
       source: this.source,

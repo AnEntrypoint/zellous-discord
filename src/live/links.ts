@@ -81,6 +81,11 @@ export class MessageLinks {
     return this.messages.get(zellousId) ?? null;
   }
 
+  authored(discordUserId: string): boolean {
+    for (const link of this.messages.values()) if (link.discordUserId === discordUserId) return true;
+    return false;
+  }
+
   byRoot(rootId: string): MessageLink | null {
     return this.messages.get(rootId) ?? [...this.messages.values()].find((link) => link.rootId === rootId) ?? null;
   }
