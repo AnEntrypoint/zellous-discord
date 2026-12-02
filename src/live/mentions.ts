@@ -7,10 +7,16 @@ export interface DirectoryMember {
   pubkey: string;
 }
 
+export interface MentionTag {
+  pubkey: string;
+  name: string;
+}
+
 export interface MentionRequest {
-  pubkeys: string[];
+  tags: MentionTag[];
   reply: boolean;
   author: string;
+  bridgePubkeys?: string[];
 }
 
 export interface MentionResult {
@@ -19,6 +25,9 @@ export interface MentionResult {
 }
 
 export const MENTION_LIMIT = 20;
+export const MENTION_MARK = "mention";
+const MAX_NAME = 64;
+const LEAD = /[\s([{"'\u201c\u2018*_~|>]/;
 const PAGE_SIZE = 1000;
 const PAGE_CAP = 30;
 const TTL_MS = 5 * 60 * 1000;
@@ -26,7 +35,6 @@ const RETRY_MS = 60 * 1000;
 const PUBKEY = /^[0-9a-f]{64}$/;
 const SKIPPED = /(```[\s\S]*?```|`[^`\n]*`|https?:\/\/\S+)/;
 const WORD = /[\p{L}\p{N}_]/u;
-const BLOCKS_AT = /[\p{L}\p{N}_@./]/u;
 const NEVER = new Set(["everyone", "here"]);
 
 export function linkedPubkeys(map: Map<string, string>, userId: string): string[] {
@@ -38,7 +46,17 @@ interface Named {
   display: Set<string>;
 }
 
-function nameIndex(members: DirectoryMember[], map: Map<string, string>): Array<[string, Named]> {
+const cleanName = (name: string): string => name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, MAX_NAME);
+
+export function mentionTagsOf(tags: string[][]): MentionTag[] {
+  return tags.filter((tag) => tag[0] === "p" && tag[3] === MENTION_MARK && PUBKEY.test(tag[1] ?? "") && cleanName(tag[4] ?? "")).map((tag) => ({ pubkey: tag[1], name: cleanName(tag[4]) })).slice(0, MENTION_LIMIT);
+}
+
+export function mentionTag(pubkey: string, name: string): string[] {
+  return ["p", pubkey, "", MENTION_MARK, cleanName(name)];
+}
+
+function nameIndex(members: DirectoryMember[], map: Map<string, string>, tagged: Map<string, Set<string>>): Array<[string, Named]> {
   const index = new Map<string, Named>();
   const add = (raw: string, id: string, display: boolean) => {
     const name = raw.trim().toLowerCase();
@@ -53,11 +71,12 @@ function nameIndex(members: DirectoryMember[], map: Map<string, string>): Array<
     if (PUBKEY.test(alias) || NEVER.has(alias)) continue;
     index.set(alias, { any: new Set([id]), display: new Set([id]) });
   }
+  for (const [name, ids] of tagged) index.set(name, { any: ids, display: ids });
   return [...index].sort((a, b) => b[0].length - a[0].length);
 }
 
-function choose(named: Named, tagged: Set<string>): string | null {
-  for (const pool of [[...named.any].filter((id) => tagged.has(id)), [...named.any], [...named.display]]) if (pool.length === 1) return pool[0];
+function choose(named: Named): string | null {
+  for (const pool of [[...named.any], [...named.display]]) if (pool.length === 1) return pool[0];
   return null;
 }
 
@@ -70,9 +89,19 @@ function endsName(text: string, at: number): boolean {
 export function resolveMentions(content: string, request: MentionRequest, members: DirectoryMember[], map: Map<string, string> = new Map()): MentionResult {
   const byPubkey = new Map(members.map((member) => [member.pubkey, member.id]));
   for (const [alias, id] of map) if (PUBKEY.test(alias)) byPubkey.set(alias, id);
-  const tags = request.pubkeys.filter((pubkey) => pubkey !== request.author);
-  const tagged = new Set(tags.map((pubkey) => byPubkey.get(pubkey)).filter((id): id is string => Boolean(id)));
-  const index = nameIndex(members, map);
+  const bridge = new Set(request.bridgePubkeys ?? []);
+  const claimed = new Map<string, Set<string>>();
+  for (const tag of request.tags) {
+    const id = byPubkey.get(tag.pubkey);
+    if (!id && bridge.has(tag.pubkey)) continue;
+    const name = tag.name.toLowerCase();
+    if (NEVER.has(name)) continue;
+    const ids = claimed.get(name) ?? new Set<string>();
+    if (id) ids.add(id);
+    claimed.set(name, ids);
+  }
+  const tagged = new Set(request.tags.filter((tag) => tag.pubkey !== request.author).map((tag) => byPubkey.get(tag.pubkey)).filter((id): id is string => Boolean(id)));
+  const index = nameIndex(members, map, claimed);
   const users = new Set<string>();
   const ping = (id: string): string | null => {
     if (!users.has(id) && users.size >= MENTION_LIMIT) return null;
@@ -83,10 +112,10 @@ export function resolveMentions(content: string, request: MentionRequest, member
     let out = "";
     let from = 0;
     for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
-      if (at < from || BLOCKS_AT.test(text[at - 1] ?? "")) continue;
+      if (at < from || (at > 0 && !LEAD.test(text[at - 1]))) continue;
       const found = index.find(([name]) => text.slice(at + 1, at + 1 + name.length).toLowerCase() === name && endsName(text, at + 1 + name.length));
       if (!found) continue;
-      const id = choose(found[1], tagged);
+      const id = choose(found[1]);
       const mention = id ? ping(id) : null;
       if (!mention) continue;
       out += text.slice(from, at) + mention;

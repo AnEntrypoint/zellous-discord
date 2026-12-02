@@ -2,28 +2,29 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { SimplePool, verifyEvent } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
-import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
+import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 
 const CHANNEL = "805320534370943016";
-const tagged = (event) => event.tags.filter((tag) => tag[0] === "p").map((tag) => tag[1]);
+const tagged = (event) => event.tags.filter((tag) => tag[0] === "p");
 
 function judge(result) {
-  const { zellous, discord, tagOnly, target, pubkey } = result;
+  const { zellous, discord, tagOnly, unmarked, target, pubkey } = result;
   assert.ok(zellous.content.includes("@" + target.name) && zellous.content.includes("@" + target.role) && zellous.content.includes("#" + target.channel), "mention, role or channel did not read as a name in Zellous");
   assert.ok(!/<[@#]/.test(zellous.content), "raw Discord mention syntax reached Zellous");
-  assert.deepEqual(zellous.p, [pubkey], "the p tags are not exactly the mentioned member's bridged identity");
+  assert.deepEqual(zellous.p, [["p", pubkey, "", "mention", target.name]], "the mention tag is not exactly the mentioned member's bridged identity and name");
   assert.equal(zellous.profileName, target.name, "the mentioned identity has no profile with the member's name");
   assert.ok(discord.content.includes("<@" + target.id + ">") && discord.content.includes("@nobody-" + result.label), "the @name did not become a real mention, or an unknown name changed");
   assert.deepEqual(discord.mentions, [target.id], "Discord did not ping exactly the mapped member");
   assert.ok(!discord.everyone && discord.roles === 0, "a Zellous message pinged everyone or a role");
-  assert.deepEqual(tagOnly.mentions, [target.id], "a p tag without an @name did not ping");
+  assert.deepEqual(tagOnly.mentions, [target.id], "a mention tag without an @name in the text did not ping");
+  assert.deepEqual(unmarked.mentions, [], "a p tag without the mention marker, or a Zellous person with a member's name, pinged");
 }
 
-const good = { label: "l", target: { id: "1", name: "long dong", role: "mods", channel: "general" }, pubkey: "k", zellous: { content: "hi @long dong @mods #general", p: ["k"], profileName: "long dong" }, discord: { content: "<@1> @nobody-l @everyone", mentions: ["1"], everyone: false, roles: 0 }, tagOnly: { mentions: ["1"] } };
+const good = { label: "l", target: { id: "1", name: "long dong", role: "mods", channel: "general" }, pubkey: "k", unmarked: { mentions: [] }, zellous: { content: "hi @long dong @mods #general", p: [["p", "k", "", "mention", "long dong"]], profileName: "long dong" }, discord: { content: "<@1> @nobody-l @everyone", mentions: ["1"], everyone: false, roles: 0 }, tagOnly: { mentions: ["1"] } };
 
 if (process.argv.includes("--self-test")) {
   judge(good);
-  for (const bad of [{ zellous: { ...good.zellous, content: "hi <@1> @mods #general" } }, { zellous: { ...good.zellous, p: ["author", "k"] } }, { discord: { ...good.discord, content: "@long dong @nobody-l" } }, { discord: { ...good.discord, everyone: true } }, { discord: { ...good.discord, mentions: ["1", "2"] } }, { tagOnly: { mentions: [] } }]) assert.throws(() => judge({ ...good, ...bad }));
+  for (const bad of [{ zellous: { ...good.zellous, content: "hi <@1> @mods #general" } }, { zellous: { ...good.zellous, p: [["p", "k"]] } }, { unmarked: { mentions: ["1"] } }, { discord: { ...good.discord, content: "@long dong @nobody-l" } }, { discord: { ...good.discord, everyone: true } }, { discord: { ...good.discord, mentions: ["1", "2"] } }, { tagOnly: { mentions: [] } }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("MENTIONS_WITNESS_SELF_TEST_PASS");
   process.exit(0);
 }
@@ -95,11 +96,14 @@ async function run() {
   await publish(42, rootTags, label + " from zellous @" + target.name + ", @everyone @nobody-" + label);
   const named = await until("zellous @name in discord", async () => (await recent()).find((item) => item.content.includes(label + " from zellous")));
   discordIds.add(named.id);
-  await publish(42, [...rootTags, ["p", pubkey]], label + " tag only");
+  await publish(42, [...rootTags, ["p", pubkey, "", "mention", target.name]], label + " tag only");
   const only = await until("zellous p tag in discord", async () => (await recent()).find((item) => item.content.includes(label + " tag only")));
   discordIds.add(only.id);
-  const result = { label, target, pubkey, zellous: { content: bridged.content, p: tagged(bridged), profileName: JSON.parse(profile.content).name }, discord: { content: named.content, mentions: named.mentions.map((user) => user.id), everyone: named.mention_everyone, roles: named.mention_roles.length }, tagOnly: { mentions: only.mentions.map((user) => user.id) } };
-  console.log("MENTIONS_EVIDENCE " + JSON.stringify({ zellousContent: result.zellous.content, pTags: result.zellous.p.map((value) => value.slice(0, 8)), discordContent: named.content, discordMentions: result.discord.mentions, everyone: result.discord.everyone, tagOnlyContent: only.content }));
+  await publish(42, [...rootTags, ["p", pubkey], ["p", getPublicKey(key), "", "mention", target.name]], label + " zellous person @" + target.name);
+  const other = await until("a Zellous person with the same name stays plain", async () => (await recent()).find((item) => item.content.includes(label + " zellous person")));
+  discordIds.add(other.id);
+  const result = { label, unmarked: { mentions: other.mentions.map((user) => user.id) }, target, pubkey, zellous: { content: bridged.content, p: tagged(bridged), profileName: JSON.parse(profile.content).name }, discord: { content: named.content, mentions: named.mentions.map((user) => user.id), everyone: named.mention_everyone, roles: named.mention_roles.length }, tagOnly: { mentions: only.mentions.map((user) => user.id) } };
+  console.log("MENTIONS_EVIDENCE " + JSON.stringify({ zellousContent: result.zellous.content, pTags: result.zellous.p.map((value) => [value[1].slice(0, 8), value[3], value[4]]), samePersonContent: other.content, discordContent: named.content, discordMentions: result.discord.mentions, everyone: result.discord.everyone, tagOnlyContent: only.content }));
   judge(result);
   console.log("MENTIONS_WITNESS_PASS label=" + label);
 }
