@@ -239,6 +239,11 @@ export class DiscordAdapter implements BridgeAdapter {
     return id;
   }
 
+  async editNotice(channelId: string, messageId: string, content: string): Promise<void> {
+    this.echo.rememberDiscord(messageId);
+    await discordRequest(this.config, "PATCH", "/channels/" + channelId + "/messages/" + messageId, { content, allowed_mentions: { parse: [] } });
+  }
+
   async textChannelIds(): Promise<string[]> {
     const channels = await discordRequest(this.config, "GET", "/guilds/" + this.config.discordGuildId + "/channels") as Array<{ id: string; type: number }>;
     return channels.filter((channel) => channel.type === 0 || channel.type === 5).map((channel) => channel.id);

@@ -29,6 +29,7 @@ export interface SbLog {
 }
 
 export interface SbOptions {
+  joinLink?: string;
   binary: string;
   allowPrivate: boolean;
   cooldownMs: number;
@@ -64,6 +65,10 @@ export const SB_HELP = [
   "`/radio status` shows the room radio.",
   "To play or stop, join the voice channel the bridge is serving. Only clips open to everyone can be played from Discord."
 ].join("\n");
+
+export function sbHelp(joinLink = ""): string {
+  return joinLink ? SB_HELP + "\n[Open this server in Zellous](<" + joinLink + ">)" : SB_HELP;
+}
 
 const seconds = (ms: number): string => (ms / 1000).toFixed(1) + "s";
 
@@ -132,7 +137,7 @@ export class SbCommands {
     this.interactions += 1;
     const sub = interaction.options.getSubcommand();
     if (sub === "list") { await interaction.reply({ content: this.listText(interaction.user.id, interaction.options.getInteger?.("page") ?? 1), flags: EPHEMERAL }); return; }
-    if (sub === "help") { await interaction.reply({ content: SB_HELP, flags: EPHEMERAL }); return; }
+    if (sub === "help") { await interaction.reply({ content: sbHelp(this.options.joinLink), flags: EPHEMERAL }); return; }
     if (sub === "stop") { await interaction.reply({ content: this.stop(interaction.user.id), flags: EPHEMERAL }); return; }
     if (sub === "play") {
       await interaction.deferReply({ flags: EPHEMERAL });
@@ -157,7 +162,7 @@ export class SbCommands {
 
   listText(userId: string, page = 1): string {
     const all = this.board.clips();
-    if (all.length === 0) return "The soundboard is empty. Clips are added in Zellous.";
+    if (all.length === 0) return "The soundboard is empty. Clips are added in Zellous" + (this.options.joinLink ? ": [open the server](<" + this.options.joinLink + ">)" : ".");
     const playable = new Set(this.board.playable({ kind: "discord", userId }).map(shortKey));
     const twice = repeated(all);
     const ordered = [...all].sort((a, b) => Number(playable.has(shortKey(b))) - Number(playable.has(shortKey(a))) || a.name.localeCompare(b.name));

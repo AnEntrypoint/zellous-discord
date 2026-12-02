@@ -58,6 +58,7 @@ const posts = new Map();
 const typed = [];
 const voiceMoves = [];
 const statuses = [];
+let lastBotTyping = 0;
 const published = [];
 const discordIds = new Set();
 
@@ -98,6 +99,7 @@ async function typeThroughAdapter() {
   console.log("DOGFOOD_NOTE the only usable bot is the bridge itself, whose typing the bridge skips; feeding this session's real gateway typing event through the adapter code into the live relays");
   const heard = new Promise((resolve) => client.once(Events.TypingStart, resolve));
   await rest("POST", "/channels/" + CHANNEL + "/typing");
+  lastBotTyping = Date.now();
   const typing = await Promise.race([heard, sleep(10000).then(() => { throw new Error("discord sent no typing event"); })]);
   const relay = new TypingRelay({ rootFor: (channelId) => channelRoot(serverId, channelId), keyFor: (userId) => discordMessageKey(config, userId), publish: (event) => pool.publish(config.nostrRelays, event), announce: () => undefined, subscribe: () => undefined, unsubscribe: () => undefined, post: async () => undefined, failed: () => undefined });
   relay.watch([CHANNEL]);
@@ -156,6 +158,7 @@ async function run() {
   await step("zellous reaction removal arrives", async () => { await publish(5, [["e", heart.id]], "deleted"); await wait(() => !posts.get(mine.post.id)?.reactions.has("🔥")); });
   await step("zellous delete arrives", async () => { await publish(5, [["e", edited.id]], "deleted"); await wait(() => posts.get(mine.post.id)?.deleted); });
   await step("zellous image arrives", async () => { await publish(42, [["e", root, "", "root"], ["imeta", "url https://example.com/" + label + "-z.png", "m image/png"]], ""); await wait(note((item) => item.content.includes(label + "-z.png"))); });
+  await sleep(Math.max(0, lastBotTyping + 12000 - Date.now()));
   await step("zellous typing shows in discord", async () => { const before = Date.now(); await publish(TYPING_KIND, [["e", root, "", "root"]], "", warm, false); await wait(() => typed.find((item) => item.user === client.user.id && item.at >= before), 10000); });
   await step("a sender without a profile reaches discord", async () => { await publish(42, [["e", root, "", "root"]], label + " nameless", bare); await wait(note((item) => item.content.includes(label + " nameless"))); }, 15000);
   const stranger = generateSecretKey();
