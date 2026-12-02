@@ -80,6 +80,8 @@ export interface MixerCounters {
   perSource: Record<string, EnergySnapshot & { synthetic: boolean; avgOpusBytes: number; avgPcmBytes: number; lastToc: number; agcGain: number }>;
 }
 
+export const MAX_BEHIND_MS = 100;
+
 export class OpusMixer {
   private readonly sources = new Map<string, MixerSource>();
   private encoder = new OpusScript(48000, CHANNELS, OpusScript.Application.AUDIO);
@@ -146,15 +148,34 @@ export class OpusMixer {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => this.tick(), this.tickMs);
+    this.due = performance.now() + this.tickMs;
+    this.schedule();
   }
 
   private stopped = false;
+  private due = 0;
+
+  private schedule(): void {
+    this.timer = setTimeout(() => this.runDue(), Math.max(0, this.due - performance.now()));
+  }
+
+  private runDue(): void {
+    const now = performance.now();
+    if (now - this.due > MAX_BEHIND_MS) this.due = now;
+    try {
+      while (!this.stopped && this.due <= now) {
+        this.due += this.tickMs;
+        this.tick();
+      }
+    } finally {
+      if (!this.stopped) this.schedule();
+    }
+  }
 
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     for (const source of this.sources.values()) source.decoder?.delete();
     this.sources.clear();

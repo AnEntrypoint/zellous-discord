@@ -80,6 +80,11 @@ function rig(binary, served, fetchMode = "ffmpeg") {
   toDiscord.start();
   toZellous.start();
   const state = { served };
+  const refused = { discord: 0, zellous: 0 };
+  for (const [side, mixer] of [["discord", toDiscord], ["zellous", toZellous]]) {
+    const push = mixer.pushPcm.bind(mixer);
+    mixer.pushPcm = (...args) => { const taken = push(...args); if (!taken) refused[side] += 1; return taken; };
+  }
   const sink = makeRadioSink(() => state.served, toDiscord, toZellous);
   const log = { info: () => undefined, warn: () => undefined };
   const options = { ...RADIO_DEFAULTS, binary, fetchMode, allowPrivate: true, reconcileMs: 50, backoffBaseMs: 40, backoffMaxMs: 80, startupTimeoutMs: 1500, stallTimeoutMs: 1500, healthyAfterMs: 600000 };
@@ -99,7 +104,7 @@ function rig(binary, served, fetchMode = "ffmpeg") {
     outputs.discord.decoder.delete();
     outputs.zellous.decoder.delete();
   };
-  return { ownerKey, adminKey, memberKey, controller, outputs, toDiscord, toZellous, state, publish, makeAdmin, stop };
+  return { ownerKey, adminKey, memberKey, controller, outputs, refused, toDiscord, toZellous, state, publish, makeAdmin, stop };
 }
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -113,14 +118,8 @@ async function until(check, ms) {
 function level(side, hz, ms) {
   const cutoff = Date.now() - ms;
   const recent = side.frames.filter((frame) => frame.at >= cutoff);
-  const slice = Math.max(1, Math.floor(recent.length / 3));
-  let best = { amplitude: 0, other: 0 };
-  for (let start = 0; start < recent.length; start += slice) {
-    const part = recent.slice(start, start + slice).flatMap((frame) => [...frame.mono]);
-    const amplitude = amplitudeAt(part, hz);
-    if (amplitude > best.amplitude) best = { amplitude, other: amplitudeAt(part, OTHER_HZ) };
-  }
-  return { amplitude: best.amplitude, other: best.other, frames: recent.length };
+  const median = (values) => values.length === 0 ? 0 : [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+  return { amplitude: median(recent.map((frame) => amplitudeAt(frame.mono, hz))), other: median(recent.map((frame) => amplitudeAt(frame.mono, OTHER_HZ))), frames: recent.length };
 }
 
 function lastFrameAge(side) {
@@ -143,6 +142,7 @@ export function judge(m) {
     if (m.afterNonAdmin[side].amplitude < m.half[side].amplitude * 0.8) problems.push("a non-admin event changed the " + side + " audio");
     if (m.unserved[side].frames > 0) problems.push("radio frames reached the " + side + " mixer while the channel was not served");
   }
+  for (const side of ["discord", "zellous"]) if (!(m.refused[side] <= 3)) problems.push("the " + side + " mixer dropped " + m.refused[side] + " radio frames");
   if (m.nonAdminAccepted) problems.push("a non-admin config was accepted");
   if (!(m.offMs <= 2000)) problems.push("off took " + m.offMs + " ms");
   if (m.sourcesAfterOff !== 0) problems.push(m.sourcesAfterOff + " mixer sources left after off");
@@ -178,6 +178,7 @@ async function measure(binary, kind, mode = "ffmpeg") {
     await wait(1200);
     result.nonAdminAccepted = r.controller.snapshot().config?.signer === getPublicKey(r.memberKey).slice(0, 8) || r.controller.snapshot().state !== before.state;
     result.afterNonAdmin = { discord: level(r.outputs.discord, HZ, 600), zellous: level(r.outputs.zellous, HZ, 600) };
+    result.refused = { ...r.refused };
     r.state.served = "Other";
     await wait(1200);
     const marks = { discord: r.outputs.discord.frames.length, zellous: r.outputs.zellous.frames.length };
@@ -252,7 +253,7 @@ async function main() {
 function selfTest() {
   const side = { amplitude: 15000, other: 100, frames: 40 };
   const half = { amplitude: 7500, other: 50, frames: 40 };
-  const good = { playing: { discord: side, zellous: side }, half: { discord: half, zellous: half }, afterNonAdmin: { discord: half, zellous: half }, unserved: { discord: { frames: 0 }, zellous: { frames: 0 } }, nonAdminAccepted: false, offMs: 500, sourcesAfterOff: 0, decodersAfterOff: 0, decodersAfterStop: 0, failure: { state: "failed", features: ["radio-stream-failed"], restarts: 5, restartsLater: 5, metricFailed: true }, missing: { features: ["radio-decoder-missing"], state: "decoder-missing" } };
+  const good = { playing: { discord: side, zellous: side }, half: { discord: half, zellous: half }, afterNonAdmin: { discord: half, zellous: half }, unserved: { discord: { frames: 0 }, zellous: { frames: 0 } }, nonAdminAccepted: false, refused: { discord: 0, zellous: 0 }, offMs: 500, sourcesAfterOff: 0, decodersAfterOff: 0, decodersAfterStop: 0, failure: { state: "failed", features: ["radio-stream-failed"], restarts: 5, restartsLater: 5, metricFailed: true }, missing: { features: ["radio-decoder-missing"], state: "decoder-missing" } };
   assert.deepEqual(judge(good), []);
   const cases = [
     [{ ...good, playing: { ...good.playing, zellous: { ...side, amplitude: 10 } } }, "silent zellous side"],
@@ -261,6 +262,7 @@ function selfTest() {
     [{ ...good, afterNonAdmin: { discord: { ...half, amplitude: 0 }, zellous: half } }, "non-admin changed audio"],
     [{ ...good, unserved: { discord: { frames: 30 }, zellous: { frames: 0 } } }, "radio in the wrong channel"],
     [{ ...good, nonAdminAccepted: true }, "non-admin accepted"],
+    [{ ...good, refused: { discord: 0, zellous: 30 } }, "radio frames dropped"],
     [{ ...good, offMs: 4000 }, "slow off"],
     [{ ...good, sourcesAfterOff: 1 }, "source left in mixer"],
     [{ ...good, decodersAfterOff: 1 }, "decoder left after off"],
