@@ -97,10 +97,15 @@ async function step(name, action, budget = SLOW_MS) {
 
 async function typeThroughAdapter() {
   console.log("DOGFOOD_NOTE the only usable bot is the bridge itself, whose typing the bridge skips; feeding this session's real gateway typing event through the adapter code into the live relays");
-  const heard = new Promise((resolve) => client.once(Events.TypingStart, resolve));
-  await rest("POST", "/channels/" + CHANNEL + "/typing");
-  lastBotTyping = Date.now();
-  const typing = await Promise.race([heard, sleep(10000).then(() => { throw new Error("discord sent no typing event"); })]);
+  let typing = null;
+  for (let attempt = 1; attempt <= 3 && !typing; attempt += 1) {
+    const heard = new Promise((resolve) => client.once(Events.TypingStart, resolve));
+    await rest("POST", "/channels/" + CHANNEL + "/typing");
+    lastBotTyping = Date.now();
+    typing = await Promise.race([heard, sleep(11000).then(() => null)]);
+    if (!typing) console.log("DOGFOOD_NOTE discord sent no typing event for attempt " + attempt);
+  }
+  assert.ok(typing, "DOGFOOD_FAIL discord sent no typing event in three attempts");
   const relay = new TypingRelay({ rootFor: (channelId) => channelRoot(serverId, channelId), keyFor: (userId) => discordMessageKey(config, userId), publish: (event) => pool.publish(config.nostrRelays, event), announce: () => undefined, subscribe: () => undefined, unsubscribe: () => undefined, post: async () => undefined, failed: () => undefined });
   relay.watch([CHANNEL]);
   DiscordAdapter.prototype.typed.call({ config, client: { user: { id: "0" } }, typingListener: (typist) => { relay.fromDiscord(typist); } }, typing);
