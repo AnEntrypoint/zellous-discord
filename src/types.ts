@@ -164,7 +164,8 @@ export interface MessageRecord {
   contentVersion: number;
   replyContext?: ReplyContext | null
   mentionRefs?: MentionRef[]
-  mentionTags?: { pubkey: string; name: string }[];
+  mentionTags?: { pubkey: string; name: string }[]
+  editOf?: string | null;
 }
 
 export interface PresenceRecord {

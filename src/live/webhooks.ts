@@ -89,6 +89,16 @@ export class WebhookSender {
     return blocked === 0 ? { mode: "webhook", hint: null, blockedChannels: 0 } : { mode: "degraded-prefix", hint: "grant the bot Manage Webhooks in the affected channels", blockedChannels: blocked };
   }
 
+  async edit(channelId: string, messageId: string, content: string, mentionUsers: string[] = []): Promise<boolean> {
+    try {
+      const hook = await this.hookFor(channelId);
+      await this.rest("PATCH", "/webhooks/" + hook.id + "/" + hook.token + "/messages/" + messageId, { content, allowed_mentions: { parse: [], ...(mentionUsers.length ? { users: mentionUsers } : {}) } });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async remove(channelId: string, messageId: string): Promise<boolean> {
     try {
       const hook = await this.hookFor(channelId);

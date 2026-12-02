@@ -14,7 +14,7 @@ import { hintFromGatewayMessage, ProfileResolver, type DiscordMemberBody, type D
 import type { MappingStore } from "../mapping.js";
 import type { BridgeEchoStore } from "../sync/echo.js";
 import type { ActorRef, AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, DiscordReaction, MentionRef, MessageRecord, ReplyContext, RoomRecord, Source, ZellousReaction } from "../types.js";
-import { MessageLinks } from "../live/links.js";
+import { MessageLinks, type MessageLink } from "../live/links.js";
 import { MemberDirectory, MENTION_LIMIT, resolveMentions } from "../live/mentions.js";
 import { isEmptyParts, messageParts, type MessageBody } from "../live/discord-parts.js";
 import { chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
@@ -159,12 +159,17 @@ export class DiscordAdapter implements BridgeAdapter {
       text = "-# " + replyPrefix(parent?.name ?? "an earlier message", parent?.text ?? "") + jump + "\n" + text;
     }
     const name = message.author.displayName || message.author.sourceUserId;
+    const original = message.editOf ? this.links.byRoot(message.editOf) : null;
+    if (original && original.origin === "zellous" && original.authorPubkey === message.author.sourceUserId) {
+      await this.deliverEdit(original, zellousId, message, text, mentions.users, name);
+      return;
+    }
     const posted: string[] = [];
     const remember = (id: string) => {
       if (!id) return;
       posted.push(id);
       this.echo.rememberDiscord(id);
-      this.links.add({ zellousId, discordIds: [...posted], channelId, origin: "zellous", authorPubkey: message.author.sourceUserId, discordUserId: null, name, text: message.content, createdAt: message.createdAt });
+      this.links.add({ zellousId, discordIds: [...posted], channelId, origin: "zellous", authorPubkey: message.author.sourceUserId, discordUserId: null, name, text: message.content, createdAt: message.createdAt, ...(message.editOf ? { rootId: message.editOf } : {}) });
     };
     if (this.webhooks && message.author.source === "zellous") {
       let delivered = 0;
@@ -187,6 +192,30 @@ export class DiscordAdapter implements BridgeAdapter {
       if (index === 0 && parent && parent.channelId === channelId) body.message_reference = { message_id: parent.discordIds[0], fail_if_not_exists: false };
       const created = await discordRequest(this.config, "POST", "/channels/" + channelId + "/messages", body) as { id?: string } | null;
       remember(String(created?.id ?? ""));
+    }
+  }
+
+  private async deliverEdit(original: MessageLink, zellousId: string, message: MessageRecord, text: string, users: string[], name: string): Promise<void> {
+    if (message.createdAt < (original.editedAt ?? 0)) return;
+    const { channelId } = original;
+    const room = DISCORD_CONTENT_LIMIT - visibleDiscordContent(name, "").length;
+    const chunks = chunkText(text, this.webhooks ? DISCORD_CONTENT_LIMIT : room);
+    const ids: string[] = [];
+    for (const [index, chunk] of chunks.entries()) {
+      const existing = original.discordIds[index];
+      if (existing) {
+        if (!(this.webhooks && await this.webhooks.edit(channelId, existing, chunk, users))) await discordRequest(this.config, "PATCH", "/channels/" + channelId + "/messages/" + existing, { content: visibleDiscordContent(name, chunk), allowed_mentions: { parse: [], users } });
+        ids.push(existing);
+        continue;
+      }
+      let id = this.webhooks ? await this.webhooks.post(channelId, { username: name, avatarUrl: message.author.avatarUrl ?? "", content: chunk, mentionUsers: users }) : null;
+      if (id === null) id = String((await discordRequest(this.config, "POST", "/channels/" + channelId + "/messages", { content: visibleDiscordContent(name, chunk), allowed_mentions: { parse: [], users } }) as { id?: string } | null)?.id ?? "");
+      if (id) { this.echo.rememberDiscord(id); ids.push(id); }
+    }
+    this.links.replace(original.zellousId, { ...original, zellousId, rootId: original.rootId ?? original.zellousId, discordIds: ids, name, text: message.content, editedAt: message.createdAt });
+    for (const id of original.discordIds.slice(chunks.length)) {
+      if (this.webhooks && await this.webhooks.remove(channelId, id)) continue;
+      await discordRequest(this.config, "DELETE", "/channels/" + channelId + "/messages/" + id);
     }
   }
 

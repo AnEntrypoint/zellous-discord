@@ -418,7 +418,8 @@ What a user sees, both directions:
 | Zellous image or file | its imeta URL is appended to the Discord text when the text does not already contain it |
 | Discord reply | a Zellous reply tag onto the bridged parent; when the parent was never bridged, a first line "↪ replying to name: excerpt" |
 | Zellous reply | a small quote line with the parent's name, excerpt and a jump link (webhooks cannot send a native Discord reply) |
-| Discord edit | the old bridged copy is deleted and a replacement marked "(edited)" takes its place at the original time |
+| Discord edit | a Zellous edit of the bridged message (wireweave edit tag, original place and time, old event deleted with the reason "replaced by an edit"), shown by the client as edited; an edit of a message bridged before pairing existed arrives as a new message marked "(edited)" |
+| Zellous edit | the same Discord message is edited in place; extra parts of a long message are added or removed; only the author's own edit counts. The bridge keeps its own delivery status, so wireweave's saved-resend outbox is switched off |
 | Delete | Discord delete removes the Zellous copy (a moderator delete of a Zellous message is signed by the owner key); a Zellous delete signed by the author or the owner removes the Discord message and every part of it |
 | Discord mentions, channels, roles, custom emoji, commands, timestamps | readable text (@name, #channel, @role, :emoji:, /command, UTC time) |
 | Discord member mention | @server-display-name plus the mention tag ["p", pubkey, "", "mention", name] (format: wireweave docs-mentions.md, wireweave 9b62001) for that member's bridged identity and for a linked Zellous account; the member's kind 0 profile is published so the client can name it. A reply to a Zellous message carries a plain p tag for its author, which is not a mention. Authors are no longer p-tagged on their own messages |

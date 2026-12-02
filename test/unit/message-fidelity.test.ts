@@ -75,9 +75,11 @@ test("a Discord reply threads onto the bridged parent, an edit replaces it once 
     await writer.message(message("1000000000000000003", "orphan", { replyTo: "999999999999999999", replyContext: { name: "Bo", text: "old words" } }), false);
     assert.equal(chat()[2].content, "↪ replying to Bo: old words\norphan");
     await writer.message(message("1000000000000000001", "parent fixed"), true);
-    assert.equal(chat()[3].content, "parent fixed (edited)");
-    assert.equal(chat()[3].created_at, parent.created_at);
-    assert.ok(published.some((event) => event.kind === 5 && event.tags.some((tag) => tag[1] === parent.id)));
+    assert.equal(chat()[3].content, "parent fixed");
+    assert.deepEqual(chat()[3].tags.find((tag) => tag[0] === "edit"), ["edit", parent.id, String(parent.created_at)]);
+    assert.ok(chat()[3].created_at >= parent.created_at);
+    assert.equal(published.find((event) => event.kind === 5 && event.tags.some((tag) => tag[1] === parent.id))?.content, "replaced by an edit");
+    assert.equal(links.byRoot(parent.id)?.zellousId, chat()[3].id);
     await writer.message(message("1000000000000000001", "parent fixed"), true);
     assert.equal(chat().length, 4);
     writer.discordDeleted("1000000000000000001");
