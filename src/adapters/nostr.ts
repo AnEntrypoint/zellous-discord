@@ -16,8 +16,8 @@ import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomR
 import { voiceBridgePubkey } from "../voice/zellous.js";
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
 import { join } from "node:path";
-import { ZellousNames, type NamePool } from "../live/names.js";
-import { freshRelayQuery, relayRequestState } from "../live/name-sources.js";
+import { ZellousNames } from "../live/names.js";
+import { createNameRelays, freshRelayQuery, relayRequestState, type DedicatedNamePool } from "../live/name-sources.js";
 import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap, editTarget } from "../live/source.js";
 import { InboundLanes } from "../live/lanes.js";
 import { mentionTagsOf } from "../live/mentions.js";
@@ -31,12 +31,14 @@ export class NostrAdapter implements BridgeAdapter {
   private listeners: Array<() => void> = [];
   readonly names: ZellousNames;
   readonly writer: ZellousWriter;
+  private readonly nameRelays: DedicatedNamePool;
   private readonly startedAt = Date.now();
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     this.ww = createNodeWireweave(config);
     this.writer = new ZellousWriter(config, serverId, this.ww.pool, echo, links, logger);
-    const namePool = this.ww.pool as unknown as NamePool;
+    this.nameRelays = createNameRelays(config.nostrRelays);
+    const namePool = this.nameRelays;
     this.names = new ZellousNames(namePool, serverId, {
       memoryPath: join(config.bridgeStateDir, "zellous-names.json"),
       direct: (filters) => freshRelayQuery(config.nostrRelays, filters),
@@ -53,9 +55,9 @@ export class NostrAdapter implements BridgeAdapter {
 
   metrics: Metrics = new Metrics();
 
-  relayState(): RelayState {
+  relayState(): RelayState & { requests: Array<Record<string, unknown>> } {
     const pool = this.ww.pool;
-    return relayStateFrom(this.config.nostrRelays, pool.urls ?? [], (url) => pool.relays?.get(url)?.ws?.readyState, BRIDGE_RELAY_QUORUM);
+    return { requests: relayRequestState(pool.relays as unknown as Map<string, unknown>), ...relayStateFrom(this.config.nostrRelays, pool.urls ?? [], (url) => pool.relays?.get(url)?.ws?.readyState, BRIDGE_RELAY_QUORUM) };
   }
 
   private countPublish(detail: unknown): void {
@@ -221,6 +223,7 @@ export class NostrAdapter implements BridgeAdapter {
     for (const remove of this.listeners) remove();
     this.listeners = [];
     this.names.close();
+    this.nameRelays.disconnect();
     this.ww.pool.disconnect();
   }
 
@@ -255,7 +258,8 @@ export class NostrAdapter implements BridgeAdapter {
     if (!target) return this.suppressedEvent(eventId, operation);
     if (this.echo.isZellous(eventId) || tags.some(function(tag) { return tag[0] === "t" && tag[1] === BRIDGE_TAG; })) return this.suppressedEvent(eventId, operation);
     const discordId = target.discordId;
-    const resolved = target.live ? await this.names.resolveProfile(String(raw.pubkey ?? "")) : { name: target.username, avatar: "" };
+    const bridged = this.links.byZellous(eventId);
+    const resolved = bridged ? { name: bridged.name, avatar: "" } : target.live ? await this.names.resolveProfile(String(raw.pubkey ?? "")) : { name: target.username, avatar: "" };
     const username = resolved.name;
     const zellousChannelId = "room-" + discordId;
     const room = this.mapping.getRoomByDiscordId(discordId);
