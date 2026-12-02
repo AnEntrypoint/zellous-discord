@@ -146,18 +146,6 @@ export function parseMentionMap(raw: string): Map<string, string> {
   return map;
 }
 
-export function applyMentions(content: string, map: Map<string, string>): { content: string; users: string[] } {
-  const users = new Set<string>();
-  const out = content.replace(/(^|[\s(])(?:@|nostr:)([\w.-]{1,64})/g, (all, lead: string, alias: string) => {
-    const trimmed = alias.replace(/[.-]+$/, "");
-    const id = map.get(trimmed.toLowerCase());
-    if (!id) return all;
-    users.add(id);
-    return lead + "<@" + id + ">" + alias.slice(trimmed.length);
-  });
-  return { content: out, users: [...users].slice(0, 20) };
-}
-
 export function reactionForZellous(emoji: { name: string; id: string | null; animated: boolean }): { content: string; tags: string[][] } | null {
   if (!emoji.name && !emoji.id) return null;
   if (!emoji.id) return { content: emoji.name, tags: [] };

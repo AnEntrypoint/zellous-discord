@@ -12,10 +12,11 @@ import { WebhookSender } from "../live/webhooks.js";
 import { hintFromGatewayMessage, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
 import type { MappingStore } from "../mapping.js";
 import type { BridgeEchoStore } from "../sync/echo.js";
-import type { ActorRef, AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, DiscordReaction, MessageRecord, ReplyContext, RoomRecord, Source, ZellousReaction } from "../types.js";
+import type { ActorRef, AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, DiscordReaction, MentionRef, MessageRecord, ReplyContext, RoomRecord, Source, ZellousReaction } from "../types.js";
 import { MessageLinks } from "../live/links.js";
+import { MemberDirectory, MENTION_LIMIT, resolveMentions } from "../live/mentions.js";
 import { isEmptyParts, messageParts, type MessageBody } from "../live/discord-parts.js";
-import { applyMentions, chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
+import { chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
 
 export const BASE_INTENTS = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessageTyping, GatewayIntentBits.GuildVoiceStates];
 export const PRIVILEGED_INTENTS = [GatewayIntentBits.MessageContent, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildMembers];
@@ -72,6 +73,7 @@ export class DiscordAdapter implements BridgeAdapter {
   readonly source: Source = "discord";
   private client: Client | null = null;
   readonly profiles: ProfileResolver;
+  readonly members: MemberDirectory;
   private readonly ownReactions = new Set<string>();
   readonly ownPins = new Set<string>();
   private gatewayDisconnects = 0;
@@ -101,6 +103,7 @@ export class DiscordAdapter implements BridgeAdapter {
 
   constructor(private readonly config: Config, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     this.webhooks = config.discordWebhooks ? new WebhookSender((method, path, body) => discordRequest(config, method, path, body), logger) : null;
+    this.members = new MemberDirectory(config.discordGuildId, async (after) => await discordRequest(config, "GET", "/guilds/" + config.discordGuildId + "/members?limit=1000&after=" + after) as DiscordMemberBody[], (userId) => discordMessagePubkey(config, userId), (message) => logger.warn("discord member list unavailable, Zellous @names stay plain text", { message }));
     this.profiles = new ProfileResolver(config, async (userId) => {
       try { return await discordRequest(config, "GET", "/guilds/" + config.discordGuildId + "/members/" + userId) as DiscordMemberBody; } catch { return null; }
     });
@@ -144,13 +147,15 @@ export class DiscordAdapter implements BridgeAdapter {
     const zellousId = String(message.zellousEventId ?? sourceId);
     if (this.links.byZellous(zellousId)) return;
     const channelId = messageChannelId(message, this.mapping, roomRef);
-    let text = withAttachmentUrls(message.content, message.attachments);
+    const body = withAttachmentUrls(message.content, message.attachments);
+    const wanted = message.mentions.length > 0 || /@|nostr:npub1/.test(body);
+    const mentions = wanted ? resolveMentions(body, { pubkeys: message.mentions, reply: Boolean(message.replyTo), author: message.author.sourceUserId }, await this.members.list(), this.config.mentionMap) : { content: body, users: [] as string[] };
+    let text = mentions.content;
     const parent = message.replyTo ? this.links.byZellous(message.replyTo) : null;
     if (message.replyTo) {
       const jump = parent ? " <https://discord.com/channels/" + this.config.discordGuildId + "/" + parent.channelId + "/" + parent.discordIds[0] + ">" : "";
       text = "-# " + replyPrefix(parent?.name ?? "an earlier message", parent?.text ?? "") + jump + "\n" + text;
     }
-    const mentions = applyMentions(text, this.config.mentionMap);
     const name = message.author.displayName || message.author.sourceUserId;
     const posted: string[] = [];
     const remember = (id: string) => {
@@ -161,19 +166,19 @@ export class DiscordAdapter implements BridgeAdapter {
     };
     if (this.webhooks && message.author.source === "zellous") {
       let delivered = 0;
-      for (const chunk of chunkText(mentions.content)) {
+      for (const chunk of chunkText(text)) {
         const id = await this.webhooks.post(channelId, { username: name, avatarUrl: message.author.avatarUrl ?? "", content: chunk, mentionUsers: mentions.users });
         if (id === null) break;
         delivered += 1;
         remember(id);
       }
       if (delivered > 0) {
-        if (delivered < chunkText(mentions.content).length) throw new Error("only part of a long message was delivered");
+        if (delivered < chunkText(text).length) throw new Error("only part of a long message was delivered");
         return;
       }
     }
     const room = DISCORD_CONTENT_LIMIT - visibleDiscordContent(name, "").length;
-    for (const [index, chunk] of chunkText(mentions.content, room).entries()) {
+    for (const [index, chunk] of chunkText(text, room).entries()) {
       const nonce = "zdb-" + createHash("sha256").update(zellousId + ":" + String(index)).digest("hex").slice(0, 16);
       this.echo.rememberNonce(nonce);
       const body: Record<string, unknown> = { content: visibleDiscordContent(name, chunk), allowed_mentions: { parse: [], users: mentions.users }, nonce };
@@ -253,7 +258,9 @@ export class DiscordAdapter implements BridgeAdapter {
     client.on(Events.ChannelDelete, async (channel: Channel) => { await publish(this.channelEvent(channel, "room.delete")); });
     client.on(Events.MessageCreate, async (message: GatewayMessageLike) => { await this.publishGatewayMessage(message, "message.create", publish); });
     client.on(Events.MessageUpdate, async (_before, after) => { await this.publishGatewayMessage(after as unknown as GatewayMessageLike, "message.correction", publish); });
+    client.on(Events.GuildMemberAdd, () => { this.members.invalidate(); });
     client.on(Events.GuildMemberUpdate, async (_old, member) => {
+      this.members.invalidate();
       const userId = String(member?.id ?? "");
       if (!userId || String(member?.guild?.id ?? this.config.discordGuildId) !== this.config.discordGuildId || !this.profiles.known(userId)) return;
       const profile = this.profiles.remember(userId, { username: member.user?.username, globalName: member.user?.globalName, userAvatar: member.user?.avatar, memberKnown: true, nick: member.nickname, guildAvatar: member.avatar });
@@ -348,11 +355,21 @@ export class DiscordAdapter implements BridgeAdapter {
     return null;
   }
 
-  private render(text: string, message: GatewayMessageLike): string {
+  private async mentionRefs(content: string, message: GatewayMessageLike): Promise<MentionRef[]> {
+    const hinted = new Map(Array.from(message.mentions?.users?.values() ?? []).map((user) => { const named = user as { id?: string; globalName?: string | null; username?: string; avatar?: string | null }; return [String(named.id), { username: named.username ?? null, globalName: named.globalName ?? null, userAvatar: named.avatar ?? null }] as const; }));
+    const ids = [...new Set([...[...content.matchAll(/<@!?(\d{17,20})>/g)].map((match) => match[1]), ...hinted.keys()])].slice(0, MENTION_LIMIT);
+    const refs = await Promise.all(ids.map(async (userId) => {
+      const profile = await this.profiles.resolve(userId, hinted.get(userId) ?? {});
+      return profile.name === userId ? null : { userId, name: profile.name, avatarUrl: profile.avatarUrl };
+    }));
+    return refs.filter((ref) => ref !== null);
+  }
+
+  private render(text: string, message: GatewayMessageLike, refs: MentionRef[] = []): string {
     const guild = this.client?.guilds.cache.get(this.config.discordGuildId);
     const mentioned = new Map(Array.from(message.mentions?.users?.values() ?? []).map((user) => { const named = user as { id?: string; globalName?: string | null; username?: string }; return [String(named.id), String(named.globalName || named.username || "")] as [string, string]; }));
     return renderTokens(text, {
-      user: (id) => guild?.members.cache.get(id)?.displayName ?? (mentioned.get(id) || null),
+      user: (id) => refs.find((ref) => ref.userId === id)?.name ?? guild?.members.cache.get(id)?.displayName ?? (mentioned.get(id) || null),
       channel: (id) => guild?.channels.cache.get(id)?.name ?? this.mapping.getRoomByDiscordId(id)?.name ?? null,
       role: (id) => guild?.roles.cache.get(id)?.name ?? null
     });
@@ -392,7 +409,8 @@ export class DiscordAdapter implements BridgeAdapter {
     const profile = authorId ? await this.profiles.resolve(authorId, hintFromGatewayMessage(message)) : undefined;
     const replyTo = message.reference?.messageId ? String(message.reference.messageId) : null;
     const context = replyTo ? await this.replyContext(channelId, replyTo, message) : null;
-    await publish(this.messageEvent(message, channelId, operation, this.render(composed.content, message), composed.media, context, profile));
+    const refs = await this.mentionRefs(composed.content, message);
+    await publish(this.messageEvent(message, channelId, operation, this.render(composed.content, message, refs), composed.media, context, refs, profile));
   }
 
   private async publishReaction(reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser, removed: boolean, publish: (event: CanonicalEvent) => Promise<void>): Promise<void> {
@@ -433,11 +451,11 @@ export class DiscordAdapter implements BridgeAdapter {
     });
   }
 
-  private messageEvent(message: GatewayMessageLike, channelId: string, operation: "message.create" | "message.correction", content: string, media: RichAttachment | null, context: ReplyContext | null, profile?: DiscordProfile): CanonicalEvent {
+  private messageEvent(message: GatewayMessageLike, channelId: string, operation: "message.create" | "message.correction", content: string, media: RichAttachment | null, context: ReplyContext | null, refs: MentionRef[], profile?: DiscordProfile): CanonicalEvent {
     const room = mapDiscordChannelToRoom({ id: channelId, type: 0, name: "channel" }, this.config.zellousServerId, this.config.discordGuildId);
     const gateway = mapGatewayMessageToDiscordLike({ ...message, id: String(message.id), channelId, content, attachments: null });
     const actor: ActorRef = { source: this.source, sourceUserId: gateway.author.id, bridgePubkey: discordMessagePubkey(this.config, gateway.author.id), displayName: profile?.name ?? gateway.author.username, avatarUrl: profile?.avatarUrl ?? null };
-    const mapped: MessageRecord = { ...mapDiscordMessageToMessage(gateway, room, actor), replyTo: message.reference?.messageId ? String(message.reference.messageId) : null, replyContext: context, attachments: media ? [{ url: media.url, mime: media.mime, size: media.size, name: media.name || null, width: null, height: null, durationMs: null }] : [] };
+    const mapped: MessageRecord = { ...mapDiscordMessageToMessage(gateway, room, actor), replyTo: message.reference?.messageId ? String(message.reference.messageId) : null, replyContext: context, mentionRefs: refs, mentions: refs.map((ref) => ref.userId), attachments: media ? [{ url: media.url, mime: media.mime, size: media.size, name: media.name || null, width: null, height: null, durationMs: null }] : [] };
     const nativeId = String(message.id);
     return createCanonicalEvent({
       schemaVersion: 1,
