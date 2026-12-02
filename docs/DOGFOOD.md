@@ -44,7 +44,7 @@ Times in pass 6: Discord to Zellous 0.3 to 1.3 s; Zellous to Discord 0.2 to 1.0 
 
 ## What remains, ranked
 
-Pass 6 found nothing above minor in any step it can drive. Above minor, waiting on the owner (2026-12-02): old witness posts in the inference and warez-and-wonders channels, 290 in Zellous and 17 in Discord. npm run test-posts:cleanup lists them; node scripts/test-posts-cleanup.mjs --apply removes them (cannot be undone; a copy goes to data/test-posts-backup.json). The witness that still added to them, ui:marker, now removes its own.
+Pass 6 found nothing above minor in any step it can drive. Above minor, waiting on the owner (2026-12-02): old witness posts in the inference and warez-and-wonders channels, 290 in Zellous and 17 in Discord. npm run test-posts:cleanup lists them; node scripts/test-posts-cleanup.mjs --apply removes them (cannot be undone; a copy goes to data/test-posts-backup.json). --apply refuses unless every match carries a test marker and was written by the bridge's owner key, bot key, bot or webhook. Dry run 2026-12-02 22:56Z: 289 Zellous and 17 Discord matched, 96 refused (94 by the witness browser identity 5db360ba, 2 under real members' bridged identities from profile:witness on 11-29), so nothing was removed. The witness that still added to them, ui:marker, now removes its own.
 
 Minor, for the Zellous web app: a new visitor following the join link gets the first-run dialog and the join dialog stacked on each other.
 
