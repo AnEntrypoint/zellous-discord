@@ -48,9 +48,9 @@ test("a slow Discord voice join reads joining, then broken after the grace, and 
   const h = harness(async () => { await wait(600); return new FakeConnection(); });
   await h.join();
   await wait(60);
-  assert.deepEqual(h.reflection.activity(), { state: "idle", reason: "JOINING", humans: 1 });
+  assert.deepEqual(h.reflection.activity(), { state: "idle", reason: "JOINING", humans: 1, zellousHumans: 0, zellousToDiscord: "NO_ZELLOUS_USER" });
   await wait(300);
-  assert.deepEqual(h.reflection.activity(), { state: "broken", reason: "DISCORD_JOIN_STALLED", humans: 1 });
+  assert.deepEqual(h.reflection.activity(), { state: "broken", reason: "DISCORD_JOIN_STALLED", humans: 1, zellousHumans: 0, zellousToDiscord: "NO_ZELLOUS_USER" });
   await wait(500);
   const healed = h.reflection.activity();
   assert.notEqual(healed.state, "broken");
@@ -86,6 +86,6 @@ test("a human who leaves while the join keeps failing cancels the retry", async 
   const afterLeave = calls;
   await wait(300);
   assert.equal(calls, afterLeave, "the retry kept running after the human left");
-  assert.deepEqual(h.reflection.activity(), { state: "idle", reason: "NO_HUMANS", humans: 0 });
+  assert.deepEqual(h.reflection.activity(), { state: "idle", reason: "NO_HUMANS", humans: 0, zellousHumans: 0, zellousToDiscord: "NO_ZELLOUS_USER" });
   await h.reflection.stop();
 });
