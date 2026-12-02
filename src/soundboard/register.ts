@@ -1,5 +1,6 @@
 import { discordRequestWithToken } from "../discord-rest.js";
 import { SB_COMMAND } from "./commands.js";
+import { RADIO_COMMAND } from "../radio/command.js";
 
 export interface SbRegistration {
   registered: boolean;
@@ -11,7 +12,7 @@ export async function registerSbCommands(token: string, guildId: string, call: t
   try {
     const app = await call(token, "GET", "/oauth2/applications/@me") as { id?: string };
     if (!app?.id || !/^[0-9]{17,20}$/.test(app.id)) return { registered: false, error: "APPLICATION_ID_UNAVAILABLE", at: Date.now() };
-    await call(token, "POST", "/applications/" + app.id + "/guilds/" + guildId + "/commands", SB_COMMAND);
+    for (const command of [SB_COMMAND, RADIO_COMMAND]) await call(token, "POST", "/applications/" + app.id + "/guilds/" + guildId + "/commands", command);
     return { registered: true, error: null, at: Date.now() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

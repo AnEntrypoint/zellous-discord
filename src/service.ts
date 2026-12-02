@@ -42,6 +42,7 @@ import { discordRequestWithToken } from "./discord-rest.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
+import { RadioCommand } from "./radio/command.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
 import type { Config } from "./config.js";
@@ -146,7 +147,8 @@ export class BridgeService {
         this.sbPlayer = new ClipPlayer(this.voice!.clipSink());
         this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config) });
         const sb = this.sb;
-        this.discord.interactionHandler = (interaction) => sb.handle(interaction as unknown as SbInteraction);
+        const radioCommand = new RadioCommand(() => this.radio!.snapshot());
+        this.discord.interactionHandler = async (interaction) => { const incoming = interaction as unknown as SbInteraction; await (incoming.commandName === "radio" ? radioCommand.handle(incoming) : sb.handle(incoming)); };
         if (process.env.ZDBRIDGE_PROBE !== "1") void registerSbCommands(config.discordToken.reveal(), config.discordGuildId).then((result) => { this.sbRegistration = result; if (result.registered) this.logger?.info("sb commands registered"); else this.logger?.warn("sb commands not registered", { error: result.error }); });
       }
     }
