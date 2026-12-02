@@ -38,6 +38,7 @@ test("a sender is asked for a small picture only while every viewer wants one", 
   assert.deepEqual(messages, [["a", "low"], ["a", "auto"]]);
   assert.equal(wantFor([]), "low");
   assert.equal(wantFor([{ videoWant: "low" }, {}]), "auto");
+  assert.equal(wantFor([{ videoWant: "low" }, { videoWant: "high" }]), "high");
 });
 
 test("when another peer is the hub the bridge asks it for small video, since it shows none", () => {
