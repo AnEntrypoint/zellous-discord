@@ -78,7 +78,7 @@ async function publish(kind, tags, content, signer = key) {
   await acquireRelayBudget(config, 1);
   const settled = await Promise.race([Promise.allSettled(pool.publish(config.nostrRelays, event)), sleep(10000).then(() => [])]);
   assert.ok(settled.some((entry) => entry.status === "fulfilled"), "no relay accepted a test event");
-  zellousIds.push(event.id);
+  if (kind !== 5) zellousIds.push(event.id);
   return event;
 }
 
@@ -171,7 +171,7 @@ async function cleanup() {
     await rest("DELETE", "/channels/" + CHANNEL + "/messages/" + item.id).catch(() => failures.push(item.id));
   }
   await sleep(10000);
-  for (const id of zellousIds) await publish(5, [["e", id]], "deleted").catch(() => failures.push("zellous " + id.slice(0, 8)));
+  for (const id of [...zellousIds]) await publish(5, [["e", id]], "deleted").catch(() => failures.push("zellous " + id.slice(0, 8)));
   const noticeKey = discordMessageKey(config, "discord-notices");
   for (const notice of (await chat()).filter((event) => event.pubkey === getPublicKey(noticeKey) && event.content.includes(label))) await publish(5, [["e", notice.id]], "deleted", noticeKey).catch(() => failures.push("notice"));
   await sleep(5000);
