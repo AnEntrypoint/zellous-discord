@@ -437,6 +437,7 @@ The bridge is normally the hub of a bridged voice room. Unlike a browser hub it 
 | Full video asked by a viewer | passed to the sender when any viewer of that sender asks, so the sender keeps its resolution |
 | Someone joining while a camera is on | the bridge asks the sender for a keyframe |
 | Shared screen sound | the sender mixes it into their voice, so people in Zellous and in Discord hear it |
+| A peer that sends nothing or never connects while its presence stays fresh | the bridge rebuilds that one connection (silent after 9 s, never connected after 15 s, backing off to once a minute); a muted peer keeps sending and is left alone; zdb_voice_dead_peer_rebuilds_total counts them and npm run z2d:probe proves rejoins on a throwaway server |
 | Nobody in a bridged room | /health says hub idle and states what the bridge does as hub |
 | Discord | audio only: no camera, no screen picture. Sent at the guild's maximum bitrate, stereo, 20 ms |
 | Another browser is the hub | that hub decides; the bridge asks it for small video because it shows none |
