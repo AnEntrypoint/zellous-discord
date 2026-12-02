@@ -117,7 +117,7 @@ test("a cold profile the shared pool misses is found by the second lookup and ne
   const [first, second] = await Promise.all([names.resolve(pubkey), names.resolve(pubkey)]);
   assert.deepEqual([first, second], ["sloppy", "sloppy"]);
   assert.notEqual(first, friendlyGuestName(pubkey));
-  assert.ok(Date.now() - started >= 65);
+  assert.ok(Date.now() - started >= 25);
   assert.equal(asked.length, 1);
   assert.deepEqual(outcomes, ["recovered"]);
 });

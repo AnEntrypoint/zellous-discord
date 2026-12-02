@@ -14,7 +14,7 @@ export type NameMiss = "recovered" | "fallback";
 
 export interface NameOptions {
   retryDelayMs?: number;
-  direct?: (filters: Filter[]) => Promise<Event[]>;
+  direct?: (filters: Filter[], onEvent?: (event: Event) => void) => Promise<Event[]>;
   memoryPath?: string;
   report?: (outcome: NameMiss, pubkey: string) => void;
   waitMs?: number;
@@ -22,6 +22,9 @@ export interface NameOptions {
   missRefreshMs?: number;
   quorumGraceMs?: number;
   repeatWaitMs?: number;
+  firstWaitMs?: number;
+  nameGraceMs?: number;
+  maxPrefetch?: number;
   maxWatched?: number;
   now?: () => number;
 }
@@ -40,6 +43,8 @@ interface Entry extends Known {
 const KIND_METADATA = 0;
 const KIND_APP_DATA = 30078;
 const MEMORY_CAP = 3000;
+const PREFETCH_QUEUE_CAP = 300;
+const VERSIONS_ASKED = 3;
 
 const nameOf = (known: Known): string => pickName(known.nick?.value ?? "", known.profile?.name ?? "", known.profile?.displayName ?? "", known.profile?.username ?? "");
 
@@ -64,6 +69,25 @@ export function pickName(nick: string, profileName: string, displayName: string,
   return nick || profileName || displayName || username;
 }
 
+const SIGHTED_KINDS = new Set([5, 7, 11, 42, 1111, 20042]);
+
+export function sightedAuthor(event: Event): string | null {
+  const tags = event.tags ?? [];
+  if (tags.some((tag) => tag[0] === "t" && tag[1] === "zdb-bridge")) return null;
+  const voice = event.kind === KIND_APP_DATA && String(tags.find((tag) => tag[0] === "d")?.[1] ?? "").startsWith("zellous-voice:");
+  return voice || SIGHTED_KINDS.has(event.kind) ? event.pubkey : null;
+}
+
+export function watchAuthors<T extends NamePool>(pool: T, seen: (pubkey: string) => void): T {
+  return new Proxy(pool, {
+    get(target, property) {
+      if (property === "subscribe") return (id: string, filters: Filter[], onEvent: (event: Event, url?: string) => void, onEose?: (url?: string) => void) => target.subscribe(id, filters, ((event: Event, url?: string) => { const author = sightedAuthor(event); if (author) seen(author); onEvent(event, url); }) as (event: Event) => void, onEose);
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    }
+  });
+}
+
 export class ZellousNames {
   private readonly entries = new Map<string, Entry>();
   private readonly waitMs: number;
@@ -75,6 +99,12 @@ export class ZellousNames {
   private readonly retryDelayMs: number;
   private readonly quorumGraceMs: number;
   private readonly repeatWaitMs: number;
+  private readonly firstWaitMs: number;
+  private readonly nameGraceMs: number;
+  private readonly maxPrefetch: number;
+  private readonly waiting = new Set<string>();
+  private prefetching = 0;
+  private closed = false;
   private readonly missed = new Set<string>();
   private readonly memory = new Map<string, Known>();
 
@@ -82,9 +112,12 @@ export class ZellousNames {
     this.waitMs = options.waitMs ?? 4000;
     this.refreshMs = options.refreshMs ?? 600000;
     this.missRefreshMs = options.missRefreshMs ?? 10000;
-    this.retryDelayMs = options.retryDelayMs ?? 600;
+    this.retryDelayMs = options.retryDelayMs ?? 150;
     this.quorumGraceMs = options.quorumGraceMs ?? 600;
-    this.repeatWaitMs = options.repeatWaitMs ?? 700;
+    this.repeatWaitMs = options.repeatWaitMs ?? 250;
+    this.firstWaitMs = options.firstWaitMs ?? 2200;
+    this.nameGraceMs = options.nameGraceMs ?? 250;
+    this.maxPrefetch = options.maxPrefetch ?? 4;
     this.maxWatched = options.maxWatched ?? 300;
     this.now = options.now ?? Date.now;
     this.nickD = dtag("nick", serverId);
@@ -139,12 +172,31 @@ export class ZellousNames {
     if (!fallback) return "";
     try {
       const entry = this.ensure(pubkey);
-      if (this.missed.has(pubkey) && !nameOf(entry)) await Promise.race([entry.settled, new Promise<void>((resolve) => { setTimeout(resolve, this.repeatWaitMs).unref?.(); })]);
-      else await entry.settled;
+      const limit = nameOf(entry) || this.missed.has(pubkey) ? this.repeatWaitMs : this.firstWaitMs;
+      let timer: NodeJS.Timeout | null = null;
+      await Promise.race([entry.settled, new Promise<void>((resolve) => { timer = setTimeout(resolve, limit); })]).finally(() => { if (timer) clearTimeout(timer); });
     } catch {
       return this.peek(pubkey) ?? fallback;
     }
     return this.peek(pubkey) ?? fallback;
+  }
+
+  prefetch(pubkey: string): void {
+    if (this.closed || this.entries.has(pubkey) || !friendlyGuestName(pubkey)) return;
+    if (this.waiting.size >= PREFETCH_QUEUE_CAP) return;
+    this.waiting.add(pubkey);
+    this.drain();
+  }
+
+  private drain(): void {
+    while (!this.closed && this.prefetching < this.maxPrefetch) {
+      const pubkey = this.waiting.values().next().value as string | undefined;
+      if (pubkey === undefined) return;
+      this.waiting.delete(pubkey);
+      if (this.entries.has(pubkey)) continue;
+      this.prefetching += 1;
+      void this.ensure(pubkey).settled.finally(() => { this.prefetching -= 1; this.drain(); });
+    }
   }
 
   size(): number {
@@ -152,6 +204,8 @@ export class ZellousNames {
   }
 
   close(): void {
+    this.closed = true;
+    this.waiting.clear();
     for (const entry of this.entries.values()) this.pool.unsubscribe?.(entry.subId);    this.entries.clear();
   }
 
@@ -190,21 +244,36 @@ export class ZellousNames {
     const seen = new Set<string>();
     let done = false;
     let grace: NodeJS.Timeout | null = null;
+    let found: NodeJS.Timeout | null = null;
+    let second: Promise<void> | null = null;
+    let secondTimer: NodeJS.Timeout | null = null;
+    const released = () => {
+      if (found) clearTimeout(found);
+      release();
+      setTimeout(() => this.pool.unsubscribe?.(subId), 250).unref?.();
+    };
+    const named = () => { if (!found) found = setTimeout(released, this.nameGraceMs); };
+    const filters: Filter[] = [{ kinds: [KIND_METADATA], authors: [pubkey], limit: VERSIONS_ASKED }, { kinds: [KIND_APP_DATA], authors: [pubkey], "#d": [this.nickD], limit: VERSIONS_ASKED }];
+    let primary = false;
+    const take = (event: Event) => { this.accept(entry, pubkey, event); if (nameOf(entry)) named(); };
+    const ask = (): Promise<void> => {
+      if (secondTimer) clearTimeout(secondTimer);
+      second ??= nameOf(entry) || !this.options.direct ? Promise.resolve() : this.options.direct(filters, take).then((events) => { for (const event of events) take(event); }, () => { entry.fetchedAt = 0; });
+      return second;
+    };
     const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       if (grace) clearTimeout(grace);
-      void this.complete(entry, pubkey, filters).finally(() => {
-        release();
-        setTimeout(() => this.pool.unsubscribe?.(subId), 250).unref?.();
-      });
+      const early = nameOf(entry) !== "" && second === null;
+      void (early ? Promise.resolve() : ask()).then(() => this.complete(entry, pubkey, second !== null && !primary)).finally(released);
     };
-    const filters: Filter[] = [{ kinds: [KIND_METADATA], authors: [pubkey] }, { kinds: [KIND_APP_DATA], authors: [pubkey], "#d": [this.nickD] }];
     const timer = setTimeout(finish, this.waitMs);
     timer.unref?.();
+    if (!nameOf(entry)) { secondTimer = setTimeout(() => { if (!nameOf(entry)) void ask(); }, this.retryDelayMs); secondTimer.unref?.(); }
     const openCount = () => Math.max(1, [...(this.pool.relays?.values() ?? [])].filter((relay) => relay.ws?.readyState === 1).length);
-    this.pool.subscribe(subId, filters, (event) => this.accept(entry, pubkey, event), (url) => {
+    this.pool.subscribe(subId, filters, (event) => { const before = nameOf(entry); take(event); if (!before && nameOf(entry)) primary = true; }, (url) => {
       seen.add(String(url ?? seen.size));
       if (seen.size >= openCount()) finish();
       else if (!grace && !nameOf(entry) && seen.size > openCount() / 2) { grace = setTimeout(() => { if (!nameOf(entry)) finish(); }, this.quorumGraceMs); grace.unref?.(); }
@@ -212,21 +281,16 @@ export class ZellousNames {
     return entry;
   }
 
-  private async complete(entry: Entry, pubkey: string, filters: Filter[]): Promise<void> {
-    if (nameOf(entry)) { this.missed.delete(pubkey); this.remember(pubkey, entry); return; }
-    await new Promise<void>((resolve) => { setTimeout(resolve, this.retryDelayMs); });
-    if (!nameOf(entry) && this.options.direct) {
-      try { for (const event of await this.options.direct(filters)) this.accept(entry, pubkey, event); } catch { entry.fetchedAt = 0; }
-    }
+  private complete(entry: Entry, pubkey: string, asked: boolean): void {
     if (nameOf(entry)) {
       this.missed.delete(pubkey);
       this.remember(pubkey, entry);
-      this.options.report?.("recovered", pubkey);
-    } else {
-      this.missed.add(pubkey);
-      while (this.missed.size > MEMORY_CAP) this.missed.delete(this.missed.values().next().value as string);
-      this.options.report?.("fallback", pubkey);
+      if (asked) this.options.report?.("recovered", pubkey);
+      return;
     }
+    this.missed.add(pubkey);
+    while (this.missed.size > MEMORY_CAP) this.missed.delete(this.missed.values().next().value as string);
+    this.options.report?.("fallback", pubkey);
   }
 
   private accept(entry: Entry, pubkey: string, event: Event): void {
