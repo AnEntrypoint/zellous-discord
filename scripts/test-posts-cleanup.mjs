@@ -19,11 +19,11 @@ export function isTestMessage(message) {
   return isTestPost(message.content) || (String(message.content).trim() === "" && files.length > 0 && files.every((item) => FILE.test(item.filename)));
 }
 
-export function refusals(matches) {
+export function refusals(matches, approved = new Set()) {
   const out = [];
   for (const item of matches) {
     if (!item.marked) out.push(item.side + " " + item.id + " has no test marker");
-    if (!["bridge-owner-key", "bridge-bot-key", "bridge-bot", "bridge-webhook"].includes(item.author)) out.push(item.side + " " + item.id + " was written by " + item.author);
+    if (!approved.has(item.id) && !["bridge-owner-key", "bridge-bot-key", "bridge-bot", "bridge-webhook"].includes(item.author)) out.push(item.side + " " + item.id + " was written by " + item.author);
   }
   return out;
 }
@@ -35,11 +35,18 @@ if (process.argv.includes("--self-test")) {
   const good = { side: "discord", id: "1", marked: true, author: "bridge-webhook" };
   assert.deepEqual(refusals([good]), []);
   for (const bad of [{ author: "human member" }, { author: "witness-identity" }, { author: "unknown identity with other posts" }, { author: "someone else's webhook" }, { marked: false }]) assert.equal(refusals([good, { ...good, ...bad }]).length, 1);
+  const foreign = { ...good, id: "2", author: "human member" };
+  assert.deepEqual(refusals([good, foreign], new Set(["2"])), []);
+  assert.equal(refusals([foreign, { ...foreign, id: "3" }], new Set(["2"])).length, 1);
+  assert.equal(refusals([{ ...foreign, marked: false }], new Set(["2"])).length, 1);
   console.log("TEST_POSTS_CLEANUP_SELF_TEST_PASS");
   process.exit(0);
 }
 
 const apply = process.argv.includes("--apply");
+const approvedAt = process.argv.indexOf("--approved");
+const approved = new Set(approvedAt > 0 ? JSON.parse(readFileSync(process.argv[approvedAt + 1], "utf8")).ids : []);
+assert.ok([...approved].every((id) => /^[0-9a-f]{64}$/.test(id)), "approvals are exact event ids");
 const verify = process.argv.includes("--verify");
 const { SimplePool, verifyEvent } = await import("nostr-tools");
 const { finalizeEvent, getPublicKey } = await import("nostr-tools/pure");
@@ -152,7 +159,8 @@ console.log("TEST_POSTS_KINDS " + JSON.stringify(tally(matches, (item) => item.s
 console.log("TEST_POSTS_DAYS " + JSON.stringify(tally([...zellous.map((event) => new Date(event.created_at * 1000).toISOString()), ...discord.map((message) => message.timestamp)], (at) => at.slice(5, 10))));
 for (const key of Object.keys(tally(matches, (item) => item.side + " " + item.author + " " + kindOf(item)))) { const item = matches.find((entry) => entry.side + " " + entry.author + " " + kindOf(entry) === key); console.log("TEST_POSTS_SAMPLE " + key + " | " + item.content.slice(0, 80)); }
 console.log("TEST_POSTS_NOT_MATCHED " + loose.length + (loose.length ? "\n  " + loose.slice(0, 15).join("\n  ") : ""));
-const refused = refusals(matches);
+const refused = refusals(matches, approved);
+console.log("TEST_POSTS_APPROVED " + matches.filter((item) => approved.has(item.id)).length + " of " + approved.size + " approved ids are among the matches");
 console.log("TEST_POSTS_REFUSALS " + refused.length + (refused.length ? "\n  " + refused.slice(0, 15).join("\n  ") : ""));
 
 const backupPath = join(config.bridgeStateDir, "test-posts-backup.json");
@@ -160,10 +168,24 @@ if (verify) {
   const backup = JSON.parse(readFileSync(backupPath, "utf8"));
   const present = new Set(discordAll.map((message) => message.id));
   const missing = backup.untouched.discord.filter((item) => !present.has(item.id));
+  const seen = new Set(zellousAll.map((event) => event.id));
   const untouched = new Set(backup.untouched.zellous);
+  const lost = backup.untouched.zellous.filter((id) => !seen.has(id));
   const newlyRemoved = [...removedBefore.keys()].filter((id) => untouched.has(id));
-  const targets = new Set(backup.events.map((event) => event.id));
-  console.log("TEST_POSTS_VERIFY remaining zellous=" + zellous.length + " discord=" + discord.length + " untouched discord checked=" + backup.untouched.discord.length + " gone=" + missing.length + " human gone=" + missing.filter((item) => item.human).length + " untouched zellous checked=" + untouched.size + " removed=" + newlyRemoved.length + " targets with a removal on relays=" + [...removedBefore.keys()].filter((id) => targets.has(id)).length + "/" + targets.size);
+  const targets = backup.events.map((event) => event.id);
+  const unremoved = targets.filter((id) => seen.has(id) && !removedBefore.has(id));
+  console.log("TEST_POSTS_VERIFY remaining zellous=" + zellous.length + " discord=" + discord.length + " discord targets present=" + backup.messages.filter((message) => present.has(message.id)).length + "/" + backup.messages.length + " zellous targets without a removal=" + unremoved.length + "/" + targets.length);
+  console.log("TEST_POSTS_UNTOUCHED discord checked=" + backup.untouched.discord.length + " gone=" + missing.length + " human gone=" + missing.filter((item) => item.human).length + " zellous checked=" + untouched.size + " not served=" + lost.length + " newly removed=" + newlyRemoved.length);
+  for (const relay of config.nostrRelays) {
+    const served = new Set();
+    const honoured = new Set();
+    for (let at = 0; at < targets.length; at += 50) {
+      const ids = targets.slice(at, at + 50);
+      for (const event of await pool.querySync([relay], { ids, limit: 100 }, { maxWait: 8000 })) served.add(event.id);
+      for (const removal of await pool.querySync([relay], { kinds: [5], "#e": ids, limit: 500 }, { maxWait: 8000 })) for (const tag of removal.tags) if (tag[0] === "e" && ids.includes(tag[1])) honoured.add(tag[1]);
+    }
+    console.log("TEST_POSTS_RELAY " + relay + " still serves originals=" + served.size + " holds a removal for=" + honoured.size + " serves an original with no removal=" + [...served].filter((id) => !honoured.has(id)).length);
+  }
   process.exit(0);
 }
 if (!apply) {
@@ -182,6 +204,7 @@ for (const message of discord) {
   await sleep(1500);
 }
 console.log("TEST_POSTS_DISCORD removed=" + discordRemoved + " failed=" + discordFailed.length + (discordFailed.length ? " " + discordFailed.join("; ") : ""));
+for (const event of zellous) if (!signers.has(event.pubkey) && approved.has(event.id) && derived.has(event.pubkey)) signers.set(event.pubkey, discordMessageKey(config, derived.get(event.pubkey).id));
 const own = new Map();
 for (const event of zellous) own.set(event.pubkey, [...(own.get(event.pubkey) ?? []), event]);
 for (const [pubkey, events] of own) {
@@ -196,8 +219,11 @@ for (const [pubkey, events] of own) {
   }
 }
 for (const [pubkey, events] of own) {
-  if (signers.has(pubkey) || !events.every((event) => event.content.startsWith("zdb-ui-"))) continue;
-  try { await retireBrowserPosts(pubkey, events.map((event) => event.id)); console.log("TEST_POSTS_BROWSER " + pubkey.slice(0, 8) + " retired " + events.length); } catch (error) { console.log("TEST_POSTS_BROWSER " + pubkey.slice(0, 8) + " not retired " + events.length + ": " + String(error.message).slice(0, 120)); }
+  if (signers.has(pubkey) || !events.every((event) => event.content.startsWith("zdb-ui-") && approved.has(event.id))) continue;
+  for (let at = 0; at < events.length; at += 40) {
+    const ids = events.slice(at, at + 40).map((event) => event.id);
+    try { await retireBrowserPosts(pubkey, ids); console.log("TEST_POSTS_BROWSER " + pubkey.slice(0, 8) + " published a removal for " + ids.length); } catch (error) { console.log("TEST_POSTS_BROWSER " + pubkey.slice(0, 8) + " not retired " + ids.length + ": " + String(error.message).slice(0, 120)); }
+  }
 }
 console.log("TEST_POSTS_APPLIED run --verify after a minute");
 process.exit(0);
