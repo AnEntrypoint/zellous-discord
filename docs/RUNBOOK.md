@@ -411,6 +411,28 @@ Case 2026-12-01 13:04Z to 13:25Z: the owner said they were in Discord voice and 
 
 Hardening added for the cases that could hide a member: the service reconciles the guests roster against the gateway voice state cache every 15 s (joins a human the feed missed, fixes drifted mute and deaf flags, removes a missed leave; each correction is counted as zdb_guests_reconcile_joined, _left and _changed and logged as a warning, so a non-zero count means the update feed lost an event); a voice state whose member is not cached is fetched by REST before the guest is shown, so a bot is never shown as a guest and a name is not lost (zdb_voice_member_fetches); guests also work for stage channels that are bridged. Visibility: /health voiceStates lists every voice-capable channel with id, name, type, mapped, humans, bots, unknown members and each member (id, bot, mute, deaf, memberKnown), the number of voice state updates seen, the time of the last one and the reconcile corrections; /metrics has zdb_voice_humans_seen, zdb_voice_bots_seen, zdb_voice_unknown_members_seen, zdb_voice_state_cache_size, zdb_voice_state_updates, zdb_voice_state_update_age_seconds and per channel zdb_voice_humans_seen_channel_<id> and zdb_voice_bots_seen_channel_<id>. To check by hand: read /health voiceStates, then compare with an independent gateway session (guilds and voice states intents) or ask the user for the channel name.
 
+## 15a. The bridge as Zellous room hub: limits (added 2026-12-02)
+
+The bridge is normally the hub of a bridged voice room. Unlike a browser hub it forwards what it receives without re-encoding. /health `limits` states what that means, and /metrics zdb_voice_hub_* counts it.
+
+| What | Through the bridge hub |
+|---|---|
+| Zellous audio between people | forwarded unchanged, up to the Opus maximum of 510 kbps; the hub advertises 510 so clients do not show a lower ceiling |
+| Room quality policy from the owner or an admin | applied at the source: the bridge's offers carry maxaveragebitrate and a b=AS line, so each sender stays under it |
+| Packet length, DTX and constant bitrate chosen by a listener | not applied: packets are forwarded as sent, 20 ms towards the bridge |
+| Camera and screen share between people | forwarded unchanged, VP8 only; the sender's size, frame rate and bitrate cap are what viewers receive; there is no hub video cap |
+| Another codec chosen by a sender | not possible; the client says so |
+| Low data video asked by a viewer | passed to the sender only while every viewer of that sender asks |
+| Someone joining while a camera is on | the bridge asks the sender for a keyframe |
+| Discord | audio only: no camera, no screen, no screen audio. Sent at the guild's maximum bitrate, stereo, 20 ms |
+| Another browser is the hub | that hub decides; the bridge asks it for small video because it shows none |
+
+/health is local to the bridge host (HEALTH_HOST), so a browser cannot read it; the client learns the audio ceiling from the hub quality in voice presence.
+
+The voice library offers an edited description on every negotiation and the media library accepts only its own offer locally, so the bridge applies its own and sends the edited one. Before 2026-12-02 every renegotiation failed and two Zellous people in a bridged room did not receive each other.
+
+Witness: npm run av:witness (isolated local relay, two to three headless Chromium browsers with a fake camera and microphone; needs chromium; runs with --no-sandbox and loads only its own local page). It never touches the live room.
+
 ## 16. Message fidelity
 
 What a user sees, both directions:
