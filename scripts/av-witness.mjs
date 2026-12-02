@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 
 function judge(result) {
   assert.ok(result.audio.sentKbps >= 170 && result.audio.heardKbps >= 170 && result.audio.toBridgeKbps >= 170, "a chosen 192 kbps did not reach the other person and the bridge through the bridge hub");
+  assert.ok(result.maxPreset.sentKbps >= 400 && result.maxPreset.heardKbps >= 400 && result.maxPreset.toBridgeKbps >= 400, "the Max preset did not reach the other person and the bridge at its bitrate");
+  assert.ok(result.fullQuality === "maintain-resolution", "a viewer asking for Full video did not reach the sender through the bridge hub");
+  assert.ok(result.screenSound.mutedRms < 200 && result.screenSound.sharingRms > 500, "shared screen sound did not reach the bridge while the microphone was muted");
   assert.ok(result.hubClaim.effectiveKbps === 192 && result.hubClaim.hubKbps === 510, "the bridge hub claims a ceiling it does not apply");
   assert.ok(result.camera.width === 1280 && result.camera.frames > 20 && result.camera.kbps > 50 && result.camera.kbps <= 750, "the chosen camera size and cap did not reach the viewer unchanged");
   assert.ok(result.lateViewer.frames > 20, "someone joining after the camera was on saw no picture");
@@ -14,9 +17,9 @@ function judge(result) {
 }
 
 if (process.argv.includes("--self-test")) {
-  const good = { audio: { sentKbps: 192, heardKbps: 190, toBridgeKbps: 192 }, hubClaim: { effectiveKbps: 192, hubKbps: 510 }, camera: { width: 1280, frames: 90, kbps: 580 }, lateViewer: { frames: 60 }, lowData: { oneAsksWidth: 1280, allAskWidth: 426, backWidth: 1280 }, codec: { warned: true, frames: 40 }, screen: { frames: 20 }, policy: { underKbps: 62, limitsKbps: 64, afterKbps: 190 }, limits: { hub: "bridge", videoRelays: 2, discordVideo: false } };
+  const good = { maxPreset: { sentKbps: 505, heardKbps: 500, toBridgeKbps: 500 }, fullQuality: "maintain-resolution", screenSound: { mutedRms: 0, sharingRms: 4000 }, audio: { sentKbps: 192, heardKbps: 190, toBridgeKbps: 192 }, hubClaim: { effectiveKbps: 192, hubKbps: 510 }, camera: { width: 1280, frames: 90, kbps: 580 }, lateViewer: { frames: 60 }, lowData: { oneAsksWidth: 1280, allAskWidth: 426, backWidth: 1280 }, codec: { warned: true, frames: 40 }, screen: { frames: 20 }, policy: { underKbps: 62, limitsKbps: 64, afterKbps: 190 }, limits: { hub: "bridge", videoRelays: 2, discordVideo: false } };
   judge(good);
-  for (const bad of [{ audio: { ...good.audio, heardKbps: 1 } }, { hubClaim: { effectiveKbps: 128, hubKbps: 128 } }, { camera: { ...good.camera, frames: 0 } }, { lateViewer: { frames: 0 } }, { lowData: { ...good.lowData, oneAsksWidth: 426 } }, { lowData: { ...good.lowData, allAskWidth: 1280 } }, { codec: { warned: false, frames: 40 } }, { screen: { frames: 0 } }, { policy: { ...good.policy, underKbps: 190 } }, { limits: { ...good.limits, discordVideo: true } }]) assert.throws(() => judge({ ...good, ...bad }));
+  for (const bad of [{ maxPreset: { sentKbps: 193, heardKbps: 193, toBridgeKbps: 193 } }, { fullQuality: "balanced" }, { screenSound: { mutedRms: 0, sharingRms: 0 } }, { audio: { ...good.audio, heardKbps: 1 } }, { hubClaim: { effectiveKbps: 128, hubKbps: 128 } }, { camera: { ...good.camera, frames: 0 } }, { lateViewer: { frames: 0 } }, { lowData: { ...good.lowData, oneAsksWidth: 426 } }, { lowData: { ...good.lowData, allAskWidth: 1280 } }, { codec: { warned: false, frames: 40 } }, { screen: { frames: 0 } }, { policy: { ...good.policy, underKbps: 190 } }, { limits: { ...good.limits, discordVideo: true } }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("AV_WITNESS_SELF_TEST_PASS");
   process.exit(0);
 }
@@ -32,6 +35,7 @@ const { loadConfigFromEnvFile } = await import("../dist/config.js");
 const { ZellousVoiceBridge } = await import("../dist/voice/zellous.js");
 const { voiceLimits } = await import("../dist/voice/limits.js");
 const { startRig } = await import("./lib/av-rig.mjs");
+const { default: OpusScript } = await import("opusscript");
 useWebSocketImplementation(globalThis.WebSocket);
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -46,7 +50,18 @@ try {
   const config = { ...loadConfigFromEnvFile(), nostrRelays: [rig.relayUrl], bridgeStateDir: mkdtempSync(rig.work + "/state-"), voiceStableHub: true, voiceKeepalive: true, voiceDiag: false };
   const quiet = { info: () => undefined, warn: () => undefined, error: (message) => console.log("AV_BRIDGE_ERROR " + message), child: () => quiet };
   const heard = new Map();
-  bridge = new ZellousVoiceBridge(config, serverId, quiet, (peer, opus) => { heard.set(peer, (heard.get(peer) ?? 0) + opus.length); });
+  const decoders = new Map();
+  const loud = new Map();
+  bridge = new ZellousVoiceBridge(config, serverId, quiet, (peer, opus) => {
+    heard.set(peer, (heard.get(peer) ?? 0) + opus.length);
+    if (!decoders.has(peer)) decoders.set(peer, new OpusScript(48000, 2));
+    const pcm = decoders.get(peer).decode(opus);
+    let sum = 0;
+    for (let at = 0; at + 1 < pcm.length; at += 2) sum += pcm.readInt16LE(at) ** 2;
+    const window = loud.get(peer) ?? [];
+    window.push(Math.sqrt(sum / Math.max(1, pcm.length / 2)));
+    loud.set(peer, window.slice(-250));
+  });
   await bridge.join("av");
   const join = async (name) => { const page = await rig.openPage(); page.key = await page.evaluate("rig.join(" + [rig.relayUrl, serverId, "av", name].map((value) => JSON.stringify(value)).join(",") + ")"); return page; };
   const rate = async (page, field, ms = 8000) => { const first = await page.evaluate("rig.stats()"); await sleep(ms); const second = await page.evaluate("rig.stats()"); return Math.round((second[field] - first[field]) * 8 / (second.at - first.at)); };
@@ -65,6 +80,15 @@ try {
   const toBridgeKbps = Math.round(((heard.get(sender.key) ?? 0) - before) * 8 / (Date.now() - startedAt));
   note("audio", { sentKbps: await rate(sender, "audioOut", 5000), heardKbps, toBridgeKbps });
   const claim = (await sender.evaluate("rig.state()")).quality;
+  await sender.evaluate("rig.voice.setAudioSettings(rig.ww.voiceSettings.VOICE_PRESETS.find((preset) => preset.id === 'max').patch); 1");
+  await sleep(10000);
+  const atMax = heard.get(sender.key) ?? 0;
+  const maxFrom = Date.now();
+  const maxHeard = await rate(viewer, "audioIn", 8000);
+  const maxBridge = Math.round(((heard.get(sender.key) ?? 0) - atMax) * 8 / (Date.now() - maxFrom));
+  note("maxPreset", { sentKbps: await rate(sender, "audioOut", 5000), heardKbps: maxHeard, toBridgeKbps: maxBridge });
+  await set(sender, { bitrateKbps: 192, cbr: false, echoCancellation: false, noiseSuppression: "off", autoGain: false });
+  await sleep(8000);
   note("hubClaim", { effectiveKbps: claim.effectiveKbps, hubKbps: claim.bitrateKbps });
   await set(sender, { cameraResolution: 720, cameraBitrateKbps: 600, cameraFps: 15 });
   await sender.evaluate("rig.voice.setCamera(true)");
@@ -81,6 +105,9 @@ try {
   await set(viewer, { incomingVideo: "auto" });
   await set(late, { incomingVideo: "auto" });
   note("lowData", { oneAsksWidth, allAskWidth, backWidth: await until(async () => { const value = await frames(viewer); return { done: value.width === 1280, value: value.width }; }) });
+  await set(viewer, { incomingVideo: "high" });
+  note("fullQuality", await until(async () => { const value = (await sender.evaluate("rig.stats()")).degradation; return { done: value === "maintain-resolution", value }; }, 20000));
+  await set(viewer, { incomingVideo: "auto" });
   await set(sender, { videoCodec: "VP9" });
   await sleep(6000);
   const warnings = (await sender.evaluate("rig.state()")).warnings;
@@ -91,6 +118,17 @@ try {
   await sender.evaluate("rig.voice.setScreen(true)");
   note("screen", await until(async () => { const value = await frames(viewer); return { done: value.frames > 5, value }; }));
   await sender.evaluate("rig.voice.setScreen(false)");
+  const level = () => { const window = [...(loud.get(sender.key) ?? [])].sort((a, b) => b - a); return Math.round(window[Math.floor(window.length / 10)] ?? 0); };
+  await sender.evaluate("rig.voice.setMuted(true); 1");
+  await sleep(7000);
+  const mutedRms = level();
+  await set(sender, { screenAudio: true });
+  await sender.evaluate("rig.voice.setScreen(true)");
+  await sleep(10000);
+  note("screenSound", { mutedRms, sharingRms: level(), warnings: (await sender.evaluate("rig.state()")).warnings.filter((text) => text.includes("sound")) });
+  await sender.evaluate("rig.voice.setScreen(false)");
+  await sender.evaluate("rig.voice.setMuted(false); 1");
+  await sleep(3000);
   const roomId = bridge.ww.voice.roomId;
   const policy = async (content) => { await Promise.any(pool.publish([rig.relayUrl], finalizeEvent({ kind: 30078, created_at: Math.floor(Date.now() / 1000), tags: [["d", "zellous-voice-quality:" + roomId], ["s", serverId]], content: JSON.stringify(content) }, owner))); };
   await policy({ v: 1, bitrateKbps: 64, stereo: true, fec: true, ts: Date.now() });
