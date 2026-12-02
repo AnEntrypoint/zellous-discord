@@ -11,12 +11,13 @@ import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent } from "nostr-tools/pure";
 import { discordRequestWithToken } from "../dist/discord-rest.js";
 import { hintFromMember, ProfileResolver, profileFromParts } from "../dist/live/profile.js";
-import { bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent } from "../dist/live/source.js";
+import { bridgedMessageEvent, channelRoot, discordProfileEvent } from "../dist/live/source.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { scratchRoot } from "./lib/env.mjs";
 import { playwriter } from "./playwriter.mjs";
 import { probeStep } from "./profile-probe.mjs";
+import { cleanAll, missingRemovals, selfTestCleanup } from "./lib/witness-cleanup.mjs";
 import { assertAttribution } from "./lib/attribution.mjs";
 import { chooseExpectedName, lookupExpectedName } from "./lib/zellous-name.mjs";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
@@ -131,9 +132,8 @@ async function namesStage(config, rest, serverId, root) {
     for (const item of identities) assert.equal(after.filter(function(entry) { return String(entry.content).includes(item.marker); }).length, 1, item.label + ": duplicated in Discord");
     console.log("PROFILE_WITNESS_NAMES_PASS " + lines.join(" ") + " webhookRows=" + String(webhookRows));
   } finally {
-    for (const id of messageIds) await rest("DELETE", "/channels/" + channelId + "/messages/" + id).catch(function() {});
-    const removals = [...setup, ...posts].map(function(event) { return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", event.id]], content: "witness cleanup" }, identities.find(function(item) { return item.pubkey === event.pubkey; }).key); });
-    await publish(config, removals).catch(function() {});
+    const signed = [...posts, ...setup].map(function(event) { return { event, key: identities.find(function(item) { return item.pubkey === event.pubkey; }).key }; });
+    await cleanAll([...messageIds.map(function(id) { return ["discord copy " + id, function() { return removeDiscord(rest, id); }]; }), ["name witness events", function() { return removeAndConfirm(config, signed); }]]);
   }
 }
 
@@ -191,7 +191,12 @@ function selfTest() {
     try { assertCaseShape(label, member, expected, config.discordGuildId); } catch { threw = true; }
     assert.ok(threw, label + " wrong shape did not fail");
   }
-  console.log("PROFILE_WITNESS_SELF_TEST_PASS cases=" + String(cases.length + 1 + CASES.length + wrong.length + nameCases));
+  const fake = standIns("selftest");
+  const memberKeys = roster.map(function(entry) { return entry.user.id; });
+  assert.equal(new Set(fake.map(function(item) { return getPublicKey(item.key); })).size, CASES.length);
+  assert.ok(fake.every(function(item) { return item.expected.name.startsWith("zdbp-") && !memberKeys.some(function(id) { return item.expected.avatarUrl.includes("/avatars/" + id + "/"); }); }), "a stand-in carries a member's name or avatar");
+  assert.ok(!/discordMessageKey\(/.test(main.toString() + namesStage.toString()), "the witness signs as a member again");
+  console.log("PROFILE_WITNESS_SELF_TEST_PASS cases=" + String(cases.length + 1 + CASES.length + wrong.length + nameCases + selfTestCleanup()));
 }
 
 export const CASES = [
@@ -247,39 +252,82 @@ async function publish(config, events) {
   } finally { pool.destroy(); }
 }
 
+export function standIns(run) {
+  return CASES.map(function(item, index) {
+    const key = generateSecretKey();
+    return { label: item.label, key, expected: { name: "zdbp-" + run + "-" + String(index), avatarUrl: "https://cdn.discordapp.com/embed/avatars/" + String(index % 6) + ".png" } };
+  });
+}
+
+async function removeAndConfirm(config, signed) {
+  const removals = signed.map(function(item) { return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", item.event.id]], content: "witness cleanup" }, item.key); });
+  const posted = signed.map(function(item) { return item.event; });
+  assert.ok(await publish(config, removals) > 0, "no relay accepted the removals");
+  let missing = posted.map(function(event) { return event.id; });
+  for (let attempt = 0; attempt < 6 && missing.length > 0; attempt += 1) {
+    await sleep(2000);
+    const pool = new SimplePool();
+    try { missing = missingRemovals(posted, await pool.querySync(config.nostrRelays, { kinds: [5], "#e": posted.map(function(event) { return event.id; }), limit: 100 }, { maxWait: 8000 })); } finally { pool.destroy(); }
+  }
+  assert.equal(missing.length, 0, "removals not on any relay for " + missing.map(function(id) { return id.slice(0, 8); }).join(","));
+}
+
+async function removeDiscord(rest, id) {
+  await rest("DELETE", "/channels/" + channelId + "/messages/" + id);
+}
+
+async function confirmMirrorRemoved(config, mirrored) {
+  let left = mirrored.map(function(event) { return event.id; });
+  assert.ok(left.length > 0, "the Zellous copy of the bot message was never seen, so its removal cannot be checked");
+  for (let attempt = 0; attempt < 15 && left.length > 0; attempt += 1) {
+    await sleep(2000);
+    const pool = new SimplePool();
+    try { left = missingRemovals(mirrored, await pool.querySync(config.nostrRelays, { kinds: [5], "#e": mirrored.map(function(event) { return event.id; }), limit: 50 }, { maxWait: 8000 })); } finally { pool.destroy(); }
+  }
+  assert.equal(left.length, 0, "the Zellous copy of the bot message was not removed: " + left.join(",").slice(0, 80));
+}
+
 async function main() {
   const config = loadConfigFromEnvFile();
   const rest = createDiscordRequest(config);
   const serverId = resolveServerId(config, ownerHex(config));
   const root = channelRoot(serverId, channelId);
   const cases = [];
-  const created = await rest("POST", "/channels/" + channelId + "/messages", { content: "zdb-profile-" + randomUUID(), allowed_mentions: { parse: [] } });
-  const botMarker = created.content;
-  const botMember = await rest("GET", "/guilds/" + config.discordGuildId + "/members/" + String(created.author.id));
-  cases.push({ label: "bot", marker: botMarker, expected: expectedProfile(config, String(created.author.id), botMember) });
   const members = await rest("GET", "/guilds/" + config.discordGuildId + "/members?limit=1000");
   const resolver = new ProfileResolver(config, async function(userId) { return await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId + "/members/" + userId); });
   const picked = pickMembers(members);
-  const keys = [];
-  const events = [];
+  const resolved = [];
   for (const item of CASES) {
     const member = picked[item.label];
     if (!member) { console.log("PROFILE_WITNESS_NOTE case " + item.label + " has no member in this guild"); continue; }
     const userId = String(member.user.id);
     const expected = expectedProfile(config, userId, member);
     assertCaseShape(item.label, member, expected, config.discordGuildId);
-    const resolved = await resolver.resolve(userId, { username: member.user.username, globalName: member.user.global_name, userAvatar: member.user.avatar, memberKnown: false });
-    assert.deepEqual(resolved, expected, item.label + ": the production profile resolver disagrees with Discord REST");
-    const marker = "zdb-profile-" + randomUUID();
-    const key = discordMessageKey(config, userId);
-    keys.push(key);
-    events.push(discordProfileEvent(key, expected.name, expected.avatarUrl), bridgedMessageEvent(key, root, marker, expected.name, expected.avatarUrl));
-    cases.push({ label: item.label, marker, expected, userId, rest: { nick: Boolean(member.nick), guildAvatar: Boolean(member.avatar), globalName: Boolean(member.user.global_name), userAvatar: Boolean(member.user.avatar) } });
+    assert.deepEqual(await resolver.resolve(userId, { username: member.user.username, globalName: member.user.global_name, userAvatar: member.user.avatar, memberKnown: false }), expected, item.label + ": the production profile resolver disagrees with Discord REST");
+    resolved.push(item.label);
   }
-  for (const required of ["nickname-and-guild-avatar", "no-nickname-no-guild-avatar"]) assert.ok(cases.some(function(item) { return item.label === required; }), "no member for the required case " + required);
-  assert.ok(await publish(config, events) > 0, "no relay accepted the member witness events");
+  for (const required of ["nickname-and-guild-avatar", "no-nickname-no-guild-avatar"]) assert.ok(resolved.includes(required), "no member for the required case " + required);
+  console.log("PROFILE_WITNESS_RESOLVER_PASS cases=" + String(resolved.length) + " readOnly=true");
+  const posts = [];
+  const events = [];
+  for (const item of standIns(randomUUID().slice(0, 8))) {
+    const marker = "zdb-profile-" + randomUUID();
+    const post = bridgedMessageEvent(item.key, root, marker, item.expected.name, item.expected.avatarUrl);
+    events.push(discordProfileEvent(item.key, item.expected.name, item.expected.avatarUrl), post);
+    posts.push({ event: post, key: item.key });
+    cases.push({ label: item.label, marker, expected: item.expected });
+  }
+  const botMarker = "zdb-profile-" + randomUUID();
+  let created = null;
+  let namesFailure = null;
+  let mirrored = [];
   try {
+    created = await rest("POST", "/channels/" + channelId + "/messages", { content: botMarker, allowed_mentions: { parse: [] } });
+    const botMember = await rest("GET", "/guilds/" + config.discordGuildId + "/members/" + String(created.author.id));
+    cases.unshift({ label: "bot", marker: botMarker, expected: expectedProfile(config, String(created.author.id), botMember) });
+    assert.ok(await publish(config, events) > 0, "no relay accepted the witness events");
     await sleep(8000);
+    mirrored = await relayEvents(config, root, botMarker);
     const joinStep = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const open = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')==='warez-and-wonders'});if(!a)return 'missing channel';a.click();return 'clicked'})()";
     const result = await playwriter(["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", joinStep, "wait=6000", open, "wait=9000"].join(nl), ["wait=500", ...cases.map(function(item) { return probeStep(item.marker); })].join(nl));
@@ -287,22 +335,27 @@ async function main() {
     const failures = [];
     const evidence = [];
     cases.forEach(function(item, index) {
-      try { assertProfileRow(rows[index], item.expected, item.marker); console.log("PROFILE_WITNESS_CASE_PASS " + item.label + " name=" + item.expected.name + " avatar=" + item.expected.avatarUrl); evidence.push({ label: item.label, discordUserId: item.userId, restFields: item.rest, expectedName: item.expected.name, expectedAvatar: item.expected.avatarUrl, domRowText: String(rows[index].text).slice(0, 160), domAvatarMatched: rows[index].images.includes(item.expected.avatarUrl), productionResolverMatched: true, eventMarker: item.marker }); }
+      try { assertProfileRow(rows[index], item.expected, item.marker); console.log("PROFILE_WITNESS_CASE_PASS " + item.label + " identity=" + (item.label === "bot" ? "bridge-bot" : "throwaway")); evidence.push({ label: item.label, expectedName: item.expected.name, expectedAvatar: item.expected.avatarUrl, domRowText: String(rows[index].text).slice(0, 160), domAvatarMatched: rows[index].images.includes(item.expected.avatarUrl), eventMarker: item.marker }); }
       catch (error) { failures.push(item.label + ": " + error.message + " row=" + JSON.stringify(rows[index])); }
     });
     assert.equal(findSecretPattern(JSON.stringify({ cases, rows })), null, "secret value in output");
     assert.equal(failures.length, 0, failures.join(" || "));
     const evidencePath = join(scratchRoot(), "zellous-discord", "profile-witness-evidence.json");
     mkdirSync(dirname(evidencePath), { recursive: true });
-    writeFileSync(evidencePath, JSON.stringify({ at: new Date().toISOString(), guildId: config.discordGuildId, pin: LIVE_WIREWEAVE_PIN, cases: evidence }, null, 2), { mode: 0o600 });
+    writeFileSync(evidencePath, JSON.stringify({ at: new Date().toISOString(), guildId: config.discordGuildId, pin: LIVE_WIREWEAVE_PIN, resolverCases: resolved, cases: evidence }, null, 2), { mode: 0o600 });
     console.log("PROFILE_WITNESS_EVIDENCE " + evidencePath + " cases=" + String(evidence.length));
     await namesStage(config, rest, serverId, root);
-    console.log("PROFILE_WITNESS_PASS cases=" + String(cases.length));
+  } catch (error) {
+    namesFailure = error;
+    console.error("PROFILE_WITNESS_FAILED " + error.message);
+    throw error;
   } finally {
-    await rest("DELETE", "/channels/" + channelId + "/messages/" + created.id).catch(function() {});
-    const deletions = events.filter(function(event) { return event.kind === 42; }).map(function(event, index) { return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", event.id]], content: "witness cleanup" }, keys[index]); });
-    if (deletions.length) await publish(config, deletions).catch(function() {});
+    const steps = [["throwaway posts", function() { return removeAndConfirm(config, posts); }]];
+    if (created) steps.push(["bot message", async function() { await removeDiscord(rest, created.id); await confirmMirrorRemoved(config, mirrored); }]);
+    await cleanAll(steps);
+    if (!namesFailure) console.log("PROFILE_WITNESS_CLEAN removed=" + String(posts.length + (created ? 1 : 0)));
   }
+  console.log("PROFILE_WITNESS_PASS cases=" + String(cases.length));
 }
 
 if (process.argv.includes("--self-test")) selfTest();
