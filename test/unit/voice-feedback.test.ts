@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chimePcm, FAILURE_NOTICE, RECOVERY_NOTICE, VoiceFeedback, type ChannelVoiceState } from "../../src/voice/feedback.js";
 import { Welcome, WELCOME_TEXT } from "../../src/live/welcome.js";
+import { quietPin } from "../../src/live/render.js";
 import { customStatusText } from "../../src/mappers.js";
 import { AudioSettings } from "../../src/voice/audio-settings.js";
 
@@ -79,6 +80,12 @@ test("the welcome message is posted and pinned once per channel, and a failed pi
     assert.equal(statSync(path).mode & 0o777, 0o600);
     assert.ok(WELCOME_TEXT.length <= 2000 && WELCOME_TEXT.includes("/sb help") && WELCOME_TEXT.includes("Not carried"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a pin the bridge bot makes on a message that never crossed stays on Discord", () => {
+  assert.equal(quietPin("1", "1", false), true);
+  assert.equal(quietPin("1", "1", true), false);
+  assert.equal(quietPin("2", "1", false), false);
 });
 
 test("a Discord custom status becomes the presence text", () => {
