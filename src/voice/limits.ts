@@ -23,7 +23,7 @@ export interface LimitsInput {
   stereoToZellous: boolean;
   frameMs: number;
   room: string | null;
-  hub: "bridge" | "other" | "none";
+  hub: "bridge" | "other" | "none" | "idle";
   otherHubAudio: { bitrateKbps: number | null; stereo: boolean | null; source: string | null } | null;
   policy: { bitrateKbps: number; stereo: boolean; fec: boolean } | null;
   forwarding: { videoSources: number; videoRelays: number; keyframeRequests: number; lowRequests: number } | null;
@@ -32,7 +32,7 @@ export interface LimitsInput {
 const kbps = (bits: number | null): number | null => (bits ? Math.round(bits / 1000) : null);
 
 export function voiceLimits(input: LimitsInput): Record<string, unknown> {
-  const bridgeHub = input.hub === "bridge";
+  const bridgeHub = input.hub === "bridge" || input.hub === "idle";
   const hubAudio = bridgeHub
     ? { forwarding: "unchanged", maxBitrateKbps: input.policy ? input.policy.bitrateKbps : OPUS_MAX_KBPS, stereo: input.policy ? input.policy.stereo : true, source: input.policy ? "room-policy" : "pass-through", listenerPacketSettingsApply: false, packetMs: input.frameMs }
     : (input.hub === "other" && input.otherHubAudio ? { forwarding: "re-encoded-by-that-hub", maxBitrateKbps: input.otherHubAudio.bitrateKbps, stereo: input.otherHubAudio.stereo, source: input.otherHubAudio.source, listenerPacketSettingsApply: null, packetMs: null } : null);
@@ -52,9 +52,9 @@ export function voiceLimits(input: LimitsInput): Record<string, unknown> {
       packetMs: input.frameMs,
       video: false,
       screenShare: false,
-      screenShareAudio: false
+      screenShareAudio: "mixed-into-the-sender-voice"
     },
-    zellousRoom: { room: input.room, hub: input.hub, acceptsFromZellousMaxKbps: input.policy && bridgeHub ? input.policy.bitrateKbps : OPUS_MAX_KBPS, audio: hubAudio, camera: picture, screenShare: { ...picture, audio: false } },
+    zellousRoom: { room: input.room, hub: input.hub, acceptsFromZellousMaxKbps: input.policy && bridgeHub ? input.policy.bitrateKbps : OPUS_MAX_KBPS, audio: hubAudio, camera: picture, screenShare: { ...picture, audio: "mixed-into-the-sender-voice" } },
     forwarding: input.forwarding
   };
 }

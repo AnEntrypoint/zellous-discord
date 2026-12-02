@@ -144,12 +144,12 @@ export class ZellousVoiceBridge {
     ];
   }
 
-  hubView(): { room: string | null; hub: "bridge" | "other" | "none"; otherHubAudio: { bitrateKbps: number | null; stereo: boolean | null; source: string | null } | null; policy: { bitrateKbps: number; stereo: boolean; fec: boolean } | null; forwarding: ForwardingState | null } {
+  hubView(): { room: string | null; hub: "bridge" | "other" | "none" | "idle"; otherHubAudio: { bitrateKbps: number | null; stereo: boolean | null; source: string | null } | null; policy: { bitrateKbps: number; stereo: boolean; fec: boolean } | null; forwarding: ForwardingState | null } {
     const voice = this.ww?.voice;
     const hub = voice?.sfu?.hub ?? null;
-    const mine = !hub || hub === voiceBridgePubkey(this.config);
-    const seen = hub && !mine ? voice?.sfu?.seen?.get?.(hub)?.quality : null;
-    return { room: this.channel, hub: !this.channel || !hub ? (this.channel ? "none" : "bridge") : (mine ? "bridge" : "other"), otherHubAudio: seen ? { bitrateKbps: seen.bitrateKbps ?? null, stereo: seen.stereo ?? null, source: seen.source ?? null } : null, policy: voice?._roomPolicy ?? null, forwarding: this.forwarding?.state() ?? null };
+    const mine = hub === voiceBridgePubkey(this.config);
+    const seen = this.channel && hub && !mine ? voice?.sfu?.seen?.get?.(hub)?.quality : null;
+    return { room: this.channel, hub: !this.channel ? "idle" : (!hub ? "none" : (mine ? "bridge" : "other")), otherHubAudio: seen ? { bitrateKbps: seen.bitrateKbps ?? null, stereo: seen.stereo ?? null, source: seen.source ?? null } : null, policy: voice?._roomPolicy ?? null, forwarding: this.forwarding?.state() ?? null };
   }
   private keepalive = 0;
 

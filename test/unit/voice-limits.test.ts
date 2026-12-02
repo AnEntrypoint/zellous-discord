@@ -12,7 +12,8 @@ test("the bridge states what it forwards as hub and that Discord gets no picture
   assert.equal(view.discord.video, false);
   assert.equal(view.zellousRoom.audio?.maxBitrateKbps, 510);
   assert.equal(view.zellousRoom.camera.reencoded, false);
-  assert.equal(view.zellousRoom.screenShare.audio, false);
+  assert.equal(view.zellousRoom.screenShare.audio, "mixed-into-the-sender-voice");
+  assert.equal((voiceLimits({ ...base, room: null, hub: "idle" }) as unknown as View).zellousRoom.camera.forwarded, true);
 });
 
 test("a room policy caps what the bridge accepts, and another hub's limits are not guessed", () => {
