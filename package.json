@@ -110,6 +110,7 @@
     "welcome:witness": "node scripts/welcome-witness.mjs",
     "name:witness": "node scripts/name-witness.mjs",
     "name:speed": "node scripts/name-speed-probe.mjs",
+    "test-posts:cleanup": "npm run build && node scripts/test-posts-cleanup.mjs",
     "thread:witness": "node scripts/thread-witness.mjs",
     "dogfood": "node scripts/dogfood.mjs",
     "catchup:witness": "node scripts/restart-gap-witness.mjs",

@@ -16,6 +16,7 @@ import { channelHash } from "../dist/nostr.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
+import { retireBrowserPosts } from "./lib/ui-retire.mjs";
 import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
 const nl = String.fromCharCode(10);
@@ -221,6 +222,15 @@ async function main() {
   assert.equal(findSecretPattern(output), null, "secret value in output");
   writeFileSync(join(dir, "ui-marker-result.json"), output, { mode: 0o600 });
   for (const item of reflected) await discordRequest("DELETE", "/channels/" + item.channelId + "/messages/" + item.discordMessageId).catch(function() {});
+  const posted = reflected.map(function(item) { return item.uiEventId; });
+  await retireBrowserPosts(reflected[0].uiPubkey, posted);
+  let removals = [];
+  for (let attempt = 0; attempt < 8 && !posted.every(function(id) { return removals.some(function(event) { return event.tags.some(function(tag) { return tag[0] === "e" && tag[1] === id; }); }); }); attempt += 1) {
+    await sleep(1500);
+    const pool = new SimplePool();
+    try { removals = await pool.querySync(config.nostrRelays, { kinds: [5], authors: [reflected[0].uiPubkey], "#e": posted }, { maxWait: 8000 }); } finally { pool.destroy(); }
+  }
+  assert.ok(posted.every(function(id) { return removals.some(function(event) { return event.tags.some(function(tag) { return tag[0] === "e" && tag[1] === id; }); }); }), "a test post was left in Zellous");
   console.log("UI_REFLECTION_PASS inference=" + String(reflected[0].channelId) + " warez=" + String(reflected[1].channelId) + " sendPath=live-zellous-ui roots=" + String(reflected.length) + " wrongChannel=0 unknownRootPosts=0 duplicates=0 channelCount=" + String(after.length));
 }
 
