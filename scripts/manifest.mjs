@@ -43,6 +43,7 @@ const entries = [
   { name: "publish:probe",windows: ["a"] },
   { name: "chaos:probe", args: ["--self-test"], windows: ["offline"] },
   { name: "chaos:probe",windows: ["chaos"], live: true },
+  { name: "z2d:probe",windows: ["chaos"], live: true },
   { name: "watchdog", args: ["--self-test"], windows: ["offline"] },
   { name: "watchdog:probe",windows: ["a"] },
   { name: "alert-issues", args: ["--self-test"], windows: ["offline"] },
