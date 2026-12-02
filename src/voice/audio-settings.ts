@@ -43,6 +43,7 @@ export const AUDIO_SETTINGS: SettingDef[] = [
   { key: "agcMaxGain", type: "float", default: 3, min: 1, max: 16, unit: "x", group: "makeup", description: "largest makeup gain" },
   { key: "radioGain", type: "float", default: 1, min: 0, max: 4, unit: "x", group: "radio", description: "bridge side multiplier on the radio volume the owner signed" },
   { key: "radioResampler", type: "enum", default: "swr", values: ["swr", "soxr"], unit: "", group: "radio", description: "ffmpeg resampler for radio audio, soxr is the higher quality one" },
+  { key: "joinChime", type: "bool", default: false, unit: "", group: "soundboard", description: "short two note chime into the bridged voice channel when someone joins or leaves" },
   { key: "clipGain", type: "float", default: 1, min: 0, max: 4, unit: "x", group: "soundboard", description: "bridge side multiplier on the volume of every /sb clip" },
   { key: "clipMaxMs", type: "int", default: 15000, min: 1000, max: 120000, unit: "ms", group: "soundboard", description: "longest /sb clip decoded" },
   { key: "clipMaxBytes", type: "int", default: 1048576, min: 65536, max: 16777216, unit: "bytes", group: "soundboard", description: "largest /sb clip blob fetched" }

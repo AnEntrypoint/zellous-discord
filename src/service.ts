@@ -43,6 +43,8 @@ import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
 import { RadioCommand } from "./radio/command.js";
+import { chimePcm, VoiceFeedback } from "./voice/feedback.js";
+import { Welcome } from "./live/welcome.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
 import type { Config } from "./config.js";
@@ -78,6 +80,8 @@ export class BridgeService {
   private bitrateTimer: NodeJS.Timeout | null = null;
   private sbPlayer: ClipPlayer | null = null;
   private sbRegistration: SbRegistration | null = null;
+  private feedback: VoiceFeedback | null = null;
+  private feedbackTimer: NodeJS.Timeout | null = null;
   private stopping = false;
   private readonly alerts = new AlertEngine();
   private alertTimer: NodeJS.Timeout | null = null;
@@ -143,6 +147,7 @@ export class BridgeService {
       this.enforcer = new SoundEnforcer(this.zellous.pool as never, serverId, radioRooms, board, this.radio.roleView(), (pubkey, ms) => this.voice?.silenceZellousPeer(pubkey, ms), this.logger.child("sound"), voiceBridgePubkey(config));
       this.enforcer.start();
       this.startGuests(config, serverId, mapping);
+      this.startComforts(config, mapping);
       if (config.sbCommands && this.discord instanceof DiscordAdapter) {
         this.sbPlayer = new ClipPlayer(this.voice!.clipSink());
         this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config) });
@@ -185,6 +190,8 @@ export class BridgeService {
     if (this.bitrateTimer) { clearInterval(this.bitrateTimer); this.bitrateTimer = null; }
     if (this.guestReconcileTimer) { clearInterval(this.guestReconcileTimer); this.guestReconcileTimer = null; }
     this.forum?.stop();
+    if (this.feedbackTimer) { clearInterval(this.feedbackTimer); this.feedbackTimer = null; }
+    await step("voice feedback", this.feedback ? () => this.feedback!.close() : null);
     await this.radio?.stop();
     this.sbPlayer?.stop();
     this.enforcer?.stop();
@@ -223,6 +230,7 @@ export class BridgeService {
       ...(this.voice ? this.voice.metricSamples() : []),
       ...(this.radio ? this.radio.samples() : []),
       ...(this.sb ? this.sb.samples() : []),
+      ...(this.feedback ? this.feedback.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
       ...(this.audio ? this.audio.samples() : []),
@@ -285,6 +293,28 @@ export class BridgeService {
     this.bitrateTimer = setInterval(() => { void refresh(); }, 300000);
     this.bitrateTimer.unref();
     setInterval(choose, 10000).unref();
+  }
+
+  private startComforts(config: Config, mapping: MappingStore): void {
+    if (!(this.discord instanceof DiscordAdapter) || !this.voice || process.env.ZDBRIDGE_PROBE === "1" || process.env.ZDBRIDGE_MOCK === "1") return;
+    const discord = this.discord;
+    const voice = this.voice;
+    const log = this.logger!.child("comforts");
+    const chime = new ClipPlayer(voice.clipSink(), "chime");
+    this.feedback = new VoiceFeedback({ setStatus: (channelId, status) => discord.setVoiceStatus(channelId, status), notify: async (channelId, text) => { await discord.postNotice(channelId, text); }, chime: (kind) => { void chime.play(chimePcm(kind)); } }, { status: config.voiceStatus, notices: config.voiceNotices, chime: () => this.audio?.bool("joinChime") === true }, (message) => log.warn("voice feedback failed", { message: message.slice(0, 160) }));
+    const feedback = this.feedback;
+    this.feedbackTimer = setInterval(() => { void feedback.tick(voice.channelStates()); }, 5000);
+    this.feedbackTimer.unref();
+    if (!config.welcome) return;
+    const welcome = new Welcome(join(config.bridgeStateDir, "welcome.json"), { post: (channelId, text) => discord.postNotice(channelId, text), pin: (channelId, messageId) => discord.pinOwn(channelId, messageId) }, (message, channelId) => log.warn("welcome message not pinned", { channelId, message: message.slice(0, 160) }));
+    const timer = setTimeout(() => { void (async () => {
+      for (const room of mapping.allRooms()) {
+        if (this.stopping) return;
+        if ((room.type === "text" || room.type === "announcement") && /^[0-9]{17,20}$/.test(String(room.discordId ?? "")) && await welcome.ensure(String(room.discordId))) await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+      log.info("welcome messages checked", { posted: welcome.posted });
+    })(); }, 60000);
+    timer.unref();
   }
 
   private startGuests(config: Config, serverId: string, mapping: MappingStore): void {

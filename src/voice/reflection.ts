@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import type { ChannelVoiceState } from "./feedback.js";
 import { join } from "node:path";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
@@ -422,6 +423,18 @@ export class VoiceReflection {
 
   invalidIdentityCount(): number {
     return this.discordPool.invalidIdentityCount();
+  }
+
+  channelStates(): ChannelVoiceState[] {
+    const sessions = new Map(this.discordPool.boundIdentities().map((session) => [session.channelId, session.connection]));
+    const broken = this.activity().state === "broken";
+    const channels = new Set([...this.discordHumans.keys(), ...sessions.keys()]);
+    return [...channels].map((channelId) => {
+      const humans = [...(this.discordHumans.get(channelId) ?? [])];
+      const discordHumans = humans.filter((id) => /^[0-9]{17,20}$/.test(id)).length;
+      const connection = sessions.get(channelId);
+      return { channelId, discordHumans, zellousListeners: humans.length - discordHumans, joined: connection === "ready", healthy: connection === "ready" && !(broken && this.bridgeChannelId === channelId) };
+    });
   }
 
   sessions(): Array<{ identity: string; botUserId: string; channelId: string; humanCount: number; discordHumanCount: number; zellousHumanCount: number; connection: string; reconnects: number }> {

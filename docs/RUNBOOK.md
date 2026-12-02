@@ -395,6 +395,7 @@ Owner direction: maximise audio quality and let users tweak any audio parameter.
 | agcMaxGain | AUDIO_AGC_MAX_GAIN | 3 | 1 to 16 x | makeup | largest makeup gain |
 | radioGain | AUDIO_RADIO_GAIN | 1 | 0 to 4 x | radio | bridge side multiplier on the radio volume the owner signed |
 | radioResampler | AUDIO_RADIO_RESAMPLER | swr | swr, soxr | radio | ffmpeg resampler for radio audio, soxr is the higher quality one |
+| joinChime | AUDIO_JOIN_CHIME | false | true or false | soundboard | short two note chime into the bridged voice channel when someone joins or leaves |
 | clipGain | AUDIO_CLIP_GAIN | 1 | 0 to 4 x | soundboard | bridge side multiplier on the volume of every /sb clip |
 | clipMaxMs | AUDIO_CLIP_MAX_MS | 15000 | 1000 to 120000 ms | soundboard | longest /sb clip decoded |
 | clipMaxBytes | AUDIO_CLIP_MAX_BYTES | 1048576 | 65536 to 16777216 bytes | soundboard | largest /sb clip blob fetched |
@@ -434,3 +435,16 @@ What a user sees, both directions:
 | Zellous author with no profile | "Zellous guest xxxx"; a Discord guest with no avatar gets the Discord default avatar |
 
 The pairing of the two copies of each message is kept in data/message-links.json (mode 600, newest 5000, in the backup). Messages bridged before it existed have no pairing, so editing, deleting, replying or reacting to them does not cross. After a restart the stored Zellous messages replayed by the relays are handled in their own queue, so a new message is not held behind their name lookups; the log line "zellous message backlog handled" gives the count and time. Mentions have their own witness, npm run mentions:witness, which mentions only bot members so nobody is notified. The member list is read over REST (needs the server members intent), cached for 5 minutes. Witness: npm run fidelity:witness posts labelled messages in one bridged channel, checks each row above on the relays and Discord, and removes them.
+
+## 17. Voice and presence feedback
+
+| What a user sees | Behaviour | Setting |
+|---|---|---|
+| Voice channel status "Bridged to Zellous, N listeners" | set while a pool bot is connected there, N counts the Zellous people in the matching room, updated at most every 15 s, cleared when the bot leaves and on a clean stop | BRIDGE_VOICE_STATUS, default true |
+| A short notice in the voice channel chat | after 15 s without a working bridge while a Discord person is there, once; a recovery line 5 s after it works again; at most one failure line per 5 minutes per channel; neither crosses to Zellous | BRIDGE_VOICE_NOTICES, default true |
+| Join and leave chime | two soft notes into both sides of the bridged room | AUDIO_JOIN_CHIME or /audio-settings joinChime, default false |
+| Bot status "Watching Zellous, /sb help" | set at login and kept across reconnects | none |
+| Discord custom status | shown as the Zellous presence text (60 characters, unicode emoji kept) of that person's bridged identity, only for people who have already written or reacted across the bridge; the bridge's own Zellous presence is no longer overwritten by member presence changes | none |
+| Welcome message | one pinned message per bridged text channel explaining what crosses, what does not, /sb and /radio; recorded in data/welcome.json so it is never posted twice, even if someone deletes it; posted 60 s after start, one channel every 3 s | BRIDGE_WELCOME, default false: switching it on writes a permanent pinned message into every bridged text channel |
+
+Metrics zdb_voice_feedback_*. Witness: npm run comforts:witness checks the bot status as Discord reports it, sets and clears a labelled voice channel status (confirmed in the audit log), posts a labelled failure and recovery notice and a labelled welcome into one channel each through the same code, and removes them. It plays nothing. A real voice failure and a person's custom status changing are not produced by it.

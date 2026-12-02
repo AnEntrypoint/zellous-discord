@@ -59,6 +59,7 @@ const entries = [
   { name: "radio:probe", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:witness", windows: ["offline"] },
   { name: "sb:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "comforts:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "sb-commands:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "sb:witness", windows: ["offline"] },
   { name: "sound:witness", args: ["--self-test"], windows: ["offline"] },

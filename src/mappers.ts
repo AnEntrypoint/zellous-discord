@@ -351,13 +351,20 @@ export function mapNostrPresenceToPresence(event: Record<string, unknown>): Pres
   };
 }
 
-export function mapDiscordPresenceToPresence(userId: string, status: string, voiceChannelId: string | null, muted: boolean, deafened: boolean): PresenceRecord {
+export function customStatusText(activities: ReadonlyArray<{ type?: number; state?: string | null; emoji?: { id?: string | null; name?: string | null } | null }> | undefined): string {
+  const custom = activities?.find((activity) => activity.type === 4);
+  if (!custom) return "";
+  const emoji = custom.emoji && !custom.emoji.id ? custom.emoji.name ?? "" : "";
+  return [emoji, custom.state ?? ""].filter(Boolean).join(" ").trim().slice(0, 60);
+}
+
+export function mapDiscordPresenceToPresence(userId: string, status: string, voiceChannelId: string | null, muted: boolean, deafened: boolean, custom: string = ""): PresenceRecord {
   const wireweaveStatuses = ["online", "idle", "dnd", "invisible"];
   const mapped = status === "offline" ? "invisible" : status;
   return {
     userId,
     status: (wireweaveStatuses.includes(mapped) ? mapped : "online") as PresenceRecord["status"],
-    custom: "",
+    custom,
     until: 0,
     voiceChannelId,
     muted,
