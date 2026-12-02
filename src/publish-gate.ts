@@ -49,6 +49,12 @@ export function replaceableKey(event: Event): string | null {
   return null;
 }
 
+export function isVoiceSignal(event: Event): boolean {
+  if (event.kind !== 30078) return false;
+  const d = String(event.tags.find((tag) => tag[0] === "d")?.[1] ?? "");
+  return d.startsWith("zellous-rtc:") || d.startsWith("zellous-voice:");
+}
+
 export class PublishGate {
   private options: GateOptions;
   private shared: SharedBudget | null = null;
@@ -100,6 +106,7 @@ export class PublishGate {
 
   private dropOldest(): void {
     let index = this.queue.findIndex((entry) => isEphemeral(entry.event.kind));
+    if (index < 0) index = this.queue.findIndex((entry) => !isVoiceSignal(entry.event));
     if (index < 0) index = 0;
     const [dropped] = this.queue.splice(index, 1);
     this.droppedOverflow += 1;
@@ -108,7 +115,8 @@ export class PublishGate {
 
   submit(event: Event, send: (event: Event) => unknown): boolean {
     this.refill();
-    if (this.queue.length === 0 && this.canSend()) {
+    const urgent = isVoiceSignal(event);
+    if ((this.queue.length === 0 || (urgent && !this.queue.some((entry) => isVoiceSignal(entry.event)))) && this.canSend()) {
       this.took();
       this.sent += 1;
       send(event);
@@ -125,7 +133,8 @@ export class PublishGate {
         return true;
       }
     }
-    this.queue.push({ event, send, queuedAt: this.options.now(), key });
+    const behind = urgent ? this.queue.findIndex((entry) => !isVoiceSignal(entry.event)) : -1;
+    this.queue.splice(behind < 0 ? this.queue.length : behind, 0, { event, send, queuedAt: this.options.now(), key });
     this.queued += 1;
     while (this.queue.length > this.options.maxQueue) this.dropOldest();
     this.schedule();
