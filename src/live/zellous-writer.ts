@@ -104,7 +104,7 @@ export class ZellousWriter {
     if (media?.url && /^(image|video|audio)\//.test(media.mime)) extra.push(["imeta", "url " + media.url, "m " + media.mime, ...(media.size ? ["size " + String(media.size)] : [])]);
     if (correction) extra.push(["t", "bridge-correction"]);
     const signed = bridgedMessageEvent(secretKey, channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, existing ? Math.max(originalAt, Math.floor(Date.now() / 1000)) : originalAt);
-    const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: originalAt * 1000, ...(rootId ? { rootId } : {}) };
+    const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: originalAt * 1000, ...(rootId ? { rootId } : {}), ...(message.threadId ? { threadId: message.threadId } : {}) };
     this.echo.rememberZellous(signed.id);
     if (existing) this.links.replace(existing.zellousId, link);
     else this.links.add(link);
