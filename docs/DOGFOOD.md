@@ -12,6 +12,7 @@ How a pass is run: npm run dogfood (23 timed steps on the live guild and relays,
 | 4 | bd1e2da | 22 of 22 passed, none over its time budget |
 | 5 | 58c68cb | 23 of 23 passed; restart pass: new message, edit, delete, reaction added and removed, Zellous reaction and delete all crossed |
 | 6 | 0c5d9ae | 23 of 23 passed in four runs in a row, none over budget; restart pass green (down 7.5 s, missed message arrived after 10 s). One earlier run stopped after seven steps without its error being captured; the likeliest place, an unguarded wait for Discord's typing event, now retries three times and reports a failure |
+| 7 | 51320e0 | 25 of 25 passed, none failed, none over budget, no test message left behind (ended 2026-12-02 20:31Z); the two new steps read the voice limits from /health and from the room |
 
 Times in pass 4: Discord to Zellous 0.3 to 1.2 s; Zellous to Discord 0.3 to 1.1 s; a sender with no profile 2.0 s (one retry before the fallback name); a message behind such a sender in the same channel 3.5 s; Zellous voice join brings the bot in 1.3 s; voice channel status line 5.7 s; leave 0.2 s.
 
