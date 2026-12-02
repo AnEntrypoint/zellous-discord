@@ -321,7 +321,7 @@ export class BridgeService {
     const chime = new ClipPlayer(voice.clipSink(), "chime");
     this.feedback = new VoiceFeedback({ setStatus: (channelId, status) => discord.setVoiceStatus(channelId, status), notify: async (channelId, text) => { await discord.postNotice(channelId, text); }, chime: (kind) => { void chime.play(chimePcm(kind)); } }, { status: config.voiceStatus, notices: config.voiceNotices, chime: () => this.audio?.bool("joinChime") === true }, (message) => log.warn("voice feedback failed", { message: message.slice(0, 160) }));
     const feedback = this.feedback;
-    this.feedbackTimer = setInterval(() => { void feedback.tick(voice.channelStates()); }, 5000);
+    this.feedbackTimer = setInterval(() => { void feedback.tick(voice.channelStates()); }, 1000);
     this.feedbackTimer.unref();
     if (!config.welcome) return;
     const welcome = new Welcome(join(config.bridgeStateDir, "welcome.json"), { find: (channelId) => discord.findOwnPin(channelId, WELCOME_HEADING), post: (channelId, text) => discord.postNotice(channelId, text), pin: (channelId, messageId) => discord.pinOwn(channelId, messageId), edit: (channelId, messageId, text) => discord.editNotice(channelId, messageId, text) }, (message, channelId) => log.warn("welcome message not pinned or updated", { channelId, message: message.slice(0, 160) }), welcomeText(zellousJoinLink(resolveServerId(config, ownerHex(config)))));

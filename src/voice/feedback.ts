@@ -89,7 +89,7 @@ export class VoiceFeedback {
   private async status(state: ChannelVoiceState, track: Track, now: number): Promise<void> {
     if (!this.options.status) return;
     const wanted = state.joined ? voiceStatusText(state.zellousListeners) : "";
-    if (wanted === track.status || now - track.statusAt < (this.options.statusGapMs ?? 15000)) return;
+    if (wanted === track.status || now - track.statusAt < (this.options.statusGapMs ?? 3000)) return;
     track.statusAt = now;
     if (await this.attempt(() => this.actions.setStatus(state.channelId, wanted))) { track.status = wanted; this.statusUpdates += 1; }
   }

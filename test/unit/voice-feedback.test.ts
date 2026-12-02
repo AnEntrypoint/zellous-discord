@@ -19,11 +19,11 @@ function rig(chime = false) {
   return { at, feedback };
 }
 
-test("the voice channel status follows listeners at most every 15 s and is cleared when the bridge leaves", async () => {
+test("the voice channel status follows listeners at most every 3 s and is cleared when the bridge leaves", async () => {
   const { at } = rig();
   assert.deepEqual(await at(0, [state()]), ["status:Bridged to Zellous, 0 listeners"]);
-  assert.deepEqual(await at(5000, [state({ zellousListeners: 1 })]), []);
-  assert.deepEqual(await at(11000, [state({ zellousListeners: 1 })]), ["status:Bridged to Zellous, 1 listener"]);
+  assert.deepEqual(await at(1000, [state({ zellousListeners: 1 })]), []);
+  assert.deepEqual(await at(2500, [state({ zellousListeners: 1 })]), ["status:Bridged to Zellous, 1 listener"]);
   assert.deepEqual(await at(5000, []), ["status:"]);
 });
 

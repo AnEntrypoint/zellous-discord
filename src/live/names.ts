@@ -20,6 +20,8 @@ export interface NameOptions {
   waitMs?: number;
   refreshMs?: number;
   missRefreshMs?: number;
+  quorumGraceMs?: number;
+  repeatWaitMs?: number;
   maxWatched?: number;
   now?: () => number;
 }
@@ -71,13 +73,18 @@ export class ZellousNames {
   private readonly now: () => number;
   private readonly nickD: string;
   private readonly retryDelayMs: number;
+  private readonly quorumGraceMs: number;
+  private readonly repeatWaitMs: number;
+  private readonly missed = new Set<string>();
   private readonly memory = new Map<string, Known>();
 
   constructor(private readonly pool: NamePool, serverId: string, private readonly options: NameOptions = {}) {
     this.waitMs = options.waitMs ?? 4000;
     this.refreshMs = options.refreshMs ?? 600000;
     this.missRefreshMs = options.missRefreshMs ?? 10000;
-    this.retryDelayMs = options.retryDelayMs ?? 1500;
+    this.retryDelayMs = options.retryDelayMs ?? 600;
+    this.quorumGraceMs = options.quorumGraceMs ?? 600;
+    this.repeatWaitMs = options.repeatWaitMs ?? 700;
     this.maxWatched = options.maxWatched ?? 300;
     this.now = options.now ?? Date.now;
     this.nickD = dtag("nick", serverId);
@@ -132,7 +139,8 @@ export class ZellousNames {
     if (!fallback) return "";
     try {
       const entry = this.ensure(pubkey);
-      await entry.settled;
+      if (this.missed.has(pubkey) && !nameOf(entry)) await Promise.race([entry.settled, new Promise<void>((resolve) => { setTimeout(resolve, this.repeatWaitMs).unref?.(); })]);
+      else await entry.settled;
     } catch {
       return this.peek(pubkey) ?? fallback;
     }
@@ -181,10 +189,12 @@ export class ZellousNames {
     this.entries.set(pubkey, entry);
     const seen = new Set<string>();
     let done = false;
+    let grace: NodeJS.Timeout | null = null;
     const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      if (grace) clearTimeout(grace);
       void this.complete(entry, pubkey, filters).finally(() => {
         release();
         setTimeout(() => this.pool.unsubscribe?.(subId), 250).unref?.();
@@ -197,20 +207,24 @@ export class ZellousNames {
     this.pool.subscribe(subId, filters, (event) => this.accept(entry, pubkey, event), (url) => {
       seen.add(String(url ?? seen.size));
       if (seen.size >= openCount()) finish();
+      else if (!grace && !nameOf(entry) && seen.size > openCount() / 2) { grace = setTimeout(() => { if (!nameOf(entry)) finish(); }, this.quorumGraceMs); grace.unref?.(); }
     });
     return entry;
   }
 
   private async complete(entry: Entry, pubkey: string, filters: Filter[]): Promise<void> {
-    if (nameOf(entry)) { this.remember(pubkey, entry); return; }
+    if (nameOf(entry)) { this.missed.delete(pubkey); this.remember(pubkey, entry); return; }
     await new Promise<void>((resolve) => { setTimeout(resolve, this.retryDelayMs); });
     if (!nameOf(entry) && this.options.direct) {
       try { for (const event of await this.options.direct(filters)) this.accept(entry, pubkey, event); } catch { entry.fetchedAt = 0; }
     }
     if (nameOf(entry)) {
+      this.missed.delete(pubkey);
       this.remember(pubkey, entry);
       this.options.report?.("recovered", pubkey);
     } else {
+      this.missed.add(pubkey);
+      while (this.missed.size > MEMORY_CAP) this.missed.delete(this.missed.values().next().value as string);
       this.options.report?.("fallback", pubkey);
     }
   }
