@@ -3,10 +3,13 @@ import { RelayPool } from "wireweave/relay-pool";
 import WebSocket from "ws";
 import type { NamePool } from "./names.js";
 
-export async function freshRelayQuery(relays: string[], filters: Filter[], maxWait: number = 6000): Promise<Event[]> {
+export async function freshRelayQuery(relays: string[], filters: Filter[], onEvent: (event: Event) => void = () => undefined, maxWait: number = 3000): Promise<Event[]> {
   const pool = new SimplePool();
   try {
-    return (await Promise.all(filters.map((filter) => pool.querySync(relays, filter, { maxWait })))).flat();
+    return (await Promise.all(filters.map((filter) => new Promise<Event[]>((done) => {
+      const events: Event[] = [];
+      pool.subscribeManyEose(relays, filter, { maxWait, onevent: (event) => { events.push(event); onEvent(event); }, onclose: () => done(events) });
+    })))).flat();
   } finally {
     pool.close(relays);
   }
