@@ -13,7 +13,8 @@ function judge(result) {
   assert.ok(result.attachmentOnly.content.startsWith("https://") && result.attachmentOnly.imeta, "attachment-only post did not arrive with a url and imeta");
   assert.ok(!/<[#@t]/.test(result.parent.content) && result.parent.content.includes("#") && result.parent.content.includes("UTC"), "raw Discord syntax reached Zellous");
   assert.equal(result.reply.replyTo, result.parent.id, "Discord reply is not threaded");
-  assert.ok(result.edit.content.endsWith("(edited)") && result.edit.oldDeleted, "edit did not replace the original");
+  assert.ok(result.edit.editOf === result.edit.parentId && result.edit.oldDeleted, "Discord edit did not arrive as a Zellous edit of the original");
+  assert.ok(result.zellousEdit.same, "Zellous edit did not edit the Discord message in place");
   assert.ok(result.reaction.arrived && result.reaction.removed, "Discord reaction or its removal did not cross");
   assert.ok(result.discordDelete, "Discord delete did not cross");
   assert.ok(result.pinNotice && result.threadNotice && result.archiveNotice, "pin or thread notice missing");
@@ -24,11 +25,11 @@ function judge(result) {
   assert.ok(result.zellousDelete, "Zellous delete did not remove the Discord messages");
 }
 
-const good = { attachmentOnly: { content: "https://x/a.png", imeta: true }, parent: { id: "p", content: "#general at 2025-01-01 00:00 UTC" }, reply: { replyTo: "p" }, edit: { content: "x (edited)", oldDeleted: true }, reaction: { arrived: true, removed: true }, discordDelete: true, pinNotice: true, threadNotice: true, archiveNotice: true, zellousImage: "https://x/b.png", zellousReply: "-# ↪ replying to Ann https://discord.com/channels/1/2/3", long: { parts: 3, maxLength: 2000 }, zellousReaction: { added: true, removed: true }, zellousDelete: true };
+const good = { attachmentOnly: { content: "https://x/a.png", imeta: true }, parent: { id: "p", content: "#general at 2025-01-01 00:00 UTC" }, reply: { replyTo: "p" }, edit: { content: "x", editOf: "p", parentId: "p", oldDeleted: true }, zellousEdit: { same: true }, reaction: { arrived: true, removed: true }, discordDelete: true, pinNotice: true, threadNotice: true, archiveNotice: true, zellousImage: "https://x/b.png", zellousReply: "-# ↪ replying to Ann https://discord.com/channels/1/2/3", long: { parts: 3, maxLength: 2000 }, zellousReaction: { added: true, removed: true }, zellousDelete: true };
 
 if (process.argv.includes("--self-test")) {
   judge(good);
-  for (const bad of [{ reply: { replyTo: undefined } }, { edit: { content: "x", oldDeleted: true } }, { long: { parts: 1, maxLength: 4000 } }, { zellousDelete: false }, { parent: { id: "p", content: "<#123> UTC" } }]) assert.throws(() => judge({ ...good, ...bad }));
+  for (const bad of [{ reply: { replyTo: undefined } }, { edit: { content: "x", editOf: undefined, parentId: "p", oldDeleted: true } }, { zellousEdit: { same: false } }, { long: { parts: 1, maxLength: 4000 } }, { zellousDelete: false }, { parent: { id: "p", content: "<#123> UTC" } }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("FIDELITY_WITNESS_SELF_TEST_PASS");
   process.exit(0);
 }
@@ -101,7 +102,7 @@ async function run() {
   result.attachmentOnly = { content: attachment.content, imeta: attachment.tags.some((tag) => tag[0] === "imeta") };
 
   const parentPost = await message({ content: label + " parent in <#" + CHANNEL + "> at <t:1764662400:f>" });
-  const parent = await bridged("rendered parent", (event) => event.content.startsWith(label + " parent") && !event.content.includes("(edited)"));
+  const parent = await bridged("rendered parent", (event) => event.content.startsWith(label + " parent") && !event.tags.some((tag) => tag[0] === "edit"));
   result.parent = { id: parent.id, content: parent.content };
 
   const replyPost = await message({ content: label + " child", message_reference: { message_id: parentPost.id } });
@@ -118,7 +119,7 @@ async function run() {
   await rest("PATCH", "/channels/" + CHANNEL + "/messages/" + parentPost.id, { content: label + " parent corrected", allowed_mentions: { parse: [] } });
   const edited = await bridged("edit", (event) => event.content.startsWith(label + " parent corrected"));
   const oldDeleted = await until("edit removes the original", async () => (await referencing(5, parent.id)).some((event) => event.pubkey === parent.pubkey));
-  result.edit = { content: edited.content, oldDeleted };
+  result.edit = { content: edited.content, editOf: edited.tags.find((tag) => tag[0] === "edit")?.[1], parentId: parent.id, oldDeleted };
 
   await rest("DELETE", "/channels/" + CHANNEL + "/messages/" + replyPost.id);
   result.discordDelete = await until("discord delete", async () => (await referencing(5, reply.id)).some((event) => event.pubkey === reply.pubkey));
@@ -141,11 +142,17 @@ async function run() {
   discordIds.add(image.id);
   result.zellousImage = image.content;
 
-  await publish(42, [...rootTags, ["e", edited.id, "", "reply"]], label + " zellous reply");
+  const own = await publish(42, [...rootTags, ["e", edited.id, "", "reply"]], label + " zellous reply");
   const answered = await until("zellous reply in discord", async () => (await recent()).find((item) => item.content.includes(label + " zellous reply")));
   discordIds.add(answered.id);
   result.zellousReply = answered.content;
 
+  await publish(42, [...rootTags, ["e", edited.id, "", "reply"], ["edit", own.id, String(own.created_at)]], label + " zellous reply changed");
+  await publish(5, [["e", own.id]], "replaced by an edit");
+  await until("zellous edit in discord", async () => (await recent()).find((item) => item.id === answered.id && item.content.includes(label + " zellous reply changed") && item.edited_timestamp));
+  await sleep(10000);
+  const copies = (await recent()).filter((item) => item.content.includes(label + " zellous reply"));
+  result.zellousEdit = { same: copies.length === 1 && copies[0].id === answered.id };
   const longText = label + " long " + "lorem ipsum ".repeat(380);
   const long = await publish(42, rootTags, longText);
   const parts = await until("long message split", async () => { const found = (await recent()).filter((item) => item.webhook_id && (item.content.includes(label + " long") || item.content.startsWith("lorem ipsum") || item.content.startsWith("ipsum lorem"))); return found.length >= 3 ? found : null; });

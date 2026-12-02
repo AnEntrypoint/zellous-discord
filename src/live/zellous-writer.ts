@@ -9,7 +9,7 @@ import type { MessageLinks, MessageLink } from "./links.js";
 import { linkedPubkeys, mentionTag } from "./mentions.js";
 import { confirmedPublish } from "./publish-confirm.js";
 import { reactionForZellous, replyPrefix } from "./render.js";
-import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent } from "./source.js";
+import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent, EDIT_RETIRE } from "./source.js";
 
 const PROFILE_REPEAT_MS = 30 * 60 * 1000;
 const WATCH_LIMIT = 400;
@@ -38,8 +38,8 @@ export class ZellousWriter {
     this.pool.publish(event);
   }
 
-  private deletion(secretKey: Uint8Array, targetId: string): Event {
-    return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", targetId], ["t", BRIDGE_TAG]], content: "deleted" }, secretKey);
+  private deletion(secretKey: Uint8Array, targetId: string, reason = "deleted"): Event {
+    return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", targetId], ["t", BRIDGE_TAG]], content: reason }, secretKey);
   }
 
   publishProfile(userId: string, username: string, avatarUrl: string | null): void {
@@ -65,7 +65,10 @@ export class ZellousWriter {
       for (const pubkey of [publicKeyHex(this.keyFor(ref.userId)), ...linkedPubkeys(this.config.mentionMap, ref.userId)]) extra.push(mentionTag(pubkey, ref.name));
       this.publishProfile(ref.userId, ref.name, ref.avatarUrl);
     }
-    let content = correction ? message.content + " (edited)" : message.content;
+    let content = correction && !existing ? message.content + " (edited)" : message.content;
+    const originalAt = Math.floor((existing ? existing.createdAt : Date.now()) / 1000);
+    const rootId = existing ? existing.rootId ?? existing.zellousId : undefined;
+    if (rootId) extra.push(["edit", rootId, String(originalAt)]);
     if (message.replyTo) {
       const parent = this.links.byDiscord(message.replyTo);
       if (parent?.origin === "zellous") mention(parent.authorPubkey);
@@ -75,9 +78,8 @@ export class ZellousWriter {
     const media = message.attachments[0];
     if (media?.url && /^(image|video|audio)\//.test(media.mime)) extra.push(["imeta", "url " + media.url, "m " + media.mime, ...(media.size ? ["size " + String(media.size)] : [])]);
     if (correction) extra.push(["t", "bridge-correction"]);
-    const createdAt = Math.floor((existing ? existing.createdAt : Date.now()) / 1000);
-    const signed = bridgedMessageEvent(secretKey, channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, createdAt);
-    const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: createdAt * 1000 };
+    const signed = bridgedMessageEvent(secretKey, channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, existing ? Math.max(originalAt, Math.floor(Date.now() / 1000)) : originalAt);
+    const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: originalAt * 1000, ...(rootId ? { rootId } : {}) };
     this.echo.rememberZellous(signed.id);
     if (existing) this.links.replace(existing.zellousId, link);
     else this.links.add(link);
@@ -89,7 +91,7 @@ export class ZellousWriter {
     }
     if (existing) {
       this.edits += 1;
-      this.send(this.deletion(secretKey, existing.zellousId));
+      this.send(this.deletion(secretKey, existing.zellousId, EDIT_RETIRE));
     }
   }
 
@@ -138,6 +140,7 @@ export class ZellousWriter {
     let timer: NodeJS.Timeout | null = null;
     const observe = (event: Event) => {
       if (this.echo.isZellous(event.id) || event.tags.some((tag) => tag[0] === "t" && tag[1] === BRIDGE_TAG) || !verifyEvent({ ...event })) return;
+      if (event.kind === 5 && event.content === EDIT_RETIRE) return;
       const targets = event.tags.filter((tag) => tag[0] === "e" && tag[1]).map((tag) => tag[1]);
       if (event.kind === 7) {
         const link = this.links.byZellous(targets[targets.length - 1] ?? "");

@@ -12,6 +12,8 @@ export interface MessageLink {
   name: string;
   text: string;
   createdAt: number;
+  rootId?: string;
+  editedAt?: number;
 }
 
 export interface ReactionLink {
@@ -77,6 +79,10 @@ export class MessageLinks {
 
   byZellous(zellousId: string): MessageLink | null {
     return this.messages.get(zellousId) ?? null;
+  }
+
+  byRoot(rootId: string): MessageLink | null {
+    return this.messages.get(rootId) ?? [...this.messages.values()].find((link) => link.rootId === rootId) ?? null;
   }
 
   byDiscord(discordId: string): MessageLink | null {

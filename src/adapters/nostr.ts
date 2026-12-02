@@ -16,7 +16,7 @@ import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomR
 import { voiceBridgePubkey } from "../voice/zellous.js";
 import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
 import { ZellousNames, type NamePool } from "../live/names.js";
-import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap } from "../live/source.js";
+import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap, editTarget } from "../live/source.js";
 import { InboundLanes } from "../live/lanes.js";
 import { mentionTagsOf } from "../live/mentions.js";
 import { MessageLinks } from "../live/links.js";
@@ -275,11 +275,13 @@ export class NostrAdapter implements BridgeAdapter {
     message.mentionTags = mentionTagsOf(tags);
     message.mentions = [...new Set(message.mentionTags.map((tag) => tag.pubkey))];
     if (parent) message.replyContext = { name: parent.name, text: excerpt(parent.text) };
+    const revision = editTarget(tags, Math.floor(createdAt / 1000));
+    if (revision) message.editOf = revision.rootId;
     return createCanonicalEvent({
       schemaVersion: 1,
       source: this.source,
       sourceId: eventId,
-      operation,
+      operation: revision ? "message.correction" : operation,
       version: Math.floor(createdAt / 1000),
       occurredAt: createdAt,
       actor: message.author,

@@ -55,6 +55,14 @@ export function bridgedMessageEvent(secretKey: Uint8Array, root: string, content
   return finalizeEvent({ kind: 42, created_at: createdAt, tags, content }, secretKey);
 }
 
+export const EDIT_RETIRE = "replaced by an edit";
+
+export function editTarget(tags: string[][], createdAt: number): { rootId: string; originalAt: number } | null {
+  const tag = tags.find((item) => item[0] === "edit" && /^[0-9a-f]{64}$/.test(item[1] ?? ""));
+  const originalAt = Number(tag?.[2] ?? 0);
+  return tag && originalAt > 0 && originalAt <= createdAt ? { rootId: tag[1], originalAt } : null;
+}
+
 export function parseAttribution(tags: string[][]): string | null {
   const found = tags.filter(function(tag) { return tag[0] === "t" && typeof tag[1] === "string" && tag[1].startsWith(ATTRIBUTION_PREFIX); }).map(function(tag) { return decodeURIComponent(tag[1].slice(ATTRIBUTION_PREFIX.length)); });
   const unique = [...new Set(found)];

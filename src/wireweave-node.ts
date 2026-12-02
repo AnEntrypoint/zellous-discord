@@ -152,6 +152,7 @@ export function createNodeWireweave(config: Config, options: NodeWireweaveOption
   const secretKey = options.secretKey ?? bridgeSecretKey(config);
   ww.auth.importKey(Buffer.from(secretKey).toString("hex"));
   ww.pool.autoRotate = false;
+  (ww.pool as unknown as { outbox: unknown }).outbox = null;
   publishGate.configure({ burst: config.relayPublishBurst, perMinute: config.relayPublishPerMinute });
   publishGate.useShared(new SharedBudget(undefined, config.relayIpBudgetPerMinute));
   if (process.env.ZDBRIDGE_PROBE !== "1" || process.env.RELAY_PUBLISH_GATE !== "off") publishGate.attach(ww.pool);
