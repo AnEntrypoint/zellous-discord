@@ -424,7 +424,9 @@ The bridge is normally the hub of a bridged voice room. Unlike a browser hub it 
 | Another codec chosen by a sender | not possible; the client says so |
 | Low data video asked by a viewer | passed to the sender only while every viewer of that sender asks |
 | Someone joining while a camera is on | the bridge asks the sender for a keyframe |
-| Discord | audio only: no camera, no screen, no screen audio. Sent at the guild's maximum bitrate, stereo, 20 ms |
+| Shared screen sound | the sender mixes it into their voice, so people in Zellous and in Discord hear it |
+| Nobody in a bridged room | /health says hub idle and states what the bridge does as hub |
+| Discord | audio only: no camera, no screen picture. Sent at the guild's maximum bitrate, stereo, 20 ms |
 | Another browser is the hub | that hub decides; the bridge asks it for small video because it shows none |
 
 /health is local to the bridge host (HEALTH_HOST), so a browser cannot read it; the client learns the audio ceiling from the hub quality in voice presence.
