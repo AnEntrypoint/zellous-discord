@@ -1,4 +1,5 @@
 import { voiceLimits } from "./voice/limits.js";
+import { RoomLimitsPublisher, roomLimits } from "./voice/room-limits.js";
 import { readFileSync } from "node:fs";
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
 import { connectivityFeatures } from "./connectivity.js";
@@ -89,6 +90,8 @@ export class BridgeService {
   private quality: QualityPolicy | null = null;
   private voiceChannelBitrates = new Map<string, number>();
   private discordTierLimit = 0;
+  private roomLimits: RoomLimitsPublisher | null = null;
+  private roomLimitsTimer: NodeJS.Timeout | null = null;
   private bitrateTimer: NodeJS.Timeout | null = null;
   private sbPlayer: ClipPlayer | null = null;
   private sbRegistration: SbRegistration | null = null;
@@ -161,6 +164,7 @@ export class BridgeService {
       this.enforcer = new SoundEnforcer(this.zellous.sidePool as never, serverId, radioRooms, board, this.radio.roleView(), (pubkey, ms) => this.voice?.silenceZellousPeer(pubkey, ms), this.logger.child("sound"), voiceBridgePubkey(config));
       this.enforcer.start();
       this.startGuests(config, serverId, mapping);
+      this.startRoomLimits(config, serverId, mapping);
       this.startComforts(config, mapping);
       this.startTyping(config, serverId, mapping);
       if (config.sbCommands && this.discord instanceof DiscordAdapter) {
@@ -215,6 +219,7 @@ export class BridgeService {
     this.guests?.stop();
     this.quality?.stop();
     this.guestPublisher?.stop();
+    if (this.roomLimitsTimer) { clearInterval(this.roomLimitsTimer); this.roomLimitsTimer = null; }
     await Promise.all([
       step("health", this.health ? () => this.health!.stop() : null),
       step("voice", this.voice ? () => this.voice!.stop() : null),
@@ -423,6 +428,26 @@ export class BridgeService {
     setTimeout(reconcile, 4000).unref();
   }
 
+  private startRoomLimits(config: Config, serverId: string, mapping: MappingStore): void {
+    if (process.env.ZDBRIDGE_PROBE === "1" || !(this.zellous instanceof NostrAdapter) || !this.voice) return;
+    const secret = bridgeSecretKey(config);
+    if (publicKeyHex(secret) !== ownerHex(config)) return;
+    this.roomLimits = new RoomLimitsPublisher(this.zellous.pool as never, secret, serverId, (message) => this.logger?.warn("room limits publish failed", { message }));
+    this.roomLimitsTimer = setInterval(() => {
+      try {
+        if (!this.audio || !this.voice || !this.discordTierLimit) return;
+        const view = this.voice.zellousHub();
+        for (const room of mapping.allRooms()) {
+          if ((room.type !== "voice" && room.type !== "stage") || !room.name || !room.discordId) continue;
+          const here = view.room === String(room.name);
+          const limits = this.limits(here ? view : { ...view, room: null, hub: "idle", otherHubAudio: null, policy: null, forwarding: null });
+          if (limits) this.roomLimits?.offer(zellousVoiceRoomId(serverId, String(room.name)), roomLimits(limits, String(room.discordId)));
+        }
+      } catch (error) { this.logger?.warn("room limits tick failed", { message: error instanceof Error ? error.message : String(error) }); }
+    }, 20000);
+    this.roomLimitsTimer.unref();
+  }
+
   private watchdogSamples(): MetricSample[] {
     if (!this.config) return [];
     let state: { restarts?: number[]; circuitOpenAt?: number | null; capHits?: number } = {};
@@ -469,11 +494,11 @@ export class BridgeService {
     return { ready: true };
   }
 
-  private limits(): Record<string, unknown> | null {
+  private limits(view?: ReturnType<VoiceReflection["zellousHub"]>): Record<string, unknown> | null {
     if (!this.audio || !this.voice) return null;
     const toDiscord = this.audio.effectiveEncode("z2d");
     const toZellous = this.audio.effectiveEncode("d2z");
-    return voiceLimits({ discordTierBitrate: this.discordTierLimit || null, discordChannelBitrates: Object.fromEntries(this.voiceChannelBitrates), toDiscordBitrate: toDiscord.bitrate, toZellousBitrate: toZellous.bitrate, stereoToDiscord: !toDiscord.forceMono, stereoToZellous: !toZellous.forceMono, frameMs: 20, ...this.voice.zellousHub() });
+    return voiceLimits({ discordTierBitrate: this.discordTierLimit || null, discordChannelBitrates: Object.fromEntries(this.voiceChannelBitrates), toDiscordBitrate: toDiscord.bitrate, toZellousBitrate: toZellous.bitrate, stereoToDiscord: !toDiscord.forceMono, stereoToZellous: !toZellous.forceMono, frameMs: 20, ...(view ?? this.voice.zellousHub()) });
   }
 
   snapshot(): Record<string, unknown> {
@@ -508,6 +533,7 @@ export class BridgeService {
       voiceStates: this.voiceSeen,
       audioSettings: this.audio ? { ...this.audio.health(), roomPolicy: this.quality ? this.quality.health() : null } : null,
       limits: this.limits(),
+      roomLimits: this.roomLimits ? { published: this.roomLimits.published, failures: this.roomLimits.failures } : null,
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,

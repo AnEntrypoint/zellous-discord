@@ -140,3 +140,11 @@ A live Pages read on 2026-12-02 resolved wireweave pin 35a3c8d5c4502d257cf804221
 A live Pages read on 2026-12-02 resolved wireweave pin dfb8d57cb65eea3c55a73f2a1dd82853c77780c5; the 35a3c8d5c4502d257cf8042214c2d1c2a3a764ee to dfb8d57cb65eea3c55a73f2a1dd82853c77780c5 drift changes only src/index.js and src/voice-settings.js and src/voice-video.js and src/voice.js and src/wireweave.js (voice video settings: camera and screen size, frame rate, bitrate cap, codec, hint, hub cap, incoming quality), reconciled by npm run live:alignment with every kind, room hash and relay default as recorded in docs/PROTOCOL.md. 35a3c8d5c4502d257cf8042214c2d1c2a3a764ee is historical.
 
 A live Pages read on 2026-12-02 resolved wireweave pin 2db0ef9314d01d45e9d85c16d0722fc800c021fa; the dfb8d57cb65eea3c55a73f2a1dd82853c77780c5 to 2db0ef9314d01d45e9d85c16d0722fc800c021fa drift changes only src/clip-bus.js and src/voice-clips.js and src/voice-settings.js and src/voice-video.js and src/voice.js (voice audio: presets, input limiter, shared screen sound mixed into the voice stream; voice video: Full incoming quality keeps the resolution), reconciled by npm run live:alignment with every kind, room hash and relay default as recorded in docs/PROTOCOL.md. dfb8d57cb65eea3c55a73f2a1dd82853c77780c5 is historical.
+
+## Bridge voice limits published to the room
+
+A browser cannot read the bridge's /health, so the bridge publishes one replaceable event per bridged voice room, signed by the server owner key. Clients must check the signer.
+
+Kind 30078, tags d = zellous-voice-bridge-limits:<roomId> and s = serverId. It is published when the values change and refreshed every 10 minutes while the service runs.
+
+Content (JSON): v 1; ts in milliseconds; opus {minKbps, maxKbps}; discord {guildMaxKbps, channelKbps (this room's Discord channel setting), sentKbps, stereo, packetMs, camera false, screenPicture false, screenSound "mixed-into-the-sender-voice"}; hub {bridgeIsHub, audioMaxKbps, audioForwarding, audioCeilingSource, videoForwarding, videoReencoded, videoCodecs, videoCapKbps, viewerLowData, viewerFull}. An idle room states what the bridge does when it is the hub. When another participant is the hub, bridgeIsHub is false and the video fields are null because the bridge does not know that hub's limits. videoCapKbps null means the bridge applies no cap of its own.
