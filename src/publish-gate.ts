@@ -6,6 +6,7 @@ export interface GateOptions {
   burst: number;
   perMinute: number;
   maxQueue: number;
+  ephemeralReserve: number;
   ephemeralTtlMs: number;
   regularTtlMs: number;
   now: () => number;
@@ -35,7 +36,7 @@ export interface PublishablePool {
   budget?: unknown;
 }
 
-export const DEFAULT_GATE: GateOptions = { burst: 30, perMinute: 84, maxQueue: 1000, ephemeralTtlMs: 5000, regularTtlMs: 600000, now: () => Date.now() };
+export const DEFAULT_GATE: GateOptions = { burst: 30, perMinute: 84, maxQueue: 1000, ephemeralReserve: 10, ephemeralTtlMs: 5000, regularTtlMs: 600000, now: () => Date.now() };
 
 export function isEphemeral(kind: number): boolean {
   return kind >= 20000 && kind < 30000;
@@ -81,8 +82,12 @@ export class PublishGate {
     this.shared = shared;
   }
 
-  private canSend(): boolean {
-    if (this.tokens < 1) return false;
+  private need(kind: number): number {
+    return isEphemeral(kind) ? 1 + Math.min(this.options.ephemeralReserve, Math.floor(this.options.burst / 3)) : 1;
+  }
+
+  private canSend(kind: number): boolean {
+    if (this.tokens < this.need(kind)) return false;
     if (this.shared && !this.shared.tryRecord(1)) { this.sharedBlocked += 1; return false; }
     return true;
   }
@@ -116,7 +121,9 @@ export class PublishGate {
   submit(event: Event, send: (event: Event) => unknown): boolean {
     this.refill();
     const urgent = isVoiceSignal(event);
-    if ((this.queue.length === 0 || (urgent && !this.queue.some((entry) => isVoiceSignal(entry.event)))) && this.canSend()) {
+    const ephemeral = isEphemeral(event.kind);
+    const clear = urgent ? !this.queue.some((entry) => isVoiceSignal(entry.event)) : ephemeral ? this.queue.length === 0 : this.queue.every((entry) => isEphemeral(entry.event.kind));
+    if (clear && this.canSend(event.kind)) {
       this.took();
       this.sent += 1;
       send(event);
@@ -133,7 +140,7 @@ export class PublishGate {
         return true;
       }
     }
-    const behind = urgent ? this.queue.findIndex((entry) => !isVoiceSignal(entry.event)) : -1;
+    const behind = urgent ? this.queue.findIndex((entry) => !isVoiceSignal(entry.event)) : ephemeral ? -1 : this.queue.findIndex((entry) => isEphemeral(entry.event.kind));
     this.queue.splice(behind < 0 ? this.queue.length : behind, 0, { event, send, queuedAt: this.options.now(), key });
     this.queued += 1;
     while (this.queue.length > this.options.maxQueue) this.dropOldest();
@@ -144,7 +151,8 @@ export class PublishGate {
   private schedule(): void {
     if (this.timer || this.queue.length === 0) return;
     this.refill();
-    const tokenWait = this.tokens >= 1 ? 0 : Math.ceil(((1 - this.tokens) / (this.options.perMinute / 60)) * 1000);
+    const need = this.need(this.queue[0].event.kind);
+    const tokenWait = this.tokens >= need ? 0 : Math.ceil(((need - this.tokens) / (this.options.perMinute / 60)) * 1000);
     const wait = tokenWait > 0 ? tokenWait : (this.shared && this.shared.room() < 1 ? 1000 : 0);
     this.timer = setTimeout(() => { this.timer = null; this.drain(); }, Math.max(20, wait));
     this.timer.unref();
@@ -162,7 +170,7 @@ export class PublishGate {
         this.onDrop("stale", entry.event);
       }
     }
-    while (this.queue.length > 0 && this.canSend()) {
+    while (this.queue.length > 0 && this.canSend(this.queue[0].event.kind)) {
       const entry = this.queue.shift() as Entry;
       this.took();
       this.sent += 1;
