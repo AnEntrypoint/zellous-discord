@@ -2,7 +2,8 @@
 .env.*
 !.env.example
 data/
-node_modules/
+node_modules
+.npmseed/
 dist/
 coverage/
 .gm/

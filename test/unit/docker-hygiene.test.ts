@@ -19,6 +19,16 @@ test("the image runs unprivileged, production-only and health-checked", () => {
   assert.ok((dockerfile.match(/^FROM /gm) ?? []).length >= 2, "single stage");
 });
 
+test("the image install keeps an npm cache and gives up on a stalled fetch well inside the idle limit", () => {
+  assert.match(dockerfile, /--mount=type=cache[^\n]*target=\/root\/\.npm[^\n]*npm ci --ignore-scripts --prefer-offline/);
+  const timeout = Number(/npm_config_fetch_timeout=(\d+)/.exec(dockerfile)?.[1]);
+  const maxWait = Number(/npm_config_fetch_retry_maxtimeout=(\d+)/.exec(dockerfile)?.[1]);
+  assert.ok(timeout > 0 && timeout <= 60000 && maxWait <= 30000);
+  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+  assert.match(workflow, /build-contexts: npmseed=\.npmseed/);
+  assert.match(workflow, /cache-to: type=gha,mode=max/);
+});
+
 test("compose publishes the health port on loopback only", () => {
   assert.match(compose, /"127\.0\.0\.1:8789:8789"/);
   assert.ok(!/- "8789:8789"/.test(compose));

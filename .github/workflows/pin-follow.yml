@@ -17,6 +17,11 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
+env:
+  npm_config_fetch_timeout: "60000"
+  npm_config_fetch_retries: "5"
+  npm_config_fetch_retry_mintimeout: "5000"
+  npm_config_fetch_retry_maxtimeout: "30000"
 jobs:
   follow:
     runs-on: ubuntu-latest
@@ -27,7 +32,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts
+          cache: npm
+      - run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
       - run: cp .env.example .env
       - shell: bash
         env:
