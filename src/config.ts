@@ -88,6 +88,7 @@ export interface Config {
   healthHost: string;
   relayPublishBurst: number;
   relayPublishPerMinute: number;
+  relayDailyCaps: string;
   relayIpBudgetPerMinute: number;
   healthAuthToken: SecretString | null;
   reconcileIntervalMs: number;
@@ -134,6 +135,7 @@ const schema = z.object({
   HEALTH_HOST: z.string().min(1).default("127.0.0.1"),
   RELAY_PUBLISH_BURST: z.coerce.number().int().min(1).max(120).default(30),
   RELAY_PUBLISH_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(84),
+  RELAY_DAILY_CAPS: z.string().default("wss://purplerelay.com=2000"),
   RELAY_IP_BUDGET_PER_MINUTE: z.coerce.number().int().min(10).max(120).default(100),
   HEALTH_AUTH_TOKEN: z.string().default(""),
   RECONCILE_INTERVAL_MS: z.coerce.number().int().min(1000).default(60000),
@@ -235,6 +237,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     healthHost: parsed.HEALTH_HOST,
     relayPublishBurst: parsed.RELAY_PUBLISH_BURST,
     relayPublishPerMinute: parsed.RELAY_PUBLISH_PER_MINUTE,
+    relayDailyCaps: parsed.RELAY_DAILY_CAPS,
     relayIpBudgetPerMinute: parsed.RELAY_IP_BUDGET_PER_MINUTE,
     healthAuthToken: parsed.HEALTH_AUTH_TOKEN ? new SecretString(parsed.HEALTH_AUTH_TOKEN) : null,
     reconcileIntervalMs: parsed.RECONCILE_INTERVAL_MS,

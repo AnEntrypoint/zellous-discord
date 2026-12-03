@@ -1,4 +1,5 @@
 import { publishGate } from "./publish-gate.js";
+import { parseDailyCaps, publishMeter, type QuotaPool } from "./publish-meter.js";
 import { relayBlocks, type BlockablePool } from "./relay-blocks.js";
 import { SharedBudget } from "./shared-budget.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -142,12 +143,15 @@ export interface NodeWireweaveOptions {
 
 export function createNodeWireweave(config: Config, options: NodeWireweaveOptions = {}): Wireweave {
   installNodeMediaGlobals();
+  publishMeter.configure(join(config.bridgeStateDir, "publish-meter.json"), parseDailyCaps(config.relayDailyCaps));
+  const global = globalThis as unknown as { WebSocket?: typeof globalThis.WebSocket };
+  if (global.WebSocket) global.WebSocket = publishMeter.socket(global.WebSocket);
   const ww = createWireweave({
     nostrTools: NostrTools,
     xstate: XState,
     storage: fileStorage(options.stateSubdir ? join(config.bridgeStateDir, options.stateSubdir) : config.bridgeStateDir),
     relays: options.relays ?? config.nostrRelays,
-    WebSocketImpl: WebSocket,
+    WebSocketImpl: publishMeter.socket(WebSocket),
     mediaDevices: (globalThis as unknown as { navigator: { mediaDevices: unknown } }).navigator.mediaDevices
   }) as Wireweave;
   const secretKey = options.secretKey ?? bridgeSecretKey(config);
@@ -155,6 +159,7 @@ export function createNodeWireweave(config: Config, options: NodeWireweaveOption
   ww.pool.autoRotate = false;
   (ww.pool as unknown as { outbox: unknown }).outbox = null;
   relayBlocks.attach(ww.pool as unknown as BlockablePool);
+  publishMeter.attach(ww.pool as unknown as QuotaPool);
   publishGate.configure({ burst: config.relayPublishBurst, perMinute: config.relayPublishPerMinute });
   publishGate.useShared(new SharedBudget(undefined, config.relayIpBudgetPerMinute));
   if (process.env.ZDBRIDGE_PROBE !== "1" || process.env.RELAY_PUBLISH_GATE !== "off") publishGate.attach(ww.pool);
