@@ -5,6 +5,7 @@ import { AlertEngine, ALERT_RULES } from "./alerts.js";
 import { relayBlocks } from "./relay-blocks.js";
 import { relaysBelowFloor, connectivityFeatures } from "./connectivity.js";
 import { flapGateway, injectPublishBurst, killGateway, startChaosControl } from "./probe-faults.js";
+import { publishMeter } from "./publish-meter.js";
 import { publishGate } from "./publish-gate.js";
 import { backupStatus } from "./backup.js";
 import { healthStatus, type VoiceActivity } from "./voice/activity.js";
@@ -269,6 +270,7 @@ export class BridgeService {
       ...(this.zellous instanceof NostrAdapter ? this.zellous.writer.samples() : []),
       ...(this.sbRegistration ? [{ name: "sb.commands_registered", value: this.sbRegistration.registered ? 1 : 0, kind: "gauge" as const }] : []),
       ...publishGate.samples(),
+      ...publishMeter.samples(),
       ...this.connectivitySamples(),
       ...alertSamples,
       { name: "alerts.firing", value: this.alerts.firing().length, kind: "gauge" },
@@ -531,6 +533,7 @@ export class BridgeService {
       voiceActivity: activity,
       gateway,
       relays,
+      publishing: publishMeter.rates(),
       alerts: this.alerts.firing(),
       voiceIdentityCount: readiness?.identityCount ?? 0,
       voiceFrameCount: readiness?.frameCount ?? 0,
