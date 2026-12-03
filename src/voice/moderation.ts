@@ -1,4 +1,5 @@
 import type { Event, Filter } from "nostr-tools";
+import { policy } from "wireweave";
 
 export const MODERATION_KIND = 30078;
 export const KICK_HOLD_S = 10;
@@ -20,8 +21,14 @@ interface Decision {
   expiry: number;
 }
 
-export function staffOf(roles: { admins?: string[]; mods?: string[] } | undefined): string[] {
-  return [...(roles?.admins ?? []), ...(roles?.mods ?? [])];
+export interface PolicySource {
+  state(serverId: string): unknown;
+  addEventListener(name: string, listener: () => void): void;
+}
+
+export function staffOf(source: PolicySource, serverId: string): string[] {
+  const [first] = policy.filters({ server: serverId, state: source.state(serverId) }) as Filter[];
+  return first?.authors ?? [];
 }
 
 export function moderationFilters(serverId: string, signers: string[], targets: string[], namespaces: ReadonlyArray<(typeof MODERATION_NAMESPACES)[number]> = MODERATION_NAMESPACES): Filter[] {
@@ -57,7 +64,7 @@ export class VoiceModeration {
       if (d.startsWith(prefix)) { ns = name; target = d.slice(prefix.length); }
     }
     if (!ns || !target) return false;
-    if (ns === "kick" && scope !== this.serverId && !(scope === undefined && event.pubkey === this.serverId.split(":")[0])) return false;
+    if (scope !== this.serverId && !(scope === undefined && ns !== "kick" && event.pubkey === this.serverId.split(":")[0])) return false;
     let body: { mute?: unknown; deaf?: unknown; moveTo?: unknown; moveAt?: unknown; expiry?: unknown } = {};
     if (ns === "vmod" || ns === "timeout") {
       try { body = JSON.parse(event.content) as typeof body; } catch { return false; }

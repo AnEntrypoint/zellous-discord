@@ -30,7 +30,7 @@ import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
 import { TextModeration, type TextModerationPorts } from "../live/text-moderation.js";
 import { ModeratorNicks } from "../live/moderator-nicks.js";
-import { staffOf } from "../voice/moderation.js";
+import { staffOf, type PolicySource } from "../voice/moderation.js";
 import { StaffDeletions } from "../live/staff-deletions.js";
 
 export class NostrAdapter implements BridgeAdapter {
@@ -61,8 +61,10 @@ export class NostrAdapter implements BridgeAdapter {
     this.moderationRelays = createNameRelays(config.nostrRelays);
     this.staffDeletions = new StaffDeletions({
       serverId,
-      subscribe: (id, filters, onEvent) => this.moderationRelays.subscribe(id, filters, onEvent, () => undefined),
-      unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id)
+      pool: {
+        subscribe: (id, filters, onEvent) => this.moderationRelays.subscribe(id, filters, onEvent, () => undefined),
+        unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id)
+      }
     });
     this.writer.staff = this.staffDeletions;
     this.names = new ZellousNames(namePool, serverId, {
@@ -79,7 +81,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.ww.pool.addEventListener("rate-limited", () => this.metrics.increment("relay.publish.rate_limited"));
     this.ww.channels.load(this.serverId, () => {});
     void this.ww.servers.switchTo(this.serverId);
-    const wire = this.ww as unknown as { bans: { _mayModerate(serverId: string, author: string, target: string, action: string): boolean }; roles: { store: Map<string, { admins?: string[]; mods?: string[] }>; subscribe(serverId: string): void; addEventListener(name: string, listener: () => void): void } };
+    const wire = this.ww as unknown as { policy: PolicySource; bans: { _mayModerate(serverId: string, author: string, target: string, action: string): boolean }; roles: { store: Map<string, { admins?: string[]; mods?: string[] }>; subscribe(serverId: string): void; addEventListener(name: string, listener: () => void): void } };
     wire.roles.subscribe(this.serverId);
     const moderationPorts = {
       serverId: this.serverId,
@@ -88,7 +90,7 @@ export class NostrAdapter implements BridgeAdapter {
       quorum: Math.min(BRIDGE_RELAY_QUORUM, config.nostrRelays.length),
       connected: () => [...(this.moderationRelays.relays?.values() ?? [])].filter((relay) => (relay as { ws?: { readyState?: number } }).ws?.readyState === 1).length,
       mayModerate: (author: string, target: string, action: string) => wire.bans._mayModerate(this.serverId, author, target, action),
-      staff: () => staffOf(wire.roles.store.get(this.serverId)),
+      staff: () => staffOf(wire.policy, this.serverId),
       rolesKnown: () => wire.roles.store.has(this.serverId),
       blocked: (pubkey: string, route: string, reason: string) => this.logger.info("zellous content withheld from discord", { author: pubkey.slice(0, 8), route, reason })
     } satisfies TextModerationPorts;
@@ -96,7 +98,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.presenceModeration = new TextModeration({ ...moderationPorts, subscription: "zdb-presence-moderation", everyAction: true });
     this.moderatorNicks = new ModeratorNicks({ ...moderationPorts });
     this.moderatorNicks.refresh();
-    wire.roles.addEventListener("updated", () => { this.textModeration.refresh(); this.presenceModeration.refresh(); this.moderatorNicks.refresh(); });
+    for (const source of [wire.roles, wire.policy]) source.addEventListener("updated", () => { this.textModeration.refresh(); this.presenceModeration.refresh(); this.moderatorNicks.refresh(); });
   }
 
   metrics: Metrics = new Metrics();
