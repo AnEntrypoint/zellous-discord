@@ -16,6 +16,7 @@ import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { scratchRoot } from "./lib/env.mjs";
 import { playwriter } from "./playwriter.mjs";
+import { anchorExists, APP_READY, guardMs, loadFactor, until, waitFor } from "./lib/wait.mjs";
 import { probeStep } from "./profile-probe.mjs";
 import { cleanAll, missingRemovals, selfTestCleanup } from "./lib/witness-cleanup.mjs";
 import { assertAttribution } from "./lib/attribution.mjs";
@@ -101,19 +102,18 @@ async function namesStage(config, rest, serverId, root) {
   const messageIds = [];
   try {
     assert.ok(await publish(config, setup) > 0, "no relay accepted the name witness profiles");
-    await sleep(2500);
     for (const item of identities) item.expected = item.expectName ?? friendlyGuestName(item.pubkey);
-    for (const item of identities) assert.equal(await lookupExpectedName(config, serverId, item.pubkey), item.expected, item.label + ": relays do not hold the planned name");
+    for (const item of identities) await waitFor(item.label + " name on relays", 3000, async function() { return await lookupExpectedName(config, serverId, item.pubkey) === item.expected; });
     assert.ok(await publish(config, posts) > 0, "no relay accepted the name witness messages");
     const found = new Map();
-    for (let attempt = 0; attempt < 30 && found.size < identities.length; attempt += 1) {
-      await sleep(2000);
+    await waitFor("name witness messages in Discord", 20000, async function() {
       const list = await rest("GET", "/channels/" + channelId + "/messages?limit=50");
       for (const item of identities) {
         const message = list.find(function(entry) { return String(entry.content).includes(item.marker); });
         if (message && !found.has(item.label)) { found.set(item.label, message); messageIds.push(String(message.id)); }
       }
-    }
+      return found.size === identities.length;
+    }, { intervalMs: 2000 }).catch(function(error) { console.log("PROFILE_WITNESS_NOTE " + error.message); });
     const lines = [];
     let webhookRows = 0;
     for (const item of identities) {
@@ -123,7 +123,7 @@ async function namesStage(config, rest, serverId, root) {
       if (message.webhook_id) webhookRows += 1;
       lines.push(item.label + "=" + (item.profile || item.nick ? "named" : "npub-fallback"));
     }
-    await sleep(4000);
+    await sleep(Math.round(4000 * loadFactor()));
     for (const item of identities) {
       const echoed = (await relayEvents(config, root, item.marker)).length;
       assert.equal(echoed, 1, item.label + ": the Zellous message exists " + String(echoed) + " times on the relays, the bridge echoed it back");
@@ -247,7 +247,7 @@ async function publish(config, events) {
   const pool = new SimplePool({ enableReconnect: true });
   try {
     await acquireRelayBudget(config, events.length);
-    const settled = await Promise.race([Promise.allSettled(events.flatMap(function(event) { return pool.publish(config.nostrRelays, event); })), sleep(12000).then(function() { return []; })]);
+    const settled = await Promise.race([Promise.allSettled(events.flatMap(function(event) { return pool.publish(config.nostrRelays, event); })), sleep(guardMs(3000)).then(function() { return []; })]);
     return settled.filter(function(entry) { return entry.status === "fulfilled"; }).length;
   } finally { pool.destroy(); }
 }
@@ -264,11 +264,11 @@ async function removeAndConfirm(config, signed) {
   const posted = signed.map(function(item) { return item.event; });
   assert.ok(await publish(config, removals) > 0, "no relay accepted the removals");
   let missing = posted.map(function(event) { return event.id; });
-  for (let attempt = 0; attempt < 6 && missing.length > 0; attempt += 1) {
-    await sleep(2000);
+  await waitFor("removals on relays", 6000, async function() {
     const pool = new SimplePool();
     try { missing = missingRemovals(posted, await pool.querySync(config.nostrRelays, { kinds: [5], "#e": posted.map(function(event) { return event.id; }), limit: 100 }, { maxWait: 8000 })); } finally { pool.destroy(); }
-  }
+    return missing.length === 0;
+  }, { intervalMs: 2000 }).catch(function(error) { console.log("PROFILE_WITNESS_NOTE " + error.message); });
   assert.equal(missing.length, 0, "removals not on any relay for " + missing.map(function(id) { return id.slice(0, 8); }).join(","));
 }
 
@@ -279,11 +279,11 @@ async function removeDiscord(rest, id) {
 async function confirmMirrorRemoved(config, mirrored) {
   let left = mirrored.map(function(event) { return event.id; });
   assert.ok(left.length > 0, "the Zellous copy of the bot message was never seen, so its removal cannot be checked");
-  for (let attempt = 0; attempt < 15 && left.length > 0; attempt += 1) {
-    await sleep(2000);
+  await waitFor("mirror removed on relays", 10000, async function() {
     const pool = new SimplePool();
     try { left = missingRemovals(mirrored, await pool.querySync(config.nostrRelays, { kinds: [5], "#e": mirrored.map(function(event) { return event.id; }), limit: 50 }, { maxWait: 8000 })); } finally { pool.destroy(); }
-  }
+    return left.length === 0;
+  }, { intervalMs: 2000 }).catch(function(error) { console.log("PROFILE_WITNESS_NOTE " + error.message); });
   assert.equal(left.length, 0, "the Zellous copy of the bot message was not removed: " + left.join(",").slice(0, 80));
 }
 
@@ -326,12 +326,12 @@ async function main() {
     const botMember = await rest("GET", "/guilds/" + config.discordGuildId + "/members/" + String(created.author.id));
     cases.unshift({ label: "bot", marker: botMarker, expected: expectedProfile(config, String(created.author.id), botMember) });
     assert.ok(await publish(config, events) > 0, "no relay accepted the witness events");
-    await sleep(8000);
-    mirrored = await relayEvents(config, root, botMarker);
+    mirrored = await waitFor("bot message mirrored", 10000, async function() { const seen = await relayEvents(config, root, botMarker); return seen.length > 0 ? seen : null; }, { intervalMs: 2000 });
     const joinStep = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const open = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')==='warez-and-wonders'});if(!a)return 'missing channel';a.click();return 'clicked'})()";
-    const result = await playwriter(["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", joinStep, "wait=6000", open, "wait=9000"].join(nl), ["wait=500", ...cases.map(function(item) { return probeStep(item.marker); })].join(nl));
-    const rows = result.secondEvalValues.slice(-cases.length).map(function(value) { return JSON.parse(value); });
+    const shown = cases.map(function(item) { return until("row " + item.label, "(function(){var r=JSON.parse(" + probeStep(item.marker).slice(5) + ");return String(r.text).indexOf(" + JSON.stringify(item.expected.name) + ")>=0&&r.images.indexOf(" + JSON.stringify(item.expected.avatarUrl) + ")>=0})()", 15000, { soft: true, guard: guardMs(4000) }); });
+    const result = await playwriter(["url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), joinStep, until("channel listed", anchorExists("warez-and-wonders"), 8000), open].join(nl), shown.join(nl), cases.map(function(item) { return probeStep(item.marker); }).join(nl));
+    const rows = result.evalValuesByBody[2].slice(-cases.length).map(function(value) { return JSON.parse(value); });
     const failures = [];
     const evidence = [];
     cases.forEach(function(item, index) {
