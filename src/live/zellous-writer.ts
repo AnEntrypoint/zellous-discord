@@ -1,3 +1,4 @@
+import type { StaffDeletions } from "./staff-deletions.js";
 import { finalizeEvent, verifyEvent, type Event } from "nostr-tools/pure";
 import { channelHash, dtag } from "../nostr.js";
 import type { Config } from "../config.js";
@@ -167,6 +168,8 @@ export class ZellousWriter {
     this.send(bridgedMessageEvent(key, channelRoot(this.serverId, channelId), failureText("zellous", operation), "Discord notices", null, [["e", zellousId, "", "reply"], ["p", authorPubkey]], Math.floor(Date.now() / 1000)));
   }
 
+  staff: Pick<StaffDeletions, "deletion"> | null = null;
+
   watch(handlers: ZellousSideHandlers): () => void {
     const subId = "zdb-side-" + this.serverId;
     const since = Math.floor(Date.now() / 1000) - SIDE_REPLAY_S;
@@ -183,7 +186,10 @@ export class ZellousWriter {
       }
       for (const target of targets) {
         const link = this.links.byZellous(target);
-        if (link && link.origin === "zellous" && (event.pubkey === link.authorPubkey || event.pubkey === ownerHex(this.config))) handlers.deletion(link, event.id, event.created_at);
+        if (link && link.origin === "zellous") {
+          if (event.pubkey === link.authorPubkey || event.pubkey === ownerHex(this.config)) handlers.deletion(link, event.id, event.created_at);
+          else if (event.kind === 5) this.staff?.deletion(event.id + ":" + link.zellousId, event.pubkey, link.channelId, () => { handlers.deletion(link, event.id, event.created_at); });
+        }
         const reaction = this.links.reaction(target);
         if (reaction && reaction.origin === "zellous" && reaction.pubkey === event.pubkey) handlers.reaction({ eventId: reaction.eventId, zellousId: reaction.zellousId, discordId: reaction.discordId, channelId: reaction.channelId, content: reaction.emoji, tags: [], pubkey: reaction.pubkey, removed: true }, event.created_at);
       }
