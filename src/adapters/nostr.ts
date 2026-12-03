@@ -36,6 +36,7 @@ export class NostrAdapter implements BridgeAdapter {
   readonly writer: ZellousWriter;
   readonly textModeration: TextModeration;
   private readonly nameRelays: DedicatedNamePool;
+  private readonly moderationRelays: DedicatedNamePool;
   private readonly watchedRelays: DedicatedNamePool;
   private readonly secondLookup: SecondLookup;
   private readonly startedAt = Date.now();
@@ -48,6 +49,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.writer = new ZellousWriter(config, serverId, this.ww.pool, echo, links, logger, this.watchedRelays as unknown as WirePool);
     const namePool = this.nameRelays;
     this.secondLookup = createSecondLookup(config.nostrRelays);
+    this.moderationRelays = createNameRelays(config.nostrRelays);
     this.names = new ZellousNames(namePool, serverId, {
       memoryPath: join(config.bridgeStateDir, "zellous-names.json"),
       direct: (filters, onEvent) => this.secondLookup.query(filters, onEvent),
@@ -65,9 +67,10 @@ export class NostrAdapter implements BridgeAdapter {
     wire.roles.subscribe(this.serverId);
     this.textModeration = new TextModeration({
       serverId: this.serverId,
-      subscribe: (id, filters, onEvent, onEose) => this.nameRelays.subscribe(id, filters, onEvent, onEose),
-      unsubscribe: (id) => this.nameRelays.unsubscribe?.(id),
-      connected: () => [...(this.nameRelays.relays?.values() ?? [])].filter((relay) => (relay as { ws?: { readyState?: number } }).ws?.readyState === 1).length,
+      subscribe: (id, filters, onEvent, onEose) => this.moderationRelays.subscribe(id, filters, onEvent, onEose),
+      unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id),
+      quorum: Math.min(BRIDGE_RELAY_QUORUM, config.nostrRelays.length),
+      connected: () => [...(this.moderationRelays.relays?.values() ?? [])].filter((relay) => (relay as { ws?: { readyState?: number } }).ws?.readyState === 1).length,
       mayModerate: (author, target) => wire.bans._mayModerate(this.serverId, author, target),
       admins: () => wire.roles.store.get(this.serverId)?.admins ?? [],
       rolesKnown: () => wire.roles.store.has(this.serverId),
@@ -255,6 +258,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.textModeration.close();
     this.secondLookup.close();
     this.nameRelays.disconnect();
+    this.moderationRelays.disconnect();
     this.ww.pool.disconnect();
   }
 
