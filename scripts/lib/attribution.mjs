@@ -13,7 +13,7 @@ export function assertAttribution(message, expectedName, marker, options = {}) {
   if (seen.form === "webhook") {
     assert.equal(seen.name, expectedName, "webhook post is not under the Zellous name " + expectedName + " (got " + seen.name + ")");
     assert.equal(seen.text, marker, "webhook post text is not the bare message");
-    if (options.avatar === true) assert.ok(seen.avatar, "webhook post has no avatar although the author has a picture");
+    if (options.avatar === true) assert.ok(seen.avatar, "webhook post has no avatar although the author has a picture: author " + expectedName);
     return seen;
   }
   assert.equal(String(message.content), visibleDiscordContent(expectedName, marker), "visible attribution mismatch for " + expectedName);
