@@ -19,9 +19,11 @@ export const BRIDGE_RELAYS = [
   "wss://relay.primal.net",
   "wss://relay.snort.social",
   "wss://relay.nostr.net",
-  "wss://nostr.sathoarder.com"
+  "wss://nostr.sathoarder.com",
+  "wss://purplerelay.com"
 ];
 export const BRIDGE_RELAY_QUORUM = 3;
+export const BRIDGE_RELAY_FLOOR = 4;
 export const RELAY_LIMIT_PER_MINUTE = 120;
 export const DEFAULT_RELAYS = BRIDGE_RELAYS;
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RelayPool } from "wireweave/relay-pool";
 import { BLOCK_BASE_MS, PROBE_WAIT_MS, RelayBlocks, refusalKind, statedWaitMs, type BlockablePool } from "../../src/relay-blocks.js";
-import { connectivityFeatures, relayStateFrom, relaysAtFloor } from "../../src/connectivity.js";
+import { connectivityFeatures, relayStateFrom, relaysBelowFloor } from "../../src/connectivity.js";
 import { ALERT_RULES, AlertEngine } from "../../src/alerts.js";
 
 const urls = ["wss://a.example", "wss://b.example", "wss://c.example", "wss://d.example"];
@@ -86,13 +86,15 @@ test("the wireweave pool stops sending events to a refusing relay, keeps the soc
   } finally { pool.disconnect(); }
 });
 
-test("a refusing relay does not count toward the floor, and the alert fires before the quorum is lost", () => {
-  const spare = relayStateFrom(urls, urls, () => 1, 3);
-  assert.equal(relaysAtFloor(spare), false);
-  const one = relayStateFrom(urls, urls, () => 1, 3, [urls[2]]);
-  assert.deepEqual([one.connected.length, one.blocked, relaysAtFloor(one), connectivityFeatures(null, one)], [3, [urls[2]], true, []]);
-  const two = relayStateFrom(urls, urls, () => 1, 3, [urls[1], urls[2]]);
-  assert.deepEqual(connectivityFeatures(null, two), ["relays-below-quorum"]);
+test("a refusing relay does not count, the alert fires below four usable relays and the quorum stays three", () => {
+  const five = [...urls, "wss://fifth.example"];
+  assert.equal(relaysBelowFloor(relayStateFrom(five, five, () => 1, 3)), false);
+  const one = relayStateFrom(five, five, () => 1, 3, [five[2]]);
+  assert.deepEqual([one.connected.length, relaysBelowFloor(one)], [4, false]);
+  const two = relayStateFrom(five, five, () => 1, 3, [five[1], five[2]]);
+  assert.deepEqual([two.connected.length, two.blocked, relaysBelowFloor(two), connectivityFeatures(null, two)], [3, [five[1], five[2]], true, []]);
+  const three = relayStateFrom(five, five, () => 1, 3, [five[0], five[1], five[2]]);
+  assert.deepEqual(connectivityFeatures(null, three), ["relays-below-quorum"]);
   const engine = new AlertEngine(ALERT_RULES.filter((rule) => rule.name === "relays_at_floor"));
   for (let at = 0; at <= 75000; at += 15000) engine.record({ at, values: { "relays.at_floor": 1 } });
   assert.deepEqual(engine.evaluate(75000).firing, ["relays_at_floor"]);
