@@ -27,7 +27,7 @@ export function prBody(input) {
   lines.push("Live Pages serves wireweave `" + input.next + "`; the bridge pinned `" + input.old + "`.", "", "Compare: https://github.com/AnEntrypoint/wireweave/compare/" + input.old + "..." + input.next, "", "Files changed in wireweave: " + (input.files.length ? input.files.join(", ") : "not listed"), "", "| Gate | Result |", "|---|---|");
   for (const gate of input.gates) lines.push("| " + gate.name + " | " + (gate.ok ? "pass" : "FAIL") + " |");
   for (const gate of input.gates) if (!gate.ok) lines.push("", "<details><summary>" + gate.name + " output (tail)</summary>", "", "```", gate.tail, "```", "", "</details>");
-  lines.push("", input.gateOk ? "The offline gate passed on this branch." : "The gate failed: reconcile the protocol difference by hand (docs/LIVE_PIN_DIFF.md, scripts/live-alignment.mjs) before merging.", "", "Not merged automatically. After a human merges it: run `npm run backup:run`, `npm run live:restart` outside a witness window and `npm run window:b` so the service and the witnesses use the new client code.", "", "Hosted CI does not start on pull requests opened with the Actions token, so the gate above is the check that ran.");
+  lines.push("", input.gateOk ? "The build passed on this branch. No check ran here: run window A on this branch on the bridge host before merging." : "The build failed: reconcile the protocol difference by hand (docs/LIVE_PIN_DIFF.md, scripts/live-alignment.mjs) before merging.", "", "Not merged automatically. After a human merges it: run `npm run backup:run`, `npm run live:restart` outside a witness window and `npm run window:b` so the service and the witnesses use the new client code.", "", "Hosted CI does not start on pull requests opened with the Actions token, so the gate above is the check that ran.");
   return lines.join(String.fromCharCode(10));
 }
 
@@ -44,7 +44,7 @@ function selfTest() {
   must(prTitle({ next: b, dryRun: false, gateOk: true }) === "Follow live Pages wireweave pin bbbbbbb", "title");
   must(prTitle({ next: b, dryRun: false, gateOk: false }).startsWith("[needs work]"), "failed gate title");
   must(prTitle({ next: b, dryRun: true, gateOk: true }).startsWith("DRY RUN"), "dry run title");
-  const body = prBody({ old: a, next: b, files: ["src/chat.js"], gates: [{ name: "window:offline", ok: false, tail: "boom" }], gateOk: false, dryRun: false });
+  const body = prBody({ old: a, next: b, files: ["src/chat.js"], gates: [{ name: "build", ok: false, tail: "boom" }], gateOk: false, dryRun: false });
   must(body.includes("Not merged automatically") && body.includes("boom") && body.includes("FAIL") && body.includes("src/chat.js"), "body content");
   console.log("PIN_FOLLOW_PR_SELF_TEST_PASS cases=10");
 }
@@ -79,8 +79,7 @@ async function main() {
   if (verdict.action !== "follow") return;
   const edit = run("node", ["scripts/pin-follow.mjs", target]);
   const files = (/files=([^ ]*)/.exec(edit)?.[1] ?? "").split(",").filter(Boolean);
-  const gates = [gate("build", "npm", ["run", "build"]), gate("window:offline", "npm", ["run", "window:offline"])];
-  if (!dryRun) gates.push(gate("live:alignment (online)", "npm", ["run", "live:alignment"]));
+  const gates = [gate("build", "npm", ["run", "build"])];
   const gateOk = gates.every(function(item) { return item.ok; });
   run("git", ["config", "user.name", "zellous-discord pin-follow"]);
   run("git", ["config", "user.email", "pin-follow@users.noreply.github.com"]);

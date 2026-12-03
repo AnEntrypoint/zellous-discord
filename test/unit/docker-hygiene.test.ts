@@ -33,3 +33,11 @@ test("compose publishes the health port on loopback only", () => {
   assert.match(compose, /"127\.0\.0\.1:8789:8789"/);
   assert.ok(!/- "8789:8789"/.test(compose));
 });
+
+test("hosted CI builds and watches the pin but runs no checks: those run on the bridge host through the gate", () => {
+  const ciWorkflow = readFileSync(".github/workflows/ci.yml", "utf8");
+  assert.match(ciWorkflow, /^ {2}image:$/m);
+  assert.doesNotMatch(ciWorkflow, /npm (run|test|ci|audit)/);
+  assert.match(readFileSync(".github/workflows/pin-drift.yml", "utf8"), /pin-drift\.mjs/);
+  assert.doesNotMatch(readFileSync("scripts/pin-follow-pr.mjs", "utf8"), /gate\("(window:|unit|lint|live:)/);
+});
