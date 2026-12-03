@@ -163,7 +163,7 @@ export class BridgeService {
     await this.engine.start();
     phase("engine started");
     if (this.zellous instanceof NostrAdapter) {
-      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), sideSubscriptions(this.zellous), () => mapping.carriedRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names, this.zellous.textModeration);
+      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), sideSubscriptions(this.zellous), () => mapping.carriedRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names, this.zellous.textModeration, this.zellous.discordAuthors);
       this.forum.start();
       const radioRooms = () => new Map(mapping.carriedRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
       this.radio = new RadioController(this.zellous.sidePool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, fetchMode: config.radioFetchMode });
@@ -421,6 +421,7 @@ export class BridgeService {
       unsubscribe: (id) => { zellous.sidePool.unsubscribe?.(id); },
       post: (channelId) => discord.startTyping(channelId),
       allowed: (pubkey) => zellous.textModeration.clear(pubkey),
+      silenced: (pubkey, channelId) => zellous.discordAuthors.refused(pubkey, channelId, "typing") !== null,
       failed: (message) => log.warn("typing not shown in discord", { message: message.slice(0, 160) })
     });
     this.typing = typing;
@@ -630,6 +631,7 @@ export class BridgeService {
       startup: { channelListReads: this.startupChannelListReads, channelListReadsTotal: channelListReads() },
       bridgeRole: this.bridgeRole ? this.bridgeRole.report() : null,
       policyReads: this.zellous instanceof NostrAdapter ? this.zellous.policyReads() : null,
+      discordAuthors: this.zellous instanceof NostrAdapter ? this.zellous.discordAuthors.report() : null,
       webhooks: this.discord instanceof DiscordAdapter && this.discord.webhooks ? { enabled: true, ...this.discord.webhooks.mode(), sent: this.discord.webhooks.sent, fallbacks: this.discord.webhooks.fallbacks, failures: this.discord.webhooks.failures, lastError: this.discord.webhooks.lastError } : { enabled: false, mode: "degraded-prefix", hint: "DISCORD_WEBHOOKS is off: Zellous names and avatars show as a [name] prefix" },
       guests: { state: this.guestsState === "on" && this.bridgeRole?.signingWith() === "none" ? "waiting-for-bridge-role" : this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0, rooms: this.guestPublisher?.roomCount() ?? 0, lastRosterAt: this.guestPublisher?.lastRosterAt ? new Date(this.guestPublisher.lastRosterAt).toISOString() : null, lastRosterRoom: this.guestPublisher?.lastRosterRoom || null, lastRosterAgeMs: this.guestPublisher ? this.guestPublisher.rosterAgeMs() : null, heartbeatMs: GUESTS_HEARTBEAT_MS },
       soundboard: this.sb ? { registration: this.sbRegistration, plays: this.sb.plays, refusals: this.sb.refusals, errors: this.sb.errors } : null,

@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { loadConfig } from "../../src/config.js";
 import { publicKeyHex } from "../../src/identity.js";
 import { ForumBridge } from "../../src/forum/bridge.js";
+import type { DiscordAuthorBar } from "../../src/live/discord-authors.js";
 import { buildForumPost, buildForumReply, snowflakeMs } from "../../src/forum/events.js";
 import { ForumStore } from "../../src/forum/store.js";
 import { Logger } from "../../src/logger.js";
@@ -19,7 +20,7 @@ const forumId = "1046993089752993792";
 const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: "", BRIDGE_STATE_DIR: mkdtempSync(join(tmpdir(), "zdb-forum-seed-")) });
 const logger = new Logger("error", function() {});
 
-function harness(startedAt = Date.now()) {
+function harness(startedAt = Date.now(), authors: DiscordAuthorBar | null = null) {
   const published: Event[] = [];
   const calls: Array<{ method: string; path: string; body?: Body }> = [];
   const pool = { publish: (event: Event) => { published.push(event); }, subscribe: () => {}, unsubscribe: () => {} };
@@ -52,7 +53,7 @@ function harness(startedAt = Date.now()) {
     }
     return null;
   };
-  const bridge = new ForumBridge(config, serverId, logger, pool, () => [forumId], store, call as never, async () => {});
+  const bridge = new ForumBridge(config, serverId, logger, pool, () => [forumId], store, call as never, async () => {}, null, null, authors);
   return { bridge, published, calls, threads, messages, store };
 }
 
@@ -203,4 +204,27 @@ test("a zellous reply that arrives before the discord thread exists is mirrored 
   const replied = h.calls.filter((call) => call.method === "POST" && /messages$/.test(call.path));
   assert.equal(replied.length, 1, "queued reply was dropped or duplicated");
   assert.ok(String(replied[0].body?.content).endsWith("early reply"));
+});
+
+test("a refused discord author's forum posts and replies stay out of zellous, and are not carried later", async function() {
+  const refusedKey = publicKeyHex(discordMessageKey(config, "222"));
+  const bannedStarter = publicKeyHex(discordMessageKey(config, "444"));
+  let lifted = false;
+  const h = harness(Date.now(), { settled: async () => {}, refused: (pubkey) => !lifted && (pubkey === refusedKey || pubkey === bannedStarter) ? "banned" : null });
+  const open = "1500000000000000000";
+  const barred = "1600000000000000000";
+  h.threads.push({ id: open, name: "Open", parent_id: forumId }, { id: barred, name: "Barred", parent_id: forumId });
+  h.messages[open] = [
+    { id: open, type: 0, content: "starter text", author: { id: "111", username: "alice", bot: false } },
+    { id: "1500000000000000001", type: 0, content: "refused reply", author: { id: "222", username: "bob", bot: false } },
+    { id: "1500000000000000002", type: 0, content: "welcome reply", author: { id: "111", username: "alice", bot: false } }
+  ];
+  h.messages[barred] = [{ id: barred, type: 0, content: "refused starter", author: { id: "444", username: "dan", bot: false } }];
+  await h.bridge.pollDiscord();
+  lifted = true;
+  await h.bridge.pollDiscord();
+  const texts = h.published.filter((event) => event.kind !== 0).map((event) => event.content);
+  assert.ok(texts.some((text) => text.includes("starter text")));
+  assert.ok(texts.some((text) => text.includes("welcome reply")));
+  assert.ok(!texts.some((text) => text.includes("refused")));
 });

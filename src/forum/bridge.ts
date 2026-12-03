@@ -1,5 +1,6 @@
 import type { Event, Filter } from "nostr-tools";
 import { discordRequest } from "../adapters/discord.js";
+import type { DiscordAuthorBar } from "../live/discord-authors.js";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 import { discordMessageKey, discordProfileEvent, liveClientAuthor, parseAttribution, visibleDiscordContent } from "../live/source.js";
@@ -55,7 +56,8 @@ export class ForumBridge {
     private readonly call: DiscordCall = discordRequest,
     private readonly pause: (ms: number) => Promise<void> = sleep,
     private readonly names: { resolve(pubkey: string): Promise<string> } | null = null,
-    private readonly moderation: TextBar | null = null
+    private readonly moderation: TextBar | null = null,
+    private readonly authors: DiscordAuthorBar | null = null
   ) {
     this.profiles = new ProfileResolver(config, async (userId) => {
       try { return await this.call(config, "GET", "/guilds/" + config.discordGuildId + "/members/" + userId) as DiscordMemberBody; } catch { return null; }
@@ -107,10 +109,11 @@ export class ForumBridge {
     let newThreads = 0;
     let newReplies = 0;
     try {
+      await this.authors?.settled();
       const all: Array<{ thread: DiscordThread; forumId: string }> = [];
       for (const forumId of this.forumIds()) for (const thread of await this.threadsOf(forumId)) all.push({ thread, forumId });
       all.sort((a, b) => (BigInt(b.thread.id) > BigInt(a.thread.id) ? 1 : -1));
-      const fresh = all.filter((item) => !this.store.thread(item.thread.id)).slice(0, NEW_THREADS_PER_POLL);
+      const fresh = all.filter((item) => !this.store.thread(item.thread.id) && !this.store.threadRefused(item.thread.id)).slice(0, NEW_THREADS_PER_POLL);
       for (const item of fresh) if (await this.mirrorThread(item.thread, item.forumId)) newThreads += 1;
       for (const item of all) {
         if (newReplies >= NEW_REPLIES_PER_POLL) break;
@@ -129,6 +132,7 @@ export class ForumBridge {
     const profile = await this.identity(starter.author);
     const username = profile.name;
     const key = discordMessageKey(this.config, starter.author.id);
+    if (this.authors?.refused(publicKeyHex(key), forumId, "forum-post")) { this.store.refuseThread(thread.id); return null; }
     const event = buildForumPost(key, this.serverId, forumId, thread.name, messageBody(starter) || thread.name, username, Math.floor(snowflakeMs(thread.id) / 1000), profile.avatarUrl);
     await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
     const record = { threadId: thread.id, forumId, postId: String(event.id), postPubkey: String(event.pubkey), origin: "discord" as const, lastMessageId: starter.id };
@@ -151,7 +155,7 @@ export class ForumBridge {
         const username = profile.name;
         const key = discordMessageKey(this.config, message.author.id);
         const body = messageBody(message);
-        if (body) {
+        if (body && !this.authors?.refused(publicKeyHex(key), record.forumId, "forum-reply")) {
           const event = buildForumReply(key, record.postId, record.postPubkey, body, username, Math.floor(snowflakeMs(message.id) / 1000), profile.avatarUrl);
           await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
           this.store.rememberReply(message.id, String(event.id));
