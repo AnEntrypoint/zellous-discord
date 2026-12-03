@@ -188,7 +188,7 @@ export class ZellousWriter {
         const link = this.links.byZellous(target);
         if (link && link.origin === "zellous") {
           if (event.pubkey === link.authorPubkey || event.pubkey === ownerHex(this.config)) handlers.deletion(link, event.id, event.created_at);
-          else if (event.kind === 5) this.staff?.deletion(event.id + ":" + link.zellousId, event.pubkey, link.channelId, () => { handlers.deletion(link, event.id, event.created_at); });
+          else if (event.kind === 5) this.staff?.deletion(event.id + ":" + link.zellousId, event.pubkey, link.channelId, link.authorPubkey, () => { handlers.deletion(link, event.id, event.created_at); });
         }
         const reaction = this.links.reaction(target);
         if (reaction && reaction.origin === "zellous" && reaction.pubkey === event.pubkey) handlers.reaction({ eventId: reaction.eventId, zellousId: reaction.zellousId, discordId: reaction.discordId, channelId: reaction.channelId, content: reaction.emoji, tags: [], pubkey: reaction.pubkey, removed: true }, event.created_at);

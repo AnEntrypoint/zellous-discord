@@ -259,6 +259,10 @@ When live Pages starts serving a different wireweave commit than LIVE_WIREWEAVE_
 
 Dry run: gh workflow run pin-follow.yml -f dry_run=true -f simulate_sha=<any wireweave commit> opens a draft "DRY RUN" pull request on pin-follow-dry-run/<sha> with the label pin-follow-dry-run; close it and delete the branch afterwards (gh pr close <n> --delete-branch).
 
+### What hosted CI may check
+
+Hosted CI builds the runtime image with its npm cache and runs the pin monitor. Checks run on this host through the gate. One exception, decided by the owner on 2026-12-03: the two image inspection steps in .github/workflows/ci.yml stay in CI, because they need a docker daemon this host lacks. They assert that the image runs unprivileged and holds no secrets or state (no .env, ledger, tests or docs), and that it declares the /ready health check. Nothing else that this host can run is added to CI.
+
 ## 10. Relay publish gate
 
 Why: relay.nostr.net refuses more than 120 events per 60 seconds per IP ("rate-limited: too many events from your IP"), the bridge talks to every relay from one IP through two relay pools (sync and the voice bridge peer), and wireweave's own per-pool budget (burst 30, 3 per second) allowed 180 events per minute per pool. src/publish-gate.ts is one process-wide token bucket in front of both pools (attached in createNodeWireweave; the pool's own budget is switched off). RELAY_PUBLISH_BURST (default 30) and RELAY_PUBLISH_PER_MINUTE (default 84) set it, and the configuration refuses a pair whose sum exceeds 120, so in any 60 seconds the bridge sends at most 114 events to each relay.
@@ -599,7 +603,7 @@ Answers: dispatcher's answers-bridge-p1.md. The engine is imported from the pinn
 | Item | State | Needs from zellous |
 |---|---|---|
 | carry nothing marked or unknown restricted | built (section 18); the marker the bridge reads and writes is `restricted: true` on the channel list entry | the same field name and isPublic() in the engine, then the bridge calls it for the list half |
-| staff deletions | built: a deletion of a Zellous message by someone decide() allows manage-messages in that channel removes the Discord copy. Admins and custom roles with the bit; built-in moderators lack it. A Discord original is never deleted from Zellous | nothing |
+| staff deletions | built: a deletion of a Zellous message by someone decide() allows manage-messages in that channel, with the message author as target, removes the Discord copy (so the deleter must outrank the author; the client also lets a legacy owner or admin role delete regardless of rank, the bridge does not). Admins and custom roles with the bit; built-in moderators lack it. A Discord original is never deleted from Zellous | nothing |
 | slowmode, timeout and ban for Discord authors | not built | slowmode in rules (seconds per channel, judged on created_at) in a pinned engine |
 | automod | the bridge runs none; it will honour flags and deletes | the deterministic action event |
 | limits event moderation.policy {slowmode, automod, notCarried, pin} | not built | the client accepting it |

@@ -27,10 +27,10 @@ test("a deletion is honoured only for someone the engine grants manage-messages"
   const r = rig();
   r.deliver(roles(owner, { admins: [getPublicKey(admin)], mods: [getPublicKey(moderator)] }));
   await r.settle();
-  assert.equal(r.staff.may(getPublicKey(owner), "1"), true);
-  assert.equal(r.staff.may(getPublicKey(admin), "1"), true);
-  assert.equal(r.staff.may(getPublicKey(moderator), "1"), false);
-  assert.equal(r.staff.may(getPublicKey(stranger), "1"), false);
+  assert.equal(r.staff.may(getPublicKey(owner), "1", getPublicKey(stranger)), true);
+  assert.equal(r.staff.may(getPublicKey(admin), "1", getPublicKey(stranger)), true);
+  assert.equal(r.staff.may(getPublicKey(moderator), "1", getPublicKey(stranger)), false);
+  assert.equal(r.staff.may(getPublicKey(stranger), "1", getPublicKey(stranger)), false);
   r.staff.close();
 });
 
@@ -38,14 +38,14 @@ test("a roles event from someone who is not the owner grants nothing", async () 
   const r = rig();
   r.deliver(roles(stranger, { admins: [getPublicKey(stranger)] }));
   await r.settle();
-  assert.equal(r.staff.may(getPublicKey(stranger), "1"), false);
+  assert.equal(r.staff.may(getPublicKey(stranger), "1", getPublicKey(stranger)), false);
   r.staff.close();
 });
 
 test("a deletion that arrives before the roles is carried out once they arrive", async () => {
   const r = rig();
   let acted = 0;
-  r.staff.deletion("k", getPublicKey(admin), "1", () => { acted += 1; });
+  r.staff.deletion("k", getPublicKey(admin), "1", getPublicKey(stranger), () => { acted += 1; });
   assert.equal(acted, 0);
   r.deliver(roles(owner, { admins: [getPublicKey(admin)] }));
   await r.settle();
@@ -63,9 +63,9 @@ test("deletions wait while the policy has not been read from a majority of relay
   r.clock.now += 2000;
   r.clock.answering = false;
   assert.equal(r.staff.reads.state(), "reduced");
-  assert.equal(r.staff.may(getPublicKey(admin), "1"), false);
+  assert.equal(r.staff.may(getPublicKey(admin), "1", getPublicKey(stranger)), false);
   let done = 0;
-  r.staff.deletion("k", getPublicKey(admin), "1", () => { done += 1; });
+  r.staff.deletion("k", getPublicKey(admin), "1", getPublicKey(stranger), () => { done += 1; });
   r.clock.now += 60000;
   assert.equal(r.staff.reads.state(), "closed");
   assert.equal(done, 0);
@@ -83,4 +83,19 @@ test("a read answered by less than a majority is not a good read", async () => {
   assert.equal(staff.reads.state(), "closed");
   assert.equal(staff.reads.report().relaysNeeded, 3);
   staff.close();
+});
+
+test("a deletion is refused when the author of the message outranks or equals the one deleting it", async () => {
+  const r = rig();
+  const second = generateSecretKey();
+  r.deliver(roles(owner, { admins: [getPublicKey(admin), getPublicKey(second)], mods: [getPublicKey(moderator)] }));
+  await r.settle();
+  assert.equal(r.staff.may(getPublicKey(admin), "1", getPublicKey(moderator)), true);
+  assert.equal(r.staff.may(getPublicKey(admin), "1", getPublicKey(second)), false);
+  assert.equal(r.staff.may(getPublicKey(admin), "1", server.split(":")[0]), false);
+  assert.equal(r.staff.may(server.split(":")[0], "1", getPublicKey(admin)), true);
+  let done = 0;
+  r.staff.deletion("k", getPublicKey(admin), "1", getPublicKey(second), () => { done += 1; });
+  assert.equal(done, 0);
+  r.staff.close();
 });
