@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
 import { HubForwarding, type ForwardVoice, type ForwardingState } from "./hub-forward.js";
 import { DeadSessionWatch, type WatchedVoice } from "./dead-session.js";
+import { staffOf } from "./moderation.js";
 import { ModerationGate, type GuestAlias, type ModeratedVoice, type ModerationPool, type ModerationView } from "./moderation-gate.js";
 import { capAudioBandwidth, OPUS_MAX_KBPS } from "./limits.js";
 import type { WireAudioTrack, WireEvent, WireEventTarget, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
@@ -322,13 +323,13 @@ export class ZellousVoiceBridge {
       roles.subscribe(this.serverId);
       roles.addEventListener("updated", () => { if (voice._qualityPending) voice._onQualityEvent?.(voice._qualityPending); this.moderation?.refresh(); });
     }
-    const wire = this.ww as unknown as { bans: { _mayModerate(serverId: string, author: string, target: string): boolean }; roles: { store: Map<string, { admins?: string[] }> }; pool: ModerationPool };
+    const wire = this.ww as unknown as { bans: { _mayModerate(serverId: string, author: string, target: string, action: string): boolean }; roles: { store: Map<string, { admins?: string[]; mods?: string[] }> }; pool: ModerationPool };
     const moderation = new ModerationGate({
       serverId: this.serverId,
       self: voiceBridgePubkey(this.config),
       pool: wire.pool,
-      mayModerate: (author, target) => wire.bans._mayModerate(this.serverId, author, target),
-      admins: () => wire.roles.store.get(this.serverId)?.admins ?? [],
+      mayModerate: (author, target, action) => wire.bans._mayModerate(this.serverId, author, target, action),
+      staff: () => staffOf(wire.roles.store.get(this.serverId)),
       report: (pubkey, speaker, listener) => this.logger.info("zellous voice moderation", { peer: pubkey.slice(0, 8), speaker, listener })
     });
     this.moderation = moderation;

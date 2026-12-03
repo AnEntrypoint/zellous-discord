@@ -7,7 +7,7 @@ const NAMESPACES = ["vmod", "kick", "ban", "unban", "timeout"] as const;
 
 type Namespace = (typeof NAMESPACES)[number] | "move";
 
-export type MayModerate = (author: string, target: string) => boolean;
+export type MayModerate = (author: string, target: string, action: string) => boolean;
 export type BlockReason = "checking" | "banned" | "timed-out" | "disconnected" | "moved" | "server-muted" | "server-deafened";
 export type AimedAction = "server-mute" | "server-deafen" | "move" | "disconnect";
 
@@ -18,6 +18,10 @@ interface Decision {
   deaf: boolean;
   moveTo: string;
   expiry: number;
+}
+
+export function staffOf(roles: { admins?: string[]; mods?: string[] } | undefined): string[] {
+  return [...(roles?.admins ?? []), ...(roles?.mods ?? [])];
 }
 
 export function moderationFilters(serverId: string, signers: string[], targets: string[], namespaces: ReadonlyArray<(typeof NAMESPACES)[number]> = NAMESPACES): Filter[] {
@@ -66,7 +70,7 @@ export class VoiceModeration {
 
   private latest(ns: Namespace, target: string): Decision | null {
     let found: Decision | null = null;
-    for (const record of this.records.get(ns + "|" + target)?.values() ?? []) if ((!found || record.at > found.at) && this.mayModerate(record.author, target)) found = record;
+    for (const record of this.records.get(ns + "|" + target)?.values() ?? []) if ((!found || record.at > found.at) && this.mayModerate(record.author, target, ns === "move" ? "vmod" : ns)) found = record;
     return found;
   }
 

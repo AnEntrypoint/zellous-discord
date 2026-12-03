@@ -129,7 +129,7 @@
     "nostr-tools": "2.26.1",
     "opusscript": "0.0.8",
     "werift": "0.28.0",
-    "wireweave": "github:AnEntrypoint/wireweave#006e1ce19e02d28bf3b9b5ad85cf21039db40279",
+    "wireweave": "github:AnEntrypoint/wireweave#dfc2074b775896cdb143ae1b918e571a72c838d4",
     "ws": "8.23.0",
     "xstate": "5.33.4",
     "zod": "4.6.7"

@@ -21,7 +21,7 @@ export interface TextModerationPorts {
   quorum: number;
   graceMs?: number;
   mayModerate: MayModerate;
-  admins(): string[];
+  staff(): string[];
   rolesKnown(): boolean;
   blocked(pubkey: string, route: string, reason: string): void;
   now?: () => number;
@@ -67,7 +67,7 @@ export class TextModeration implements TextBar {
   }
 
   private signers(): string[] {
-    return [...new Set([this.ports.serverId.split(":")[0], ...this.ports.admins()])].sort();
+    return [...new Set([this.ports.serverId.split(":")[0], ...this.ports.staff()])].sort();
   }
 
   refresh(): void {
