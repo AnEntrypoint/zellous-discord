@@ -1,8 +1,11 @@
+import { policy } from "wireweave";
+
 export type CarryReason = "carried" | "hidden-on-discord" | "marked-restricted" | "not-listed" | "unknown";
 
 export interface ListedChannel {
   id?: unknown;
   restricted?: unknown;
+  parentChannelId?: unknown;
   memberThread?: unknown;
 }
 
@@ -39,7 +42,7 @@ export function listedMarks(entries: ListedChannel[]): Map<string, boolean> {
   const marks = new Map<string, boolean>();
   for (const entry of entries) {
     const id = entry.memberThread ? undefined : LISTED.exec(String(entry.id ?? ""))?.[1];
-    if (id) marks.set(id, markedRestricted(entry));
+    if (id) marks.set(id, markedRestricted(entry) || !policy.isPublic(entries, String(entry.id)));
   }
   return marks;
 }
