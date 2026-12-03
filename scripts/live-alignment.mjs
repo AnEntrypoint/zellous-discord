@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { extractPin, fetchText, PAGES_INDEX } from "./lib/live-pin.mjs";
 
 const nl = String.fromCharCode(10);
 const livePin = "e45a83852ac6dd0ed2dd6ac50cbcf5dc8612b2eb";
 const previousLivePin = "1402722ce6cf2bb279e89d81f72c1730c05a7533";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
 const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com", "wss://relay.nostrcheck.me"];
-const pagesIndex = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
+const SETTLE_MS = 90000;
 const pagesBridge = "https://anentrypoint.github.io/zellous/js/wireweave-bridge.js";
 const changedFiles = ["src/hub-liveness.js","src/lane-analyser.js","src/lane-host.js","src/lane-worker.js","src/modules/voice-thread.js","src/servers.js","src/unread.js","src/vad/clip-filter.js","src/vad/detector.js","src/vad/index.js","src/vad/rnnoise-loader.js","src/vad/stream-tap.js","src/voice-thread-audio.js","src/voice.js"];
 const allowedDevPinFiles = new Set(["AGENTS.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", "docs/LIVE_PIN_DIFF.md", "docs/SPEC_ALIGNMENT.md", "src/config.ts", "scripts/live-alignment.mjs", "scripts/spec-alignment.mjs", "test/unit/live-alignment.test.ts"]);
@@ -15,18 +16,6 @@ const requiredVoiceFields = ["relay", "streamId", "src", "muteMs", "unmuteMs", "
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
-}
-
-async function fetchText(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
-  if (!response.ok) throw new Error("fetch failed " + String(response.status) + " " + url);
-  return response.text();
-}
-
-function extractPin(indexText) {
-  const key = "wireweave@";
-  const start = indexText.indexOf(key) + key.length;
-  return indexText.slice(start, start + 40);
 }
 
 function extractRelays(bridgeText) {
@@ -71,7 +60,27 @@ function assertNoStaleLivePin(files) {
 
 function assertLiveArtifacts(indexText, bridgeText) {
   assert(extractPin(indexText) === livePin, "live Pages pin mismatch");
+  assertLiveRelays(bridgeText);
+}
+
+function assertLiveRelays(bridgeText) {
   assert(JSON.stringify(extractRelays(bridgeText)) === JSON.stringify(liveRelays), "live Pages relay default mismatch");
+}
+
+async function checkLive({ read, startPin, settle }) {
+  const attempt = async function() {
+    const page = await read();
+    try { assertLiveArtifacts(page.index, page.bridge); } catch (error) { return { page, error }; }
+    return { page, error: null };
+  };
+  if (!(await attempt()).error) return { verdict: "aligned", pin: livePin };
+  await settle();
+  const second = await attempt();
+  if (!second.error) return { verdict: "aligned-after-retry", pin: livePin };
+  const pin = extractPin(second.page.index);
+  if (pin === livePin || startPin !== livePin) throw second.error;
+  assertLiveRelays(second.page.bridge);
+  return { verdict: "moved-during-run", pin };
 }
 
 function assertNoStaleDevPin(files) {
@@ -139,7 +148,31 @@ function expectThrow(operation, label) {
   assert(threw, label + " did not fail");
 }
 
-function selfTest() {
+async function selfTestRun(bridge) {
+  const page = function(pin, relays = bridge) { return { index: "wireweave@" + pin, bridge: relays }; };
+  const run = async function(pages, startPin) {
+    let reads = 0;
+    let waits = 0;
+    const result = await checkLive({ read: async function() { reads += 1; return pages[Math.min(reads, pages.length) - 1]; }, startPin, settle: async function() { waits += 1; } });
+    return { ...result, waits };
+  };
+  const refused = async function(pages, startPin, label) {
+    let threw = false;
+    try { await run(pages, startPin); } catch { threw = true; }
+    assert(threw, label + " did not fail");
+  };
+  const next = "f".repeat(40);
+  const wrongRelays = "state.nostrRelays || [" + String.fromCharCode(34) + "wss://elsewhere" + String.fromCharCode(34) + "]";
+  assert((await run([page(livePin)], livePin)).waits === 0, "an aligned page waited");
+  assert((await run([page(next), page(livePin)], null)).verdict === "aligned-after-retry", "a page that settled did not pass");
+  assert((await run([page(next)], livePin)).verdict === "moved-during-run", "a push during the run failed the run");
+  await refused([page(next)], null, "a pin mismatch with no pin read at the start");
+  await refused([page(next)], next, "a pin mismatch present when the run started");
+  await refused([page(next, wrongRelays)], livePin, "a relay mismatch behind a push during the run");
+  await refused([page(livePin, wrongRelays)], livePin, "a relay mismatch on the pinned page");
+}
+
+async function selfTest() {
   const stale = new Map([["package.json", "github:AnEntrypoint/wireweave#" + devPin]]);
   expectThrow(function() { assertNoStaleDevPin(stale); }, "stale development pin");
   const staleLive = new Map([["src/config.ts", previousLivePin]]);
@@ -161,20 +194,24 @@ function selfTest() {
   expectThrow(function() { assertLiveArtifacts("wireweave@" + previousLivePin, bridge); }, "stale live Pages pin");
   expectThrow(function() { extractRelays("state.relaysSomewhereElse"); }, "a page that does not say where its relays come from");
   assert(JSON.stringify(extractRelays("...(state.nostrRelays ? { relays: state.nostrRelays } : {})")) === JSON.stringify(liveRelays), "library relay default mismatch");
+  await selfTestRun(bridge);
   console.log("LIVE_ALIGNMENT_SELF_TEST_PASS");
 }
 
 async function main() {
   if (process.argv.includes("--self-test")) {
-    selfTest();
+    await selfTest();
     return;
   }
   const files = readTracked();
   const offline = process.argv.includes("--offline");
   if (!offline) {
-    const indexText = await fetchText(pagesIndex);
-    const bridgeText = await fetchText(pagesBridge);
-    assertLiveArtifacts(indexText, bridgeText);
+    const result = await checkLive({
+      read: async function() { return { index: await fetchText(PAGES_INDEX), bridge: await fetchText(pagesBridge) }; },
+      startPin: process.env.ZDB_LIVE_PIN_AT_START || null,
+      settle: function() { return new Promise(function(resolve) { setTimeout(resolve, SETTLE_MS); }); }
+    });
+    if (result.verdict === "moved-during-run") console.log("LIVE_ALIGNMENT_MOVED the live page moved to " + result.pin + " while this run was going; it matched " + livePin + " at the start. Follow with npm run pin:follow -- " + result.pin);
   }
   assertNoStaleDevPin(files);
   assertNoStaleLivePin(files);
