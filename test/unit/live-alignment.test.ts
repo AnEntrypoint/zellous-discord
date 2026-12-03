@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { BRIDGE_RELAYS, BRIDGE_RELAY_QUORUM, CLIENT_DEFAULT_RELAYS, DEVELOPMENT_WIREWEAVE_PIN, LIVE_WIREWEAVE_PIN } from "../../src/config.js";
 import { VOICE_FIELDS } from "../../src/contract.js";
 
-test("Stage 5 uses the live Pages pin and five-relay bridge set", () => {
+test("Stage 5 uses the live Pages pin and six-relay bridge set", () => {
   assert.equal(LIVE_WIREWEAVE_PIN, "b456421b2ad1dc90ac2a9aba2cb57d051ca2851c");
   assert.equal(DEVELOPMENT_WIREWEAVE_PIN, "4508d66ff4cd3fde31959cc8b998810f367be321");
   assert.deepEqual(CLIENT_DEFAULT_RELAYS, ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com"]);
-  assert.deepEqual(BRIDGE_RELAYS, CLIENT_DEFAULT_RELAYS);
+  assert.deepEqual(BRIDGE_RELAYS, [...CLIENT_DEFAULT_RELAYS, "wss://relay.nostrcheck.me"]);
   assert.equal(BRIDGE_RELAY_QUORUM, 3);
   assert.ok(BRIDGE_RELAYS.filter((relay) => CLIENT_DEFAULT_RELAYS.includes(relay)).length >= 2, "the client must see the bridge through at least two shared relays");
 });
