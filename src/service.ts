@@ -148,7 +148,7 @@ export class BridgeService {
     await this.engine.start();
     phase("engine started");
     if (this.zellous instanceof NostrAdapter) {
-      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), sideSubscriptions(this.zellous), () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names);
+      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), sideSubscriptions(this.zellous), () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names, this.zellous.textModeration);
       this.forum.start();
       const radioRooms = () => new Map(mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
       this.radio = new RadioController(this.zellous.sidePool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, fetchMode: config.radioFetchMode });
@@ -256,6 +256,7 @@ export class BridgeService {
       ...(this.sb ? this.sb.samples() : []),
       ...(this.feedback ? this.feedback.samples() : []),
       ...(this.typing ? this.typing.samples() : []),
+      ...(this.zellous instanceof NostrAdapter ? this.zellous.textModeration.samples() : []),
       ...(this.discord instanceof DiscordAdapter ? this.discord.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
@@ -362,6 +363,7 @@ export class BridgeService {
       subscribe: (id, filters, onEvent) => { zellous.sidePool.subscribe(id, filters, onEvent); },
       unsubscribe: (id) => { zellous.sidePool.unsubscribe?.(id); },
       post: (channelId) => discord.startTyping(channelId),
+      allowed: (pubkey) => zellous.textModeration.clear(pubkey),
       failed: (message) => log.warn("typing not shown in discord", { message: message.slice(0, 160) })
     });
     this.typing = typing;
@@ -542,6 +544,7 @@ export class BridgeService {
       limits: this.limits(),
       roomLimits: this.roomLimits ? { published: this.roomLimits.published, failures: this.roomLimits.failures } : null,
       voiceModeration: this.voice ? this.voice.moderation() : null,
+      textModeration: this.zellous instanceof NostrAdapter ? { withheld: this.zellous.textModeration.withheld, unanswered: this.zellous.textModeration.unanswered } : null,
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,
