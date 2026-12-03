@@ -379,7 +379,7 @@ export class BridgeService {
     });
     this.carry = gate;
     mapping.restrictTo((id) => gate.carries(id));
-    const deadline = Date.now() + CARRY_PRIME_MS;
+    const deadline = Date.now() + (process.env.ZDBRIDGE_PROBE === "1" ? 0 : CARRY_PRIME_MS);
     await gate.refresh();
     while (!gate.known() && Date.now() < deadline) {
       await zellous.snapshot();

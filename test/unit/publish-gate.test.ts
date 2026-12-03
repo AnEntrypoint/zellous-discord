@@ -108,3 +108,14 @@ test("kind helpers and the config guard keep the bucket under the strictest rela
   assert.ok(config.relayPublishBurst + config.relayPublishPerMinute <= 120);
   assert.throws(() => loadConfig({ ...base, RELAY_PUBLISH_BURST: "60", RELAY_PUBLISH_PER_MINUTE: "100" }), /must not exceed 120/);
 });
+
+test("speaking edges leave a reserve and a chat message passes the edges already waiting", () => {
+  const h = gate({ burst: 30, perMinute: 60 });
+  for (let index = 0; index < 100; index += 1) h.gate.submit({ ...sign(20043, undefined, String(index)), tags: [["r", "room"], ["u", String(index)]] }, (event) => h.sent.push(event));
+  assert.equal(h.sent.length, 20);
+  h.gate.submit(sign(42, undefined, "chat"), (event) => h.sent.push(event));
+  assert.equal(h.sent.at(-1)?.content, "chat");
+  const before = h.sent.length;
+  h.advance(4000);
+  assert.ok(h.sent.length - before <= 4, "queued edges only use what refills above the reserve");
+});

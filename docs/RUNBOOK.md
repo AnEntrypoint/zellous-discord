@@ -281,8 +281,19 @@ Publish budget per relay (2026-12-03). Events a day the bridge aims for on each 
 | parked voice presence | 10 s alone, 5 s with anyone else in the room (PresencePace) | 8,640 | 17,280 at the in-use rate |
 | guest rosters | 10 min empty room, 45 s with guests, at once on change | 144 per room | 1,920 per room with guests |
 | voice limits | on change, refreshed every 10 min | 144 | 144 |
-| speaking edges | on change, an off edge waits 700 ms of silence | 0 | depends on talking |
+| speaking edges | on, repeated every 3 s while speaking, off after 700 ms of silence, at most 5 a second per person | 0 | measured below |
 | messages, profiles (at most every 6 h while unchanged), reactions, deletions | on activity | 0 | on activity |
+
+Speaking edges with people talking (measured 2026-12-03: the bridge's own speaking detector, guest engine and publisher fed 20 ms packets on a timed pattern for 120 s each, counting events handed to the pool; the speech timing is synthetic, no human or live room was involved):
+
+| Pattern | Edges a minute | Per hour of that pattern |
+|---|---|---|
+| one person talking without a pause | 20 | 1,200 |
+| two people taking turns of 4 s | 45 | 2,700 |
+| four people, turns of 1.5 s | 67 | 4,020 |
+| four people each making a 0.3 s noise every 1.2 s (worst case) | 399 offered, 81 sent through the gate | 4,900 |
+
+With the 12 voice presence beats and about 2 other lasting events a minute, two to four people talking cost about 60 to 80 events a minute on each uncapped relay, close to the host budget of 100. The gate keeps messages ahead of edges: edges leave a reserve of 10 tokens, a lasting event passes edges already waiting, waiting edges collapse to the newest per person and expire after 5 s. In the worst case above a message offered every 5 s waited 0 ms (23 of 23 delivered, 632 edges collapsed). Daily-capped relays get no edges.
 
 Before these cuts the idle bridge sent about 17,280 presence and 1,920 per empty room a day. The client drops a voice participant silent for 15 s and a stored presence older than 30 s, which bounds the alone interval. /health publishing shows the real numbers per relay and per purpose; a daily-capped relay gets lasting events only (section 7).
 
@@ -561,3 +572,34 @@ Test posts can also be named one by one: npm run test-posts:cleanup -- --ids <fi
 | Welcome message | one pinned message per bridged text or announcement channel that exists on the guild, explaining what crosses, what does not, /sb and /radio; recorded in data/welcome.json (in the backup) so it is never posted twice, even if someone deletes it; if the record is lost, the bot's existing pin is adopted instead of posting again; checked 60 s after start and hourly, one channel every 3 s; witness npm run welcome:witness (read-only); the pin notice for it stays on Discord (a pin by the bridge bot is only mirrored when the pinned message itself crossed) | BRIDGE_WELCOME, default false, switched on for the live service 2026-12-02 at the owner's request: it writes a permanent pinned message into every bridged text channel |
 
 Metrics zdb_voice_feedback_*. Witness: npm run comforts:witness checks the bot status as Discord reports it, sets and clears a labelled voice channel status (confirmed in the audit log), posts a labelled failure and recovery notice and a labelled welcome into one channel each through the same code, puts the bridging-failed warning mark on a labelled message, and removes them. It plays nothing. A real voice failure and a person's custom status changing are not produced by it.
+
+## 18. What crosses: nothing restricted (added 2026-12-03)
+
+A channel crosses in either direction only when both are true: @everyone can view it on Discord (the @everyone role's permission with the channel's own @everyone overwrite applied), and the owner's Zellous channel list carries it without a restricted marker (any value of `restricted` other than absent or false closes it). Either source unread means nothing crosses; at start the bridge waits up to 20 s for both. A thread follows its parent. Not crossing means: no messages, edits, reactions, typing, thread notices, forum posts or replies, voice join in either direction, guest names, welcome pin or channel name in a mention. Deletions still pass. A channel that closes while people are in its voice room releases the pool bot; it is picked up again at the next voice state change after it reopens.
+
+Access is read from Discord at start, every 60 s and within a second of a channel or role change. /health carry lists every channel not carried with its reason (hidden-on-discord, marked-restricted, not-listed, unknown); metrics zdb_bridge_carry_*; the degraded feature channel-carry-unknown means a source has never been read. npm run discover:publish keeps existing markers and adds restricted: true to channels hidden from @everyone. In a guild where @everyone cannot view channels and a verification role can, nothing would cross: that is the closed side of this rule.
+
+## 19. Zellous P1, the bridge half (2026-12-03)
+
+Answers: dispatcher's answers-bridge-p1.md. The engine is imported from the pinned wireweave (policy export) and never reimplemented.
+
+| Item | State | Needs from zellous |
+|---|---|---|
+| carry nothing marked or unknown restricted | built (section 18); the marker the bridge reads and writes is `restricted: true` on the channel list entry | the same field name and isPublic() in the engine, then the bridge calls it for the list half |
+| staff deletions | built: a deletion of a Zellous message by someone decide() allows manage-messages in that channel removes the Discord copy. Admins and custom roles with the bit; built-in moderators lack it. A Discord original is never deleted from Zellous | nothing |
+| slowmode, timeout and ban for Discord authors | not built | slowmode in rules (seconds per channel, judged on created_at) in a pinned engine |
+| automod | the bridge runs none; it will honour flags and deletes | the deterministic action event |
+| limits event moderation.policy {slowmode, automod, notCarried, pin} | not built | the client accepting it |
+| policy health | not built | health() in a pinned engine |
+
+Bridge role switch, in order; each step is verified before the next and every step before the last can be undone by setting the signer back:
+
+1. A live Pages pin contains src/policy. Done: f01407b.
+2. zellous ships the bridge role event and a client that accepts state from role holders beside the owner key. Not shipped.
+3. The bridge gets its own signing key (derived from the state seed, never typed), shows its public key in /health, and signs nothing with it yet.
+4. The owner assigns that key the bridge role (publish-bridge-state, bridge-channels, bridge-delete, bridge-flag). Only the owner can: the engine ignores the bridge role granted by anyone else.
+5. The bridge switches its signer for guests, limits, channel mirror and moderation echoes once mayPublishBridgeState() is true for its key, and falls back to the owner key if it is not.
+6. A witness window with the owner key removed from .env on a copy of the state proves nothing else needs it (the Discover listing and the owner channel list stay owner-signed; mirrored channels move to the bridge's own list event).
+7. The owner decides whether the owner key leaves the host. Key rotation (section 4) is a separate migration.
+
+Policy events are read on every bridge relay, which includes the four the client uses for policy (primal, sathoarder, nostrcheck, nostr.net), on the moderation connections that hold few subscriptions.
