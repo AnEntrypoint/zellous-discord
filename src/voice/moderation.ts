@@ -9,7 +9,7 @@ type Namespace = (typeof NAMESPACES)[number] | "move";
 
 export type MayModerate = (author: string, target: string) => boolean;
 export type BlockReason = "checking" | "banned" | "timed-out" | "disconnected" | "moved" | "server-muted" | "server-deafened";
-export type AimedAction = "server-mute" | "server-deafen" | "move" | "disconnect" | "ban" | "timeout";
+export type AimedAction = "server-mute" | "server-deafen" | "move" | "disconnect";
 
 interface Decision {
   author: string;
