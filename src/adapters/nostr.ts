@@ -32,6 +32,7 @@ import { TextModeration, type TextModerationPorts } from "../live/text-moderatio
 import { ModeratorNicks } from "../live/moderator-nicks.js";
 import { staffOf, type PolicySource } from "../voice/moderation.js";
 import { StaffDeletions } from "../live/staff-deletions.js";
+import { BridgeRole, type BridgeRolePorts } from "../live/bridge-role.js";
 
 export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
@@ -126,6 +127,18 @@ export class NostrAdapter implements BridgeAdapter {
       this.metrics.increment("relay.publish.relay_failures", failed);
       this.logger.warn("relay publish failure", { state: status.state, failures: (status.failures ?? []).map((item) => ({ url: item.url, reason: String(item.reason ?? "").slice(0, 80) })) });
     }
+  }
+
+  bridgeRole(ports: Omit<BridgeRolePorts, "serverId" | "store" | "pool">): BridgeRole {
+    return new BridgeRole({
+      ...ports,
+      serverId: this.serverId,
+      store: this.staffDeletions.policyStore(),
+      pool: {
+        subscribe: (id, filters, onEvent) => this.moderationRelays.subscribe(id, filters, onEvent, () => undefined),
+        unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id)
+      }
+    });
   }
 
   policySamples(): ReturnType<StaffDeletions["samples"]> {

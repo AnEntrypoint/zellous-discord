@@ -30,6 +30,10 @@ export class StaffDeletions {
     this.store = new policy.PolicyStore({ relayPool: ports.pool });
   }
 
+  policyStore(): PolicyStoreLike {
+    return this.store;
+  }
+
   start(): void {
     this.store.addEventListener("updated", this.judge);
     this.store.subscribe(this.ports.serverId, HOLDER);

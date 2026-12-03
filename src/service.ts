@@ -38,7 +38,8 @@ import { RelayGuestPublisher } from "./guests/publisher.js";
 import { GUESTS_HEARTBEAT_MS } from "./guests/events.js";
 import { guestVoiceHandler } from "./guests/voice-state.js";
 import { profileFromParts } from "./live/profile.js";
-import { bridgeSecretKey, publicKeyHex } from "./identity.js";
+import { bridgeSecretKey, bridgeStateKey, publicKeyHex } from "./identity.js";
+import type { BridgeRole } from "./live/bridge-role.js";
 import { SoundEnforcer } from "./soundboard/enforce.js";
 import { AudioSettings } from "./voice/audio-settings.js";
 import { setRadioResampler } from "./radio/decoder.js";
@@ -88,6 +89,7 @@ export class BridgeService {
   private guests: GuestPresence | null = null;
   private guestPublisher: RelayGuestPublisher | null = null;
   private guestsState = "off";
+  private bridgeRole: BridgeRole | null = null;
   private audio: AudioSettings | null = null;
   private voiceSeen: Record<string, unknown> | null = null;
   private voiceSeenCounts = new Map<string, { humans: number; bots: number }>();
@@ -173,6 +175,7 @@ export class BridgeService {
       board.start();
       this.enforcer = new SoundEnforcer(this.zellous.sidePool as never, serverId, radioRooms, board, this.radio.roleView(), (pubkey, ms) => this.voice?.silenceZellousPeer(pubkey, ms), this.logger.child("sound"), voiceBridgePubkey(config));
       this.enforcer.start();
+      this.startBridgeRole(config, mapping);
       this.startGuests(config, serverId, mapping);
       this.startRoomLimits(config, serverId, mapping);
       this.startComforts(config, mapping);
@@ -230,6 +233,8 @@ export class BridgeService {
     this.guests?.stop();
     this.quality?.stop();
     this.guestPublisher?.stop();
+    this.bridgeRole?.close();
+    this.bridgeRole = null;
     if (this.roomLimitsTimer) { clearInterval(this.roomLimitsTimer); this.roomLimitsTimer = null; }
     await Promise.all([
       step("health", this.health ? () => this.health!.stop() : null),
@@ -253,6 +258,7 @@ export class BridgeService {
     const alertSamples: MetricSample[] = ALERT_RULES.map((rule) => ({ name: "alert." + rule.name, value: this.alerts.firing().includes(rule.name) ? 1 : 0, kind: "gauge" as const }));
     const backup: MetricSample[] = [];
     if (this.config) backup.push(...this.watchdogSamples());
+    if (this.bridgeRole) backup.push(...this.bridgeRole.samples());
     if (this.carry) {
       const carry = this.carry.snapshot();
       backup.push({ name: "bridge.carry_known", value: carry.known ? 1 : 0, kind: "gauge" }, { name: "bridge.carry_channels", value: carry.carried, kind: "gauge" }, { name: "bridge.carry_not_carried", value: carry.notCarried.length, kind: "gauge" }, { name: "bridge.carry_refresh_failures", value: carry.refreshFailures, kind: "counter" });
@@ -426,11 +432,26 @@ export class BridgeService {
     this.typingTimer.unref();
   }
 
+  private startBridgeRole(config: Config, mapping: MappingStore): void {
+    if (!(this.zellous instanceof NostrAdapter)) return;
+    const log = this.logger!.child("bridge-role");
+    const configured = bridgeSecretKey(config);
+    this.bridgeRole = this.zellous.bridgeRole({
+      stateKey: bridgeStateKey(config),
+      ownerKey: publicKeyHex(configured) === ownerHex(config) ? configured : null,
+      voicePubkey: voiceBridgePubkey(config),
+      voiceRooms: () => mapping.carriedRooms().filter((room) => room.type === "voice" && room.name && room.discordId).map((room) => ({ name: String(room.name), channelId: "room-" + String(room.discordId) })),
+      log: (level, message, detail) => log[level](message, detail)
+    });
+    this.bridgeRole.onSigner((key) => { this.guestPublisher?.resign(key); this.roomLimits?.resign(key); });
+    this.bridgeRole.start();
+  }
+
   private startGuests(config: Config, serverId: string, mapping: MappingStore): void {
     if (!config.voiceGuests) { this.guestsState = "disabled"; return; }
     if (!(this.discord instanceof DiscordAdapter) || !(this.zellous instanceof NostrAdapter) || !this.voice) { this.guestsState = "unavailable"; return; }
-    const secret = bridgeSecretKey(config);
-    if (publicKeyHex(secret) !== ownerHex(config)) { this.guestsState = "signer-not-owner"; this.logger?.warn("voice guests disabled: the bridge key is not the server owner, clients would ignore the events"); return; }
+    if (!this.bridgeRole) { this.guestsState = "unavailable"; return; }
+    const secret = this.bridgeRole.signingKey();
     const roomFor = (channelId: string): string | null => {
       for (const room of mapping.carriedRooms()) if ((room.type === "voice" || room.type === "stage") && room.discordId === channelId && room.name) return zellousVoiceRoomId(serverId, String(room.name));
       return null;
@@ -487,8 +508,8 @@ export class BridgeService {
 
   private startRoomLimits(config: Config, serverId: string, mapping: MappingStore): void {
     if (process.env.ZDBRIDGE_PROBE === "1" || !(this.zellous instanceof NostrAdapter) || !this.voice) return;
-    const secret = bridgeSecretKey(config);
-    if (publicKeyHex(secret) !== ownerHex(config)) return;
+    if (!this.bridgeRole) return;
+    const secret = this.bridgeRole.signingKey();
     this.roomLimits = new RoomLimitsPublisher(this.zellous.pool as never, secret, serverId, (message) => this.logger?.warn("room limits publish failed", { message }));
     this.roomLimitsTimer = setInterval(() => {
       try {
@@ -562,7 +583,7 @@ export class BridgeService {
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
     const gateway = this.discord instanceof DiscordAdapter && !this.stopping ? this.discord.gatewayState() : null;
     const relays = this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.relayState() : null;
-    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : [])] : ["uninitialized"];
+    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : [])] : ["uninitialized"];
     const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
       status: healthStatus(features, activity, this.stopping),
@@ -601,8 +622,9 @@ export class BridgeService {
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
       carry: this.carry ? this.carry.snapshot() : null,
+      bridgeRole: this.bridgeRole ? this.bridgeRole.report() : null,
       webhooks: this.discord instanceof DiscordAdapter && this.discord.webhooks ? { enabled: true, ...this.discord.webhooks.mode(), sent: this.discord.webhooks.sent, fallbacks: this.discord.webhooks.fallbacks, failures: this.discord.webhooks.failures, lastError: this.discord.webhooks.lastError } : { enabled: false, mode: "degraded-prefix", hint: "DISCORD_WEBHOOKS is off: Zellous names and avatars show as a [name] prefix" },
-      guests: { state: this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0, rooms: this.guestPublisher?.roomCount() ?? 0, lastRosterAt: this.guestPublisher?.lastRosterAt ? new Date(this.guestPublisher.lastRosterAt).toISOString() : null, lastRosterRoom: this.guestPublisher?.lastRosterRoom || null, lastRosterAgeMs: this.guestPublisher ? this.guestPublisher.rosterAgeMs() : null, heartbeatMs: GUESTS_HEARTBEAT_MS },
+      guests: { state: this.guestsState === "on" && this.bridgeRole?.signingWith() === "none" ? "waiting-for-bridge-role" : this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0, rooms: this.guestPublisher?.roomCount() ?? 0, lastRosterAt: this.guestPublisher?.lastRosterAt ? new Date(this.guestPublisher.lastRosterAt).toISOString() : null, lastRosterRoom: this.guestPublisher?.lastRosterRoom || null, lastRosterAgeMs: this.guestPublisher ? this.guestPublisher.rosterAgeMs() : null, heartbeatMs: GUESTS_HEARTBEAT_MS },
       soundboard: this.sb ? { registration: this.sbRegistration, plays: this.sb.plays, refusals: this.sb.refusals, errors: this.sb.errors } : null,
       rooms: state?.rooms.size ?? 0,
       messages: state?.messages.size ?? 0,

@@ -107,6 +107,7 @@
     "comforts:witness": "node scripts/comforts-witness.mjs",
     "z2d:probe": "npm run build && node scripts/z2d-probe.mjs",
     "av:witness": "node scripts/av-witness.mjs",
+    "bridge-role:witness": "node scripts/bridge-role-witness.mjs",
     "welcome:witness": "node scripts/welcome-witness.mjs",
     "name:witness": "node scripts/name-witness.mjs",
     "name:speed": "node scripts/name-speed-probe.mjs",

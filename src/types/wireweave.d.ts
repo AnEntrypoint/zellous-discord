@@ -16,10 +16,19 @@ declare module "wireweave" {
     unsubscribe(serverId: string, holder: string): void;
     decide(serverId: string, subject: string, permission: string, options?: { channel?: string | null; target?: string | null }): { allow: boolean; reason: string; until: number | null };
     events(serverId: string): unknown[];
+    state(serverId: string): PolicyStateLike;
+    ingest(serverId: string, event: unknown): boolean;
+  }
+  export interface PolicyStateLike {
+    owner: string;
+    banned: Set<string>;
+    members: Map<string, string[]>;
   }
   export const policy: {
     PolicyStore: new (options: { relayPool: unknown }) => PolicyStoreLike;
     filters(options: { server: string; state?: unknown }): unknown[];
+    POLICY_KIND: number;
+    mayPublishBridgeState(state: PolicyStateLike, pubkey: string): boolean;
   };
   export const createWireweave: (options: Record<string, unknown>) => unknown;
   export const RelayPool: unknown;

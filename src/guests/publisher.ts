@@ -21,8 +21,13 @@ export class RelayGuestPublisher implements GuestPublisher {
   lastRosterRoom = "";
   readonly startedAt: number;
 
-  constructor(private readonly pool: EventPool, private readonly secretKey: Uint8Array, private readonly serverId: string, private readonly log: PublisherLog, private readonly now: () => number = Date.now, private readonly heartbeatMs: number = GUESTS_HEARTBEAT_MS, private readonly emptyHeartbeatMs: number = GUESTS_EMPTY_HEARTBEAT_MS) {
+  constructor(private readonly pool: EventPool, private secretKey: Uint8Array | null, private readonly serverId: string, private readonly log: PublisherLog, private readonly now: () => number = Date.now, private readonly heartbeatMs: number = GUESTS_HEARTBEAT_MS, private readonly emptyHeartbeatMs: number = GUESTS_EMPTY_HEARTBEAT_MS) {
     this.startedAt = now();
+  }
+
+  resign(secretKey: Uint8Array | null): void {
+    this.secretKey = secretKey;
+    for (const [roomId, state] of this.rooms) this.send(roomId, state);
   }
 
   roster(roomId: string, guests: Guest[]): void {
@@ -54,6 +59,7 @@ export class RelayGuestPublisher implements GuestPublisher {
 
   private send(roomId: string, state: { guests: Guest[]; lastCreated: number; sentAt: number }): void {
     state.sentAt = this.now();
+    if (!this.secretKey) return;
     const created = Math.max(Math.floor(this.now() / 1000), state.lastCreated + 1);
     state.lastCreated = created;
     this.publish(rosterEvent(this.secretKey, this.serverId, roomId, state.guests, created, this.now()), "roster");
@@ -63,6 +69,7 @@ export class RelayGuestPublisher implements GuestPublisher {
   }
 
   edge(roomId: string, userId: string, speaking: boolean): void {
+    if (!this.secretKey) return;
     const now = this.now();
     const recent = (this.edgeTimes.get(userId) ?? []).filter((at) => now - at < 1000);
     if (recent.length >= EDGE_MAX_PER_SEC) { this.edgesDropped += 1; this.edgeTimes.set(userId, recent); return; }
