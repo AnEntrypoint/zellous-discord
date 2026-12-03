@@ -1,4 +1,5 @@
 import { guestVoiceState, type GuestVoiceStateOut } from "../guests/voice-state.js";
+import { forgetGuildChannels, guildChannels } from "../discord-channels.js";
 import { bridgeSecretKey, publicKeyHex } from "../identity.js";
 import type { GatewayState } from "../connectivity.js";
 import { ActivityType, Client, Events, GatewayIntentBits, Partials, type PartialUser, type User, type AnyThreadChannel, type Channel, type Interaction, type MessageReaction, type PartialMessageReaction, type Presence, type Typing, type VoiceState } from "discord.js";
@@ -143,7 +144,7 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   async snapshot(): Promise<AdapterSnapshot> {
-    const channels = await discordRequest(this.config, "GET", "/guilds/" + this.config.discordGuildId + "/channels") as DiscordChannelLike[];
+    const channels = await guildChannels<DiscordChannelLike>(this.config.discordToken.reveal(), this.config.discordGuildId);
     const rooms = channels.map((channel) => mapDiscordChannelToRoom(channel, this.config.zellousServerId, this.config.discordGuildId));
     return { source: this.source, version: Date.now(), rooms, messages: [], presence: [], profiles: [], voice: [], voiceWorkers: [] };
   }
@@ -157,6 +158,7 @@ export class DiscordAdapter implements BridgeAdapter {
         const existing = (await discordRequest(this.config, "GET", "/guilds/" + this.config.discordGuildId + "/channels") as DiscordChannelLike[]).find(function(channel) { return channel.name === room.name; });
         if (existing) await discordRequest(this.config, "PATCH", "/channels/" + existing.id, roomToDiscordPatch(room));
         else await discordRequest(this.config, "POST", "/guilds/" + this.config.discordGuildId + "/channels", roomToDiscordCreate(room));
+        forgetGuildChannels();
       }
     } else if (event.operation.startsWith("room.")) {
       if (room && room.discordId) await discordRequest(this.config, "PATCH", "/channels/" + room.discordId, roomToDiscordPatch(room));
@@ -271,7 +273,7 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   async textChannelIds(): Promise<string[]> {
-    const channels = await discordRequest(this.config, "GET", "/guilds/" + this.config.discordGuildId + "/channels") as Array<{ id: string; type: number }>;
+    const channels = await guildChannels<{ id: string; type: number }>(this.config.discordToken.reveal(), this.config.discordGuildId);
     return channels.filter((channel) => channel.type === 0 || channel.type === 5).map((channel) => channel.id);
   }
 
@@ -387,7 +389,7 @@ export class DiscordAdapter implements BridgeAdapter {
       await this.publishGatewayMessage(message, "message.create", publish);
     });
     client.on(Events.MessageUpdate, async (_before, after) => { if (!isDirect(after as { guildId?: string | null })) await this.publishGatewayMessage(after as unknown as GatewayMessageLike, "message.correction", publish); });
-    for (const change of [Events.ChannelCreate, Events.ChannelUpdate, Events.ChannelDelete, Events.GuildRoleUpdate] as const) client.on(change, () => { this.accessChanged?.(); });
+    for (const change of [Events.ChannelCreate, Events.ChannelUpdate, Events.ChannelDelete, Events.GuildRoleUpdate] as const) client.on(change, () => { forgetGuildChannels(); this.accessChanged?.(); });
     client.on(Events.GuildMemberAdd, () => { this.members.invalidate(); });
     client.on(Events.GuildMemberUpdate, async (_old, member) => {
       this.members.invalidate();

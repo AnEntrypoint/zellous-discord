@@ -44,8 +44,9 @@ import { SoundEnforcer } from "./soundboard/enforce.js";
 import { AudioSettings } from "./voice/audio-settings.js";
 import { setRadioResampler } from "./radio/decoder.js";
 import { setClipLimits } from "./soundboard/media.js";
+import { guildChannels } from "./discord-channels.js";
 import { QualityPolicy } from "./voice/quality-policy.js";
-import { discordRequestWithToken, onDiscordRateLimit } from "./discord-rest.js";
+import { channelListReads, discordRequestWithToken, onDiscordRateLimit } from "./discord-rest.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
@@ -113,6 +114,7 @@ export class BridgeService {
   private stopping = false;
   private readonly alerts = new AlertEngine();
   private alertTimer: NodeJS.Timeout | null = null;
+  private startupChannelListReads = 0;
   private droppedSeen = 0;
 
   async start(): Promise<void> {
@@ -203,6 +205,7 @@ export class BridgeService {
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "chaos") startChaosControl({ flapGateway: (ms) => { const client = this.discord instanceof DiscordAdapter ? this.discord.gatewayClient : null; if (client) flapGateway(client, ms); }, killGateway: async () => { const client = this.discord instanceof DiscordAdapter ? this.discord.gatewayClient : null; if (client) await killGateway(client); } });
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "error-log") setTimeout(() => this.logger?.error("probe fault injected", { fault: "error-log" }), 2000).unref();
     this.alertTimer.unref();
+    this.startupChannelListReads = channelListReads();
     phase("health listening");
     const shutdown = () => { void this.stop().finally(() => setTimeout(() => process.exit(0), 100)); };
     process.once("SIGTERM", shutdown);
@@ -332,7 +335,7 @@ export class BridgeService {
     };
     const refresh = async (): Promise<void> => {
       try {
-        const channels = await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId + "/channels") as Array<{ id: string; type: number; bitrate?: number }>;
+        const channels = await guildChannels<{ id: string; type: number; bitrate?: number }>(config.discordToken.reveal(), config.discordGuildId);
         this.voiceChannelBitrates = new Map(channels.filter((channel) => (channel.type === 2 || channel.type === 13) && typeof channel.bitrate === "number").map((channel) => [channel.id, Number(channel.bitrate)] as [string, number]));
         const guild = await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId) as { premium_tier?: number };
         this.discordTierLimit = ([96000, 128000, 256000, 384000][Number(guild.premium_tier ?? 0)] ?? 96000);
@@ -624,6 +627,7 @@ export class BridgeService {
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
       carry: this.carry ? this.carry.snapshot() : null,
+      startup: { channelListReads: this.startupChannelListReads, channelListReadsTotal: channelListReads() },
       bridgeRole: this.bridgeRole ? this.bridgeRole.report() : null,
       policyReads: this.zellous instanceof NostrAdapter ? this.zellous.policyReads() : null,
       webhooks: this.discord instanceof DiscordAdapter && this.discord.webhooks ? { enabled: true, ...this.discord.webhooks.mode(), sent: this.discord.webhooks.sent, fallbacks: this.discord.webhooks.fallbacks, failures: this.discord.webhooks.failures, lastError: this.discord.webhooks.lastError } : { enabled: false, mode: "degraded-prefix", hint: "DISCORD_WEBHOOKS is off: Zellous names and avatars show as a [name] prefix" },

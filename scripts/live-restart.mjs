@@ -137,5 +137,5 @@ else {
   const newPid = assertOneService(serviceLines());
   assert.equal(newPid, child.pid, "live service PID mismatch");
   assert.equal(findSecretPattern(JSON.stringify(health)), null, "secret value in health");
-  console.log("LIVE_RESTART_PASS stopped=" + String(oldLines.length) + " newPid=" + String(newPid) + " health=" + health.status);
+  console.log("LIVE_RESTART_PASS stopped=" + String(oldLines.length) + " newPid=" + String(newPid) + " health=" + health.status + " channelListReads=" + String(health.startup?.channelListReads));
 }
