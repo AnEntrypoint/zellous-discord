@@ -11,6 +11,7 @@ export interface AlertRule {
 }
 
 const MINUTE = 60000;
+const TICK_JITTER_MS = 1000;
 
 function delta(history: AlertSample[], now: number, key: string, windowMs: number): number {
   const recent = history.filter((sample) => now - sample.at <= windowMs);
@@ -21,7 +22,7 @@ function delta(history: AlertSample[], now: number, key: string, windowMs: numbe
 function steady(history: AlertSample[], now: number, key: string, forMs: number): boolean {
   const recent = history.filter((sample) => now - sample.at <= forMs + 15000);
   if (recent.length < 2) return false;
-  if (recent[recent.length - 1].at - recent[0].at < forMs) return false;
+  if (recent[recent.length - 1].at - recent[0].at < forMs - TICK_JITTER_MS) return false;
   return recent.every((sample) => sample.values[key] === 1);
 }
 
