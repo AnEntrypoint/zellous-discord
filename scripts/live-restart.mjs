@@ -41,13 +41,16 @@ async function stopByPid(pid, port) {
   assert.notEqual(answered, 200, "live service health still answers");
 }
 
-async function healthReady(port, logPath) {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+export const READY_CEILING_MS = 180000;
+
+export async function healthReady(port, logPath, alive, ceilingMs = READY_CEILING_MS) {
+  const deadline = Date.now() + ceilingMs;
+  while (Date.now() < deadline && alive()) {
     const response = await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(2000) }).catch(function() { return null; });
     if (response && response.status === 200) return await response.json();
     await new Promise(function(resolve) { setTimeout(resolve, 500); });
   }
-  throw new Error("live service health did not answer; log=" + redactText(readFileSync(logPath, "utf8")).slice(-800));
+  throw new Error((alive() ? "live service health did not answer in " + String(ceilingMs) + " ms" : "live service exited before health answered") + "; log=" + redactText(readFileSync(logPath, "utf8")).slice(-800));
 }
 
 export function restartNotice(health) {
@@ -74,10 +77,12 @@ function selfTest() {
   threw = false;
   try { assertStopped("R"); } catch { threw = true; }
   assert.ok(threw, "running live service did not fail");
-  console.log("LIVE_RESTART_SELF_TEST_PASS");
+  const died = healthReady(1, process.argv[1], function() { return false; });
+  const hung = healthReady(1, process.argv[1], function() { return true; }, 20);
+  return Promise.all([assert.rejects(died, /exited before health answered/), assert.rejects(hung, /did not answer in 20 ms/)]).then(function() { console.log("LIVE_RESTART_SELF_TEST_PASS"); });
 }
 
-if (process.argv.includes("--self-test")) selfTest();
+if (process.argv.includes("--self-test")) await selfTest();
 else {
   const config = loadConfigFromEnvFile();
   const restartLock = config.bridgeStateDir + "/restart.lock";
@@ -101,7 +106,9 @@ else {
   const child = spawn(process.execPath, ["dist/cli.js", "serve"], { env: { ...process.env }, stdio: ["ignore", logFd, logFd], detached: true });
   closeSync(logFd);
   child.unref();
-  const health = await healthReady(config.healthPort, logPath);
+  const started = Date.now();
+  const health = await healthReady(config.healthPort, logPath, function() { return child.exitCode === null && child.signalCode === null; });
+  console.log("LIVE_RESTART_READY_MS " + String(Date.now() - started));
   const newPid = assertOneService(serviceLines());
   assert.equal(newPid, child.pid, "live service PID mismatch");
   assert.equal(findSecretPattern(JSON.stringify(health)), null, "secret value in health");
