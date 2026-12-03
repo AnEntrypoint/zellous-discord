@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratchRoot } from "./lib/env.mjs";
-import { readLivePin } from "./lib/live-pin.mjs";
+import { readLivePin, runStartPin } from "./lib/live-pin.mjs";
 import { windowEntries } from "./manifest.mjs";
 
 const evidencePath = join(scratchRoot(), "zellous-discord", "discover-evidence.txt");
@@ -25,8 +25,10 @@ if (part === "b") {
 }
 if (part !== "offline") {
   try {
-    process.env.ZDB_LIVE_PIN_AT_START = await readLivePin();
-    console.log("LIVE_PIN_AT_START " + process.env.ZDB_LIVE_PIN_AT_START);
+    const { loadConfigFromEnvFile } = await import("../dist/config.js");
+    const start = await runStartPin(join(loadConfigFromEnvFile().bridgeStateDir, "window-pin.json"), part, execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", timeout: 30000 }).trim(), readLivePin, Date.now());
+    process.env.ZDB_LIVE_PIN_AT_START = start.pin;
+    console.log("LIVE_PIN_AT_START " + start.pin + " read at " + new Date(start.at).toISOString());
   } catch (error) {
     console.log("LIVE_PIN_AT_START unread: " + String(error.message || error));
   }
