@@ -9,8 +9,8 @@ import { friendlyGuestName, ZellousNames, type NamePool } from "../../src/live/n
 const keys = { owner: generateSecretKey(), admin: generateSecretKey(), mod: generateSecretKey(), stranger: generateSecretKey(), member: generateSecretKey() };
 const pub = Object.fromEntries(Object.entries(keys).map(([name, key]) => [name, getPublicKey(key)])) as Record<keyof typeof keys, string>;
 const serverId = pub.owner + ":nicks";
-const roles = { getRole: (_server: string, key: string) => (key === pub.owner ? "owner" : key === pub.admin ? "admin" : key === pub.mod ? "moderator" : "member") };
-const client = new Bans({ relayPool: { subscribe: () => undefined, unsubscribe: () => undefined }, auth: {}, roles } as never) as unknown as { _mayModerate(server: string, author: string, target: string, action: string): boolean };
+const client = new Bans({ relayPool: { subscribe: () => undefined, unsubscribe: () => undefined }, auth: {} } as never) as unknown as { policy: { ingest(server: string, event: unknown): boolean }; _mayModerate(server: string, author: string, target: string, action: string): boolean };
+client.policy.ingest(serverId, finalizeEvent({ kind: 30078, created_at: 1, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [pub.admin], mods: [pub.mod] }) }, keys.owner));
 
 function nickEvent(author: keyof typeof keys, target: string, nick: string, at: number): Event {
   return finalizeEvent({ kind: 30078, created_at: at, tags: [["d", "zellous-modnick:" + serverId + ":" + target], ["s", serverId]], content: JSON.stringify({ action: "modnick", pubkey: target, nick }) }, keys[author]);

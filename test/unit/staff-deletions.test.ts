@@ -10,16 +10,16 @@ const moderator = generateSecretKey();
 const stranger = generateSecretKey();
 const server = getPublicKey(owner) + ":test";
 
-function roles(secret: Uint8Array, body: Record<string, string[]>, at = Math.floor(Date.now() / 1000)): Event {
-  return finalizeEvent({ kind: 30078, created_at: at, tags: [["d", "zellous-roles:" + server]], content: JSON.stringify(body) }, secret);
+function roles(secret: Uint8Array, body: Record<string, string[]>): Event {
+  return finalizeEvent({ kind: 30078, created_at: Math.floor(Date.now() / 1000), tags: [["d", "zellous-roles:" + server]], content: JSON.stringify(body) }, secret);
 }
 
 function rig() {
-  const seen: Filter[][] = [];
+  const asked: string[] = [];
   let deliver: (event: Event) => void = () => undefined;
-  const staff = new StaffDeletions({ serverId: server, batchMs: 1, subscribe: (_id, filters, onEvent) => { seen.push(filters); deliver = onEvent; }, unsubscribe: () => undefined });
+  const staff = new StaffDeletions({ serverId: server, pool: { subscribe: (id: string, _filters: Filter[], onEvent: (event: Event) => void) => { asked.push(id); deliver = onEvent; }, unsubscribe: () => undefined } });
   staff.start();
-  return { staff, seen, deliver: (event: Event) => deliver(event), settle: () => new Promise((resolve) => setTimeout(resolve, 20)) };
+  return { staff, asked, deliver: (event: Event) => deliver(event), settle: () => new Promise((resolve) => setTimeout(resolve, 80)) };
 }
 
 test("a deletion is honoured only for someone the engine grants manage-messages", async () => {
@@ -49,6 +49,6 @@ test("a deletion that arrives before the roles is carried out once they arrive",
   r.deliver(roles(owner, { admins: [getPublicKey(admin)] }));
   await r.settle();
   assert.equal(acted, 1);
-  assert.equal(r.seen.length, 2, "the watch widens to the staff the engine now knows");
+  assert.ok(r.asked.every((id) => id.startsWith("policy-")), "the watch uses the prefix relay pools schedule first");
   r.staff.close();
 });

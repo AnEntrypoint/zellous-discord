@@ -11,10 +11,14 @@ declare module "wireweave/relay-pool" {
 }
 
 declare module "wireweave" {
+  export interface PolicyStoreLike extends EventTarget {
+    subscribe(serverId: string, holder: string): void;
+    unsubscribe(serverId: string, holder: string): void;
+    decide(serverId: string, subject: string, permission: string, options?: { channel?: string | null; target?: string | null }): { allow: boolean; reason: string; until: number | null };
+    events(serverId: string): unknown[];
+  }
   export const policy: {
-    POLICY_KIND: number;
-    resolve(options: { events: unknown[]; server: string; now?: number; verify: (event: unknown) => boolean }): unknown;
-    decide(options: { events: unknown[]; server: string; now?: number; verify: (event: unknown) => boolean; channel?: string | null; subject: string; permission: string; target?: string | null }): { allow: boolean; reason: string; until: number | null };
+    PolicyStore: new (options: { relayPool: unknown }) => PolicyStoreLike;
     filters(options: { server: string; state?: unknown }): unknown[];
   };
   export const createWireweave: (options: Record<string, unknown>) => unknown;

@@ -15,8 +15,8 @@ const mod = "c".repeat(64);
 const member = "d".repeat(64);
 const other = "e".repeat(64);
 const serverId = owner + ":s";
-const roles = new Map([[owner, "owner"], [admin, "admin"], [admin2, "admin"], [mod, "moderator"]]);
-const clientBans = new Bans({ relayPool: {}, roles: { getRole: (_: string, pubkey: string) => roles.get(pubkey) ?? "member" } }) as unknown as { _mayModerate(serverId: string, author: string, target: string, action: string): boolean };
+const clientBans = new Bans({ relayPool: {} }) as unknown as { policy: { ingest(serverId: string, event: unknown): boolean }; _mayModerate(serverId: string, author: string, target: string, action: string): boolean };
+clientBans.policy.ingest(serverId, { id: "f".repeat(64), kind: 30078, pubkey: owner, created_at: 1, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [admin, admin2], mods: [mod] }) });
 const may = (author: string, target: string, action: string): boolean => clientBans._mayModerate(serverId, author, target, action);
 
 const event = (ns: string, author: string, target: string, at: number, body: Record<string, unknown> = {}) => ({ kind: 30078, pubkey: author, created_at: at, tags: [["d", ns === "kick" ? "zellous-kick:" + target : "zellous-" + ns + ":" + serverId + ":" + target], ["s", serverId]], content: JSON.stringify(body) });
@@ -190,4 +190,17 @@ test("health names a moderated speaker instead of a dead path", () => {
   const samples = [{ at: 1000, discordPackets: 0, discordFrames: 0, zellousPackets: 5, zellousFrames: 5 }, { at: 20000, discordPackets: 0, discordFrames: 0, zellousPackets: 5, zellousFrames: 5 }];
   assert.equal(zellousPath(1, 1, samples, 20000), "ZELLOUS_NO_PACKETS");
   assert.equal(zellousPath(1, 1, samples, 20000, 1), "ZELLOUS_SPEAKER_MODERATED");
+});
+
+test("an unscoped moderation event counts only from the owner and never for a disconnect", () => {
+  const bare = (ns: string, author: string) => ({ ...event(ns, author, member, 950, { mute: true }), tags: [event(ns, author, member, 950).tags[0]] });
+  const byAdmin = rules().state;
+  byAdmin.ingest(bare("vmod", admin));
+  assert.equal(byAdmin.speakerBlock(member, "av"), null);
+  const byOwner = rules().state;
+  byOwner.ingest(bare("vmod", owner));
+  assert.equal(byOwner.speakerBlock(member, "av"), "server-muted");
+  const kick = rules(1000).state;
+  kick.ingest(bare("kick", owner));
+  assert.equal(kick.speakerBlock(member, "av"), null);
 });
