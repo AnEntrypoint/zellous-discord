@@ -590,7 +590,7 @@ Answers: dispatcher's answers-bridge-p1.md. The engine is imported from the pinn
 | slowmode, timeout and ban for Discord authors | not built | slowmode in rules (seconds per channel, judged on created_at) in a pinned engine |
 | automod | the bridge runs none; it will honour flags and deletes | the deterministic action event |
 | limits event moderation.policy {slowmode, automod, notCarried, pin} | not built | the client accepting it |
-| policy health | not built | health() in a pinned engine |
+| policy health | not built; the engine exports health(lastGoodRead) and quorum since wireweave b9dad1c, so this is the next bridge piece | nothing |
 
 Bridge role switch, in order; each step is verified before the next and every step before the last can be undone by setting the signer back:
 
