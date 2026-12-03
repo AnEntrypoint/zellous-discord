@@ -22,8 +22,8 @@ const requiredChannelNames = ["inference", "warez-and-wonders", "Rules"];
 async function queryEvents(config, owner, d, relays = config.nostrRelays) {
   useWebSocketImplementation(globalThis.WebSocket);
   const pool = new SimplePool({ enableReconnect: true });
-  const timeout = new Promise(function(resolve) { setTimeout(function() { resolve([]); }, 10000); });
-  try { return await Promise.race([pool.querySync(relays, { kinds: d.startsWith("discord-") ? [34550] : [30078], authors: [owner], "#d": [d], limit: 20 }, { maxWait: 10000 }), timeout]); } finally { pool.destroy(); }
+  const timeout = new Promise(function(resolve) { setTimeout(function() { resolve([]); }, 15000); });
+  try { return await Promise.race([pool.querySync(relays, { kinds: d.startsWith("discord-") ? [34550] : [30078], authors: [owner], "#d": [d], limit: 20 }, { maxWait: 8000 }), timeout]); } finally { pool.destroy(); }
 }
 
 function sortedNames(values) {
