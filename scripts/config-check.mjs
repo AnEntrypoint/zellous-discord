@@ -17,7 +17,7 @@ if (!hosted) {
   assert.equal(live.privilegedIntentsEnabled, true);
   assert.equal(live.voiceTokens.length, 2);
 }
-assert.equal(LIVE_WIREWEAVE_PIN, "7afb1353b4280d2b89668bdec36080a5b28a029d");
+assert.equal(LIVE_WIREWEAVE_PIN, "bc78bd69d5a7693efa7a7ab7c1335b1ee0bf9375");
 assert.equal(OWNER_HEX, "988af764450d7128e20e8d31004efb717fd10abfd79e57224465863d81468711");
 assert.equal(REQUIRED_SERVER_ID, OWNER_HEX + ":discord-367741339393327104");
 
