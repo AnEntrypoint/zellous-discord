@@ -527,6 +527,8 @@ What a user sees, both directions:
 
 The pairing of the two copies of each message is kept in data/message-links.json (mode 600, newest 5000, in the backup). Messages bridged before it existed have no pairing, so editing, deleting, replying or reacting to them does not cross. After a restart the stored Zellous messages replayed by the relays are handled in their own queue, so a new message is not held behind their name lookups; the log line "zellous message backlog handled" gives the count and time. Mentions have their own witness, npm run mentions:witness, which mentions only bot members so nobody is notified. The member list is read over REST (needs the server members intent), cached for 5 minutes. Witness: npm run fidelity:witness posts labelled messages in one bridged channel, checks each row above on the relays and Discord, and removes them.
 
+Test posts can also be named one by one: npm run test-posts:cleanup -- --ids <file> targets only the listed Zellous event ids (each must carry some test marker); the other safeguards, --approved, --apply and --verify work as before.
+
 ## 17. Voice and presence feedback
 
 | What a user sees | Behaviour | Setting |
