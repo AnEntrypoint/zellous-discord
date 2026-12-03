@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { openSync, closeSync, mkdirSync, readFileSync } from "node:fs";
+import { openSync, closeSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { findSecretPattern, redactText } from "../dist/redaction.js";
@@ -42,6 +42,21 @@ async function stopByPid(pid, port) {
 }
 
 export const READY_CEILING_MS = 180000;
+export const SLOW_READY_MS = 15000;
+
+export function startSteps(log) {
+  const steps = [];
+  let waits = 0;
+  let waitedMs = 0;
+  for (const line of log.split("\n")) {
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (typeof entry.message !== "string") continue;
+    if (entry.message.endsWith("start step")) steps.push(String(entry.meta?.step).replace(/ /g, "-") + "=" + String(entry.meta?.sinceStartMs));
+    if (entry.message.startsWith("discord rest rate limited")) { waits += 1; waitedMs += Number(entry.meta?.waitMs ?? 0); }
+  }
+  return "LIVE_RESTART_STEPS " + steps.join(" ") + " discordRateLimitWaits=" + String(waits) + " waitedMs=" + String(waitedMs);
+}
 
 export async function healthReady(port, logPath, alive, ceilingMs = READY_CEILING_MS) {
   const deadline = Date.now() + ceilingMs;
@@ -72,6 +87,8 @@ function selfTest() {
   threw = false;
   try { assertOneService(["1 node dist/cli.js serve", "2 node dist/cli.js serve"]); } catch { threw = true; }
   assert.ok(threw, "duplicate live service did not fail");
+  const steps = startSteps(['{"message":"engine start step","meta":{"step":"discord subscribed","sinceStartMs":5}}', "NOTICE x", '{"message":"discord rest rate limited, waiting","meta":{"waitMs":28000}}'].join("\n"));
+  assert.equal(steps, "LIVE_RESTART_STEPS discord-subscribed=5 discordRateLimitWaits=1 waitedMs=28000");
   assertStopped(null);
   assertStopped("Z");
   threw = false;
@@ -102,13 +119,21 @@ else {
   const logDir = join(scratch, "zellous-discord");
   mkdirSync(logDir, { recursive: true });
   const logPath = join(logDir, "live-service-current.log");
+  if (existsSync(logPath)) renameSync(logPath, join(logDir, "live-service-previous.log"));
   const logFd = openSync(logPath, "w", 0o600);
   const child = spawn(process.execPath, ["dist/cli.js", "serve"], { env: { ...process.env }, stdio: ["ignore", logFd, logFd], detached: true });
   closeSync(logFd);
   child.unref();
   const started = Date.now();
   const health = await healthReady(config.healthPort, logPath, function() { return child.exitCode === null && child.signalCode === null; });
-  console.log("LIVE_RESTART_READY_MS " + String(Date.now() - started));
+  const readyMs = Date.now() - started;
+  console.log("LIVE_RESTART_READY_MS " + String(readyMs));
+  console.log(redactText(startSteps(readFileSync(logPath, "utf8"))));
+  if (readyMs > SLOW_READY_MS) {
+    const kept = join(logDir, "live-restart-slow-" + new Date().toISOString().replace(/[:.]/g, "") + ".log");
+    copyFileSync(logPath, kept);
+    console.log("LIVE_RESTART_SLOW log kept at " + kept);
+  }
   const newPid = assertOneService(serviceLines());
   assert.equal(newPid, child.pid, "live service PID mismatch");
   assert.equal(findSecretPattern(JSON.stringify(health)), null, "secret value in health");

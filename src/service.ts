@@ -45,7 +45,7 @@ import { AudioSettings } from "./voice/audio-settings.js";
 import { setRadioResampler } from "./radio/decoder.js";
 import { setClipLimits } from "./soundboard/media.js";
 import { QualityPolicy } from "./voice/quality-policy.js";
-import { discordRequestWithToken } from "./discord-rest.js";
+import { discordRequestWithToken, onDiscordRateLimit } from "./discord-rest.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
@@ -129,6 +129,7 @@ export class BridgeService {
     this.echo = new BridgeEchoStore(config.bridgeStateDir);
     const links = new MessageLinks(join(config.bridgeStateDir, "message-links.json"));
     const startedAt = Date.now();
+    onDiscordRateLimit((wait) => { this.metrics.increment("discord.rest_rate_limit_waits"); this.logger?.warn("discord rest rate limited, waiting", { ...wait, sinceStartMs: Date.now() - startedAt }); });
     const phase = (step: string) => this.logger?.info("bridge service start step", { step, sinceStartMs: Date.now() - startedAt });
     const audio = new AudioSettings(join(config.bridgeStateDir, "audio-settings.json"), process.env, { agcTargetRms: config.voiceAgcTargetRms, agcMaxGain: config.voiceAgcMaxGain });
     this.audio = audio;
