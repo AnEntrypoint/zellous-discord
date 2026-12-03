@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const nl = String.fromCharCode(10);
-const livePin = "bc78bd69d5a7693efa7a7ab7c1335b1ee0bf9375";
-const previousLivePin = "7afb1353b4280d2b89668bdec36080a5b28a029d";
+const livePin = "b9dad1c885e26b65e8c3dbf42fca2023ac5a2eba";
+const previousLivePin = "bc78bd69d5a7693efa7a7ab7c1335b1ee0bf9375";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
 const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com", "wss://relay.nostrcheck.me"];
 const pagesIndex = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
