@@ -20,8 +20,8 @@ interface Decision {
   expiry: number;
 }
 
-export function moderationFilters(serverId: string, signers: string[], targets: string[]): Filter[] {
-  const d = targets.flatMap((target) => NAMESPACES.map((ns) => (ns === "kick" ? "zellous-kick:" + target : "zellous-" + ns + ":" + serverId + ":" + target)));
+export function moderationFilters(serverId: string, signers: string[], targets: string[], namespaces: ReadonlyArray<(typeof NAMESPACES)[number]> = NAMESPACES): Filter[] {
+  const d = targets.flatMap((target) => namespaces.map((ns) => (ns === "kick" ? "zellous-kick:" + target : "zellous-" + ns + ":" + serverId + ":" + target)));
   return [{ kinds: [MODERATION_KIND], authors: [...new Set(signers)].sort(), "#d": d.sort() }];
 }
 
@@ -92,12 +92,15 @@ export class VoiceModeration {
     return held.reason;
   }
 
-  private barred(target: string, channel: string): BlockReason | null {
+  serverBar(target: string): "banned" | "timed-out" | null {
     const ban = this.latest("ban", target);
     if (ban && ban.at >= (this.latest("unban", target)?.at ?? 0)) return "banned";
     const timeout = this.latest("timeout", target);
-    if (timeout && timeout.expiry > Math.floor(this.now() / 1000)) return "timed-out";
-    return this.removal(target, channel);
+    return timeout && timeout.expiry > Math.floor(this.now() / 1000) ? "timed-out" : null;
+  }
+
+  private barred(target: string, channel: string): BlockReason | null {
+    return this.serverBar(target) ?? this.removal(target, channel);
   }
 
   speakerBlock(target: string, channel: string): BlockReason | null {

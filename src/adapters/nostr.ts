@@ -26,6 +26,7 @@ import { mentionTagsOf } from "../live/mentions.js";
 import { MessageLinks } from "../live/links.js";
 import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
+import { TextModeration } from "../live/text-moderation.js";
 
 export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
@@ -33,6 +34,7 @@ export class NostrAdapter implements BridgeAdapter {
   private listeners: Array<() => void> = [];
   readonly names: ZellousNames;
   readonly writer: ZellousWriter;
+  readonly textModeration: TextModeration;
   private readonly nameRelays: DedicatedNamePool;
   private readonly watchedRelays: DedicatedNamePool;
   private readonly secondLookup: SecondLookup;
@@ -42,7 +44,7 @@ export class NostrAdapter implements BridgeAdapter {
     if (process.env.ZDBRIDGE_PROBE !== "1") relayBlocks.persistTo(join(config.bridgeStateDir, "relay-blocks.json"), config.nostrRelays);
     this.ww = createNodeWireweave(config);
     this.nameRelays = createNameRelays(config.nostrRelays);
-    this.watchedRelays = watchAuthors(this.nameRelays, (pubkey) => { if (pubkey !== this.publicKey && pubkey !== voiceBridgePubkey(this.config)) this.names.prefetch(pubkey); });
+    this.watchedRelays = watchAuthors(this.nameRelays, (pubkey) => { if (pubkey !== this.publicKey && pubkey !== voiceBridgePubkey(this.config)) { this.names.prefetch(pubkey); this.textModeration.watch(pubkey); } });
     this.writer = new ZellousWriter(config, serverId, this.ww.pool, echo, links, logger, this.watchedRelays as unknown as WirePool);
     const namePool = this.nameRelays;
     this.secondLookup = createSecondLookup(config.nostrRelays);
@@ -59,6 +61,19 @@ export class NostrAdapter implements BridgeAdapter {
     this.ww.pool.addEventListener("rate-limited", () => this.metrics.increment("relay.publish.rate_limited"));
     this.ww.channels.load(this.serverId, () => {});
     void this.ww.servers.switchTo(this.serverId);
+    const wire = this.ww as unknown as { bans: { _mayModerate(serverId: string, author: string, target: string): boolean }; roles: { store: Map<string, { admins?: string[] }>; subscribe(serverId: string): void; addEventListener(name: string, listener: () => void): void } };
+    wire.roles.subscribe(this.serverId);
+    this.textModeration = new TextModeration({
+      serverId: this.serverId,
+      subscribe: (id, filters, onEvent, onEose) => this.nameRelays.subscribe(id, filters, onEvent, onEose),
+      unsubscribe: (id) => this.nameRelays.unsubscribe?.(id),
+      connected: () => [...(this.nameRelays.relays?.values() ?? [])].filter((relay) => (relay as { ws?: { readyState?: number } }).ws?.readyState === 1).length,
+      mayModerate: (author, target) => wire.bans._mayModerate(this.serverId, author, target),
+      admins: () => wire.roles.store.get(this.serverId)?.admins ?? [],
+      rolesKnown: () => wire.roles.store.has(this.serverId),
+      blocked: (pubkey, route, reason) => this.logger.info("zellous content withheld from discord", { author: pubkey.slice(0, 8), route, reason })
+    });
+    wire.roles.addEventListener("updated", () => this.textModeration.refresh());
   }
 
   metrics: Metrics = new Metrics();
@@ -156,7 +171,7 @@ export class NostrAdapter implements BridgeAdapter {
     const stopThreads = this.watchThreads(receive);
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
     const stopSide = this.writer.watch({
-      reaction: (reaction, createdAt) => { void handler(this.reactionEvent(reaction, createdAt)).catch((error: unknown) => this.logger.warn("zellous reaction not bridged", { message: error instanceof Error ? error.message : String(error) })); },
+      reaction: (reaction, createdAt) => { void (async () => { if (reaction.removed || !await this.textModeration.barred(reaction.pubkey, "reaction")) await handler(this.reactionEvent(reaction, createdAt)); })().catch((error: unknown) => this.logger.warn("zellous reaction not bridged", { message: error instanceof Error ? error.message : String(error) })); },
       deletion: (link, eventId, createdAt) => {
         const message: MessageRecord = { messageId: "message-" + link.zellousId, discordId: link.discordIds[0], zellousEventId: link.zellousId, roomId: "room-" + link.channelId, author: { source: this.source, sourceUserId: link.authorPubkey, bridgePubkey: link.authorPubkey, displayName: link.name, avatarUrl: null }, content: link.text, createdAt: link.createdAt, editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: true, contentVersion: 2 };
         void handler(this.deletionEvent(message, eventId, createdAt)).catch((error: unknown) => this.logger.warn("zellous deletion not bridged", { message: error instanceof Error ? error.message : String(error) }));
@@ -237,6 +252,7 @@ export class NostrAdapter implements BridgeAdapter {
     for (const remove of this.listeners) remove();
     this.listeners = [];
     this.names.close();
+    this.textModeration.close();
     this.secondLookup.close();
     this.nameRelays.disconnect();
     this.ww.pool.disconnect();
@@ -275,6 +291,7 @@ export class NostrAdapter implements BridgeAdapter {
     const target = resolveZellousMessage(tags, roots, String(raw.pubkey ?? ""));
     if (!target) return this.suppressedEvent(eventId, operation);
     if (this.echo.isZellous(eventId) || tags.some(function(tag) { return tag[0] === "t" && tag[1] === BRIDGE_TAG; })) return this.suppressedEvent(eventId, operation);
+    if (await this.textModeration.barred(String(raw.pubkey ?? ""), "message")) return this.suppressedEvent(eventId, operation);
     const discordId = target.discordId;
     const bridged = this.links.byZellous(eventId);
     const resolved = bridged ? { name: bridged.name, avatar: "" } : target.live ? await this.names.resolveProfile(String(raw.pubkey ?? "")) : { name: target.username, avatar: "" };

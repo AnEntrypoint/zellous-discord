@@ -7,6 +7,7 @@ import { publicKeyHex } from "../identity.js";
 import { ProfileResolver, type DiscordMemberBody, type DiscordProfile } from "../live/profile.js";
 import { buildForumPost, buildForumReply, forumRoots, isBridgeEvent, postRootOf, replyTargetOf, snowflakeMs, threadName } from "./events.js";
 import type { ForumStore } from "./store.js";
+import type { TextBar } from "../live/text-moderation.js";
 
 export interface ForumPool {
   publish(event: Event): unknown;
@@ -53,7 +54,8 @@ export class ForumBridge {
     private readonly store: ForumStore,
     private readonly call: DiscordCall = discordRequest,
     private readonly pause: (ms: number) => Promise<void> = sleep,
-    private readonly names: { resolve(pubkey: string): Promise<string> } | null = null
+    private readonly names: { resolve(pubkey: string): Promise<string> } | null = null,
+    private readonly moderation: TextBar | null = null
   ) {
     this.profiles = new ProfileResolver(config, async (userId) => {
       try { return await this.call(config, "GET", "/guilds/" + config.discordGuildId + "/members/" + userId) as DiscordMemberBody; } catch { return null; }
@@ -175,6 +177,7 @@ export class ForumBridge {
     const forumId = forumRoots(this.serverId, this.forumIds()).get(postRootOf(event));
     if (!forumId) return;
     this.inflight.add(id);
+    if (await this.moderation?.barred(String(event.pubkey), "forum-post")) { this.waiting.delete(id); return; }
     try {
       const title = String((event.tags ?? []).find((tag: string[]) => tag[0] === "title")?.[1] ?? "untitled");
       const username = await this.authorOf(event);
@@ -202,6 +205,7 @@ export class ForumBridge {
       return;
     }
     this.inflight.add(id);
+    if (await this.moderation?.barred(String(event.pubkey), "forum-reply")) return;
     try {
       const username = await this.authorOf(event);
       const created = await this.call(this.config, "POST", "/channels/" + record.threadId + "/messages", { content: visibleDiscordContent(username, String(event.content)), allowed_mentions: { parse: [] } }) as { id: string };

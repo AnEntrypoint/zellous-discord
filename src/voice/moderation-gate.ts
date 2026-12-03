@@ -58,6 +58,7 @@ export class ModerationGate {
   private readonly seen = new Map<string, string>();
   private guests: GuestAlias[] = [];
   private subscribed = "";
+  private signers = "";
   private channel = "";
   suppressedFromZellous = 0;
   suppressedToZellous = 0;
@@ -104,7 +105,12 @@ export class ModerationGate {
 
   refresh(): void {
     if (this.targets.size === 0) return;
-    const filters = moderationFilters(this.options.serverId, [this.options.serverId.split(":")[0], ...this.options.admins()], [...this.targets]);
+    const signers = [this.options.serverId.split(":")[0], ...this.options.admins()];
+    if (this.signers !== signers.join()) {
+      if (this.signers) for (const pubkey of this.targets) this.pending.set(pubkey, this.now() + MODERATION_WAIT_MS);
+      this.signers = signers.join();
+    }
+    const filters = moderationFilters(this.options.serverId, signers, [...this.targets]);
     const key = JSON.stringify(filters);
     if (key === this.subscribed) return;
     this.subscribed = key;
@@ -115,6 +121,7 @@ export class ModerationGate {
   close(): void {
     if (this.subscribed) this.options.pool.unsubscribe(this.subId);
     this.subscribed = "";
+    this.signers = "";
   }
 
   presence(event: { pubkey: string; created_at: number; content: string }): void {
