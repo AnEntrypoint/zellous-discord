@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { extractPin, fetchText, PAGES_INDEX } from "./lib/live-pin.mjs";
+import { extractPin, fetchText, PAGES_INDEX, runStartPin } from "./lib/live-pin.mjs";
 
 const nl = String.fromCharCode(10);
 const livePin = "e45a83852ac6dd0ed2dd6ac50cbcf5dc8612b2eb";
@@ -170,6 +172,13 @@ async function selfTestRun(bridge) {
   await refused([page(next)], next, "a pin mismatch present when the run started");
   await refused([page(next, wrongRelays)], livePin, "a relay mismatch behind a push during the run");
   await refused([page(livePin, wrongRelays)], livePin, "a relay mismatch on the pinned page");
+  const record = join(mkdtempSync(join(tmpdir(), "zdb-pin-")), "window-pin.json");
+  const at = async function(part, tree, pin, now) { return (await runStartPin(record, part, tree, async function() { return pin; }, now)).pin; };
+  assert(await at("a", "t1", livePin, 0) === livePin, "window A did not read the pin");
+  assert(await at("b", "t1", next, 1000) === livePin, "window B did not take the pin window A started with");
+  assert(await at("b", "t2", next, 2000) === next, "window B took the pin of another tree");
+  assert(await at("b", "t2", livePin, 4 * 60 * 60 * 1000) === livePin, "window B took a stale pin");
+  rmSync(dirname(record), { recursive: true });
 }
 
 async function selfTest() {

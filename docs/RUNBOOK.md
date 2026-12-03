@@ -588,7 +588,7 @@ In a guild where @everyone cannot view channels and a verification role can, not
 
 ## 19. Zellous P1, the bridge half (2026-12-03)
 
-Windows and zellous pushes: a window reads the live Pages pin when it starts. If live:alignment later finds a different pin it reads once more after 90 s; if the page has moved away from a pin that matched at the start, it passes and prints LIVE_ALIGNMENT_MOVED with the command that follows it.
+Windows and zellous pushes: window A records the live Pages pin it starts with (data/window-pin.json) and window B on the same tree within three hours counts from that; a window B on its own reads it when it starts. If live:alignment later finds a different pin it reads once more after 90 s; if the page has moved away from a pin that matched at the start, it passes and prints LIVE_ALIGNMENT_MOVED with the command that follows it.
 
 Policy reads: every 20 s the bridge asks every configured relay for the server's policy events; the read is good when a majority (floor(n/2)+1) answered, and the engine's health() grades the age of the last good read: full under 60 s, reduced under 120 s, closed after that or when never read. Zellous staff deletions act on Discord, so they are honoured only while full and otherwise wait for the next good read. Bans, timeouts, mutes and kicks keep their last state while reads fail. /health policyReads shows the grade and how many relays answered; closed is the degraded feature policy-read-stale, alerted after 5 minutes.
 
