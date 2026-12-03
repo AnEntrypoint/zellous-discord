@@ -17,6 +17,7 @@ export interface TypingPorts {
   post(channelId: string): Promise<void>;
   failed(message: string): void;
   allowed?(pubkey: string): boolean;
+  silenced?(pubkey: string, channelId: string): boolean;
 }
 
 export interface DiscordTypist {
@@ -50,6 +51,7 @@ export class TypingRelay {
   fromDiscord(typist: DiscordTypist): boolean {
     const root = this.ports.rootFor(typist.channelId);
     if (!this.channels.has(root)) return false;
+    if (this.ports.silenced?.(getPublicKey(this.ports.keyFor(typist.userId)), typist.channelId)) return false;
     const slot = typist.userId + ":" + typist.channelId;
     const at = this.now();
     if (at - (this.told.get(slot) ?? 0) < ZELLOUS_TYPING_REPEAT_MS) return false;

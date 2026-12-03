@@ -1,3 +1,4 @@
+import type { DiscordAuthorBar } from "./discord-authors.js";
 import type { StaffDeletions } from "./staff-deletions.js";
 import { finalizeEvent, verifyEvent, type Event } from "nostr-tools/pure";
 import { channelHash, dtag } from "../nostr.js";
@@ -88,6 +89,7 @@ export class ZellousWriter {
     const username = message.author.displayName || message.author.sourceUserId;
     const userId = message.author.sourceUserId || username;
     const secretKey = this.keyFor(userId);
+    if (this.authors?.refused(publicKeyHex(secretKey), channelId, existing ? "edit" : "message")) return;
     const extra: string[][] = [];
     const tagged = new Set<string>();
     const mention = (pubkey: string) => { if (pubkey && !tagged.has(pubkey)) { tagged.add(pubkey); extra.push(["p", pubkey]); } };
@@ -153,6 +155,7 @@ export class ZellousWriter {
       return;
     }
     if (previous.length > 0) return;
+    if (this.authors?.refused(publicKeyHex(secretKey), link.channelId, "reaction")) return;
     const signed = finalizeEvent({ kind: 7, created_at: Math.floor(Date.now() / 1000), tags: [["e", link.zellousId], ["k", "42"], ["p", link.authorPubkey], ["t", BRIDGE_TAG], ...mapped.tags], content: mapped.content }, secretKey);
     this.links.addReaction({ eventId: signed.id, zellousId: link.zellousId, discordId: reaction.discordId, channelId: link.channelId, emoji, origin: "discord", pubkey: signed.pubkey, discordUserId: reaction.userId });
     if (reaction.name) this.publishProfile(reaction.userId, reaction.name, reaction.avatarUrl);
@@ -169,6 +172,8 @@ export class ZellousWriter {
   }
 
   staff: Pick<StaffDeletions, "deletion"> | null = null;
+
+  authors: Pick<DiscordAuthorBar, "refused"> | null = null;
 
   watch(handlers: ZellousSideHandlers): () => void {
     const subId = "zdb-side-" + this.serverId;

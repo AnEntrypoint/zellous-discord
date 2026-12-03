@@ -31,6 +31,7 @@ import { ZellousWriter } from "../live/zellous-writer.js";
 import { TextModeration, type TextModerationPorts } from "../live/text-moderation.js";
 import { ModeratorNicks } from "../live/moderator-nicks.js";
 import { staffOf, type PolicySource } from "../voice/moderation.js";
+import { DiscordAuthors } from "../live/discord-authors.js";
 import { StaffDeletions } from "../live/staff-deletions.js";
 import { BridgeRole, type BridgeRolePorts } from "../live/bridge-role.js";
 
@@ -47,6 +48,7 @@ export class NostrAdapter implements BridgeAdapter {
   private readonly nameRelays: DedicatedNamePool;
   private readonly moderationRelays: DedicatedNamePool;
   private readonly staffDeletions: StaffDeletions;
+  readonly discordAuthors: DiscordAuthors;
   private readonly watchedRelays: DedicatedNamePool;
   private readonly secondLookup: SecondLookup;
   private readonly startedAt = Date.now();
@@ -69,6 +71,13 @@ export class NostrAdapter implements BridgeAdapter {
       }
     });
     this.writer.staff = this.staffDeletions;
+    this.discordAuthors = new DiscordAuthors({
+      serverId,
+      store: this.staffDeletions.policyStore(),
+      read: () => this.staffDeletions.reads.hasRead(),
+      blocked: (pubkey, route, reason) => this.logger.info("discord content withheld from zellous", { author: pubkey.slice(0, 8), route, reason })
+    });
+    this.writer.authors = this.discordAuthors;
     this.names = new ZellousNames(namePool, serverId, {
       overrides: { ready: () => this.moderatorNicks.ready(), get: (pubkey) => this.moderatorNicks.get(pubkey) },
       memoryPath: join(config.bridgeStateDir, "zellous-names.json"),
@@ -147,7 +156,7 @@ export class NostrAdapter implements BridgeAdapter {
   }
 
   policySamples(): ReturnType<StaffDeletions["samples"]> {
-    return this.staffDeletions.samples();
+    return [...this.staffDeletions.samples(), ...this.discordAuthors.samples()];
   }
 
   listedChannels(): ListedChannel[] {
@@ -200,12 +209,14 @@ export class NostrAdapter implements BridgeAdapter {
       if (room?.zellousId) await this.ww.channels.remove(room.zellousId);
     } else if (event.operation === "message.create" || event.operation === "message.correction") {
       const message = event.payload.message as MessageRecord | undefined;
+      await this.discordAuthors.settled();
       if (message?.content) await this.writer.message(message, event.operation === "message.correction");
     } else if (event.operation === "message.delete") {
       const message = event.payload.message as MessageRecord | undefined;
       if (message?.discordId) this.writer.discordDeleted(message.discordId);
     } else if (event.operation === "message.reaction") {
       const reaction = event.payload.reaction as DiscordReaction | undefined;
+      await this.discordAuthors.settled();
       if (reaction) this.writer.reaction(reaction);
     } else if (event.operation === "presence.update") {
       const presence = event.payload.presence as { userId?: string; status?: string; custom?: string } | undefined;

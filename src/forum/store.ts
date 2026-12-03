@@ -16,6 +16,7 @@ interface ForumState {
   postToThread: Record<string, string>;
   replies: Record<string, string>;
   mirroredMessages: string[];
+  refusedThreads?: string[];
 }
 
 export class ForumStore {
@@ -44,6 +45,15 @@ export class ForumStore {
   threadForPost(postId: string): ForumThreadRecord | null {
     const threadId = this.state.postToThread[postId];
     return threadId ? this.state.threads[threadId] ?? null : null;
+  }
+
+  threadRefused(threadId: string): boolean {
+    return this.state.refusedThreads?.includes(threadId) ?? false;
+  }
+
+  refuseThread(threadId: string): void {
+    this.state.refusedThreads = [...(this.state.refusedThreads ?? []), threadId].slice(-5000);
+    this.persist();
   }
 
   rememberThread(record: ForumThreadRecord): void {

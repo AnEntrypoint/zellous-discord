@@ -48,6 +48,10 @@ export class PolicyHealth {
     return policy.health({ lastGoodRead: this.lastGoodRead, now: this.now() });
   }
 
+  hasRead(): boolean {
+    return this.lastGoodRead !== null;
+  }
+
   needed(): number {
     return policy.quorum(this.ports.relays);
   }
