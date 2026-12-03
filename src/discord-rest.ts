@@ -3,6 +3,23 @@ const MAX_RETRY_AFTER_MS = 30000;
 const SERVER_ERROR_RETRIES = 3;
 const NETWORK_RETRIES = 2;
 
+export interface DiscordWait {
+  method: string;
+  route: string;
+  waitMs: number;
+  attempt: number;
+}
+
+let waited: (wait: DiscordWait) => void = () => undefined;
+
+export function onDiscordRateLimit(listener: (wait: DiscordWait) => void): void {
+  waited = listener;
+}
+
+export function discordRoute(path: string): string {
+  return path.split("?")[0].replace(/(\/(?:webhooks|interactions)\/\d+\/)[^/]+/, "$1:token");
+}
+
 export interface DiscordFetchOptions {
   attempts?: number;
   timeoutMs?: number;
@@ -35,7 +52,9 @@ export async function discordFetch(token: string, method: string, path: string, 
     }
     if (response.status === 429) {
       const retry = await response.json().catch(() => ({})) as { retry_after?: number };
-      await pause(Math.min(MAX_RETRY_AFTER_MS, Number(retry.retry_after ?? 1) * 1000 + 100));
+      const waitMs = Math.min(MAX_RETRY_AFTER_MS, Number(retry.retry_after ?? 1) * 1000 + 100);
+      waited({ method, route: discordRoute(path), waitMs: Math.round(waitMs), attempt: attempt + 1 });
+      await pause(waitMs);
       continue;
     }
     if (response.status >= 500 && serverErrors < SERVER_ERROR_RETRIES) {
