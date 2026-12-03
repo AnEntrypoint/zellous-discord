@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 function judge(r) {
   assert.ok(r.baseline.discordFrames > 20 && r.baseline.listenerKbps > 8 && r.baseline.clientIgnores, "without moderation the fake microphone did not reach Discord and the listener");
-  assert.ok(r.forged.discordFrames > 20, "a mute signed by a stranger or a moderator silenced the speaker");
+  assert.ok(r.forged.discordFrames > 20, "a mute or disconnect signed by a stranger, or a ban signed by a moderator, silenced the speaker");
   assert.ok(r.muted.discordFrames === 0 && r.muted.relayedKbps < 3 && r.muted.sentKbps > 8, "a server-muted speaker whose app ignores it was still heard in Discord or relayed");
   assert.ok(r.unmuted.discordFrames > 20, "lifting the mute did not bring the speaker back");
   assert.ok(r.deafened.listenerKbps === 0 && r.deafened.otherKbps > 8 && r.deafened.discordFrames > 20, "a server-deafened listener still got audio from the bridge, or deafening touched others");
@@ -92,11 +92,11 @@ try {
   const base = await measure();
   note("baseline", { discordFrames: base.discordFrames, listenerKbps: base.listenerKbps, clientIgnores: true });
   await vmod(stranger, speaker.key, { mute: true });
-  await vmod(moderator, speaker.key, { mute: true });
+  await publish(moderator, [["d", "zellous-ban:" + serverId + ":" + speaker.key], ["s", serverId]], { action: "ban", pubkey: speaker.key });
   await kick(stranger, speaker.key);
   await settle();
   note("forged", { discordFrames: (await measure()).discordFrames });
-  await vmod(admin, speaker.key, { mute: true });
+  await vmod(moderator, speaker.key, { mute: true });
   await settle();
   const muted = await measure();
   const ignored = await speaker.evaluate("rig.voice.serverMuted === false && rig.voice.muted === false");

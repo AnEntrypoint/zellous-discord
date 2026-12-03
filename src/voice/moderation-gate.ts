@@ -37,7 +37,7 @@ export interface ModerationOptions {
   self: string;
   pool: ModerationPool;
   mayModerate: MayModerate;
-  admins: () => string[];
+  staff: () => string[];
   report: (pubkey: string, speaker: BlockReason | null, listener: BlockReason | null) => void;
   now?: () => number;
 }
@@ -105,7 +105,7 @@ export class ModerationGate {
 
   refresh(): void {
     if (this.targets.size === 0) return;
-    const signers = [this.options.serverId.split(":")[0], ...this.options.admins()];
+    const signers = [this.options.serverId.split(":")[0], ...this.options.staff()];
     if (this.signers !== signers.join()) {
       if (this.signers) for (const pubkey of this.targets) this.pending.set(pubkey, this.now() + MODERATION_WAIT_MS);
       this.signers = signers.join();

@@ -16,8 +16,8 @@ const member = "d".repeat(64);
 const other = "e".repeat(64);
 const serverId = owner + ":s";
 const roles = new Map([[owner, "owner"], [admin, "admin"], [admin2, "admin"], [mod, "moderator"]]);
-const clientBans = new Bans({ relayPool: {}, roles: { getRole: (_: string, pubkey: string) => roles.get(pubkey) ?? "member" } }) as unknown as { _mayModerate(serverId: string, author: string, target: string): boolean };
-const may = (author: string, target: string): boolean => clientBans._mayModerate(serverId, author, target);
+const clientBans = new Bans({ relayPool: {}, roles: { getRole: (_: string, pubkey: string) => roles.get(pubkey) ?? "member" } }) as unknown as { _mayModerate(serverId: string, author: string, target: string, action: string): boolean };
+const may = (author: string, target: string, action: string): boolean => clientBans._mayModerate(serverId, author, target, action);
 
 const event = (ns: string, author: string, target: string, at: number, body: Record<string, unknown> = {}) => ({ kind: 30078, pubkey: author, created_at: at, tags: [["d", ns === "kick" ? "zellous-kick:" + target : "zellous-" + ns + ":" + serverId + ":" + target], ["s", serverId]], content: JSON.stringify(body) });
 
@@ -28,8 +28,8 @@ function rules(nowS: number = 1000) {
   return { state, clock };
 }
 
-test("only the signers the client accepts can mute: owner and admin yes; moderator, member and the target no", () => {
-  for (const [author, expected] of [[owner, "server-muted"], [admin, "server-muted"], [mod, null], [other, null], [member, null]] as const) {
+test("only the signers the client accepts can mute: owner, admin and moderator yes; stranger and the target no", () => {
+  for (const [author, expected] of [[owner, "server-muted"], [admin, "server-muted"], [mod, "server-muted"], [other, null], [member, null]] as const) {
     const { state } = rules();
     state.ingest(event("vmod", author, member, 950, { mute: true }));
     assert.equal(state.speakerBlock(member, "av"), expected, author.slice(0, 2));
@@ -41,6 +41,12 @@ test("only the signers the client accepts can mute: owner and admin yes; moderat
   assert.equal(state.speakerBlock(owner, "av"), null);
   state.ingest(event("vmod", owner, admin2, 951, { mute: true }));
   assert.equal(state.speakerBlock(admin2, "av"), "server-muted");
+  const limited = rules().state;
+  limited.ingest(event("vmod", mod, admin2, 950, { mute: true }));
+  limited.ingest(event("ban", mod, member, 950));
+  assert.deepEqual([limited.speakerBlock(admin2, "av"), limited.speakerBlock(member, "av")], [null, null]);
+  limited.ingest(event("timeout", mod, member, 951, { expiry: 2000 }));
+  assert.equal(limited.speakerBlock(member, "av"), "timed-out");
 });
 
 test("mute and deafen are separate, the newest authorised word wins and a later forged unmute changes nothing", () => {
@@ -106,7 +112,7 @@ function gate() {
   const clock = { at: 1000000 };
   const subscriptions: Array<{ onEvent: (e: never) => void; done: () => void }> = [];
   let done = () => undefined as void;
-  const made = new ModerationGate({ serverId, self: other, mayModerate: may, admins: () => [admin], now: () => clock.at, report: () => undefined, pool: { subscribe: (_id, _filters, onEvent) => { subscriptions.push({ onEvent: onEvent as never, done }); }, unsubscribe: () => undefined, eoseFromAll: (finish) => { done = finish; return () => finish(); } } });
+  const made = new ModerationGate({ serverId, self: other, mayModerate: may, staff: () => [admin], now: () => clock.at, report: () => undefined, pool: { subscribe: (_id, _filters, onEvent) => { subscriptions.push({ onEvent: onEvent as never, done }); }, unsubscribe: () => undefined, eoseFromAll: (finish) => { done = finish; return () => finish(); } } });
   return { made, clock, subscriptions, answer: () => done() };
 }
 

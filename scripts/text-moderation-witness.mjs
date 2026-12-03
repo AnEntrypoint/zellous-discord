@@ -115,8 +115,8 @@ try {
   const settle = () => sleep(3000);
   await round("baseline");
   await moderate(keys.stranger, "ban");
+  await moderate(keys.stranger, "timeout", { expiry: Math.floor(Date.now() / 1000) + 3600 });
   await moderate(keys.moderator, "ban");
-  await moderate(keys.moderator, "timeout", { expiry: Math.floor(Date.now() / 1000) + 3600 });
   await settle();
   await round("forged");
   await moderate(keys.admin, "ban");
@@ -126,7 +126,7 @@ try {
   await settle();
   await round("unbanned");
   const expiry = Math.floor(Date.now() / 1000) + 25;
-  await moderate(keys.owner, "timeout", { expiry });
+  await moderate(keys.moderator, "timeout", { expiry });
   await settle();
   await round("timedOut");
   await sleep(Math.max(0, expiry * 1000 - Date.now()) + 2000);

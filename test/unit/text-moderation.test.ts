@@ -17,7 +17,7 @@ function harness(options: { rolesKnown?: boolean; waitMs?: number; rolesWaitMs?:
   const roles = { known: options.rolesKnown ?? true };
   const gate = new TextModeration({
     serverId, subscribe: (_id, filters, onEvent, onEose) => { asked.push({ filters, onEvent, onEose }); }, unsubscribe: () => undefined, connected: () => options.connected ?? 2, quorum: options.quorum ?? 2, graceMs: 150,
-    mayModerate: (author, target) => (author === owner || (roles.known && author === admin)) && target !== owner, admins: () => (roles.known ? [admin] : []), rolesKnown: () => roles.known,
+    mayModerate: (author, target) => (author === owner || (roles.known && author === admin)) && target !== owner, staff: () => (roles.known ? [admin] : []), rolesKnown: () => roles.known,
     blocked: (_pubkey, route, reason) => blocked.push(route + ":" + reason), waitMs: options.waitMs ?? 2000, rolesWaitMs: options.rolesWaitMs ?? 2000
   });
   return { gate, asked, blocked, roles };
