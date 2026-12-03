@@ -69,9 +69,15 @@ export class RoomLimitsPublisher {
   published = 0;
   failures = 0;
 
-  constructor(private readonly pool: RoomLimitsPool, private readonly secretKey: Uint8Array, private readonly serverId: string, private readonly failed: (message: string) => void, private readonly now: () => number = Date.now) {}
+  constructor(private readonly pool: RoomLimitsPool, private secretKey: Uint8Array | null, private readonly serverId: string, private readonly failed: (message: string) => void, private readonly now: () => number = Date.now) {}
+
+  resign(secretKey: Uint8Array | null): void {
+    this.secretKey = secretKey;
+    for (const sent of this.sent.values()) sent.body = "";
+  }
 
   offer(roomId: string, limits: Section): boolean {
+    if (!this.secretKey) return false;
     const body = JSON.stringify(limits);
     const last = this.sent.get(roomId);
     const now = this.now();

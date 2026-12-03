@@ -88,6 +88,7 @@ The service evaluates rules every 30 seconds over the last 15 minutes of its own
 | voice_broken | voiceActivity.state has been broken for a full minute |
 | publish_dropped | the publish gate dropped events (queue overflow, or an ephemeral event that waited more than 5 seconds) in the last 10 minutes |
 | sb_commands_unregistered (warn) | /sb and /radio could not be registered at startup; one GitHub issue like every alert, closed once a restart registers them. Re-invite the bot with applications.commands, then restart |
+| bridge_role_blocked (warn) | a bridge key is refused by policy or nothing can sign bridge state, for 5 minutes (/health bridgeRole, section 19) |
 | voice_decode_errors (warn) | 100 or more Opus decode errors in 5 minutes |
 
 ### Witness manifest
@@ -592,15 +593,24 @@ Answers: dispatcher's answers-bridge-p1.md. The engine is imported from the pinn
 | limits event moderation.policy {slowmode, automod, notCarried, pin} | not built | the client accepting it |
 | policy health | not built; the engine exports health(lastGoodRead) and quorum since wireweave b9dad1c, so this is the next bridge piece | nothing |
 
-Bridge role switch, in order; each step is verified before the next and every step before the last can be undone by setting the signer back:
+Bridge role switch (built 2026-12-03, wireweave e6e488f). The bridge has two public keys of its own, both derived from the state seed (data/bridge-seed.json, in the backup): the state publishing key and the voice key. /health bridgeRole shows both as npub and hex, their standing (assigned, not-assigned or refused, with the reason), the key that signs now (signingWith role, owner or none) and the bridged voice rooms where policy shuts the voice key out.
 
-1. A live Pages pin contains src/policy. Done: f01407b.
-2. zellous ships the bridge role event and a client that accepts state from role holders beside the owner key. Not shipped.
-3. The bridge gets its own signing key (derived from the state seed, never typed), shows its public key in /health, and signs nothing with it yet.
-4. The owner assigns that key the bridge role (since wireweave bc78bd6: publish-bridge-state, bridge-delete, bridge-flag, voice-join, voice-speak; bridge-channels is no longer in the role, so ask zellous
-   who may publish the channel list before the owner key leaves). Only the owner can: the engine ignores the bridge role granted by anyone else.
-5. The bridge switches its signer for guests, limits, channel mirror and moderation echoes once mayPublishBridgeState() is true for its key, and falls back to the owner key if it is not.
-6. A witness window with the owner key removed from .env on a copy of the state proves nothing else needs it (the Discover listing and the owner channel list stay owner-signed; mirrored channels move to the bridge's own list event).
-7. The owner decides whether the owner key leaves the host. Key rotation (section 4) is a separate migration.
+| Signed by the role key once assigned | Still signed by the owner key |
+|---|---|
+| voice limits, Discord guest rosters, speaking marks | Discover listing, the owner channel list (it still carries the mirrored channels), the cleanup, reconcile and marker tools, presence status and failure reactions |
+
+Owner steps:
+
+1. Read the two keys: `curl -s http://127.0.0.1:8789/health | jq '.bridgeRole | {state: .statePublishing.npub, voice: .voice.npub}'`.
+2. In the Zellous app (https://anentrypoint.github.io/zellous/nostr-chat/) signed in as the server owner, open the bridged server so it is the current one.
+3. Right-click (long-press on a phone) the server icon in the left rail and choose "Bridge keys".
+4. Paste the state publishing npub and press "Give the Bridge role". This is the key that changes who signs.
+5. Optionally do the same with the voice npub. The Bridge role replaces that key's everyone permissions with the bridge ones: it keeps joining and speaking even if everyone loses them, and loses the rest, which the bridge does not use. Channel overrides can only take from it.
+6. Check within a minute: `curl -s http://127.0.0.1:8789/health | jq '.bridgeRole | {signingWith, state: .statePublishing.standing, voice: .voice.standing, refusedRooms: .voice.refusedRooms}'` shows signingWith "role". No restart is needed.
+7. Undo: "Bridge keys", "Remove" beside the key. The bridge falls back to the owner key at once while that key is on the host.
+
+A refused key (banned, or given the role by anyone but the owner, which clients ignore) is the degraded feature bridge-role-refused; a voice room whose overrides shut the voice key out is bridge-voice-refused; no usable signer at all is bridge-state-unsigned (guests.state waiting-for-bridge-role). Any of these for five minutes raises the alert bridge_role_blocked. Metrics: zdb_bridge_role_signing, zdb_bridge_role_blocked, zdb_bridge_role_refused, zdb_bridge_role_voice_refused_rooms, zdb_bridge_role_signer_switches_total. Witness: `npm run bridge-role:witness` (throwaway server, isolated relay, the pinned client library in a headless browser).
+
+Before the owner key can leave the host: the bridge has to publish mirrored channels on its own list (zellous-channels-bridge) and the owner list has to drop them (entries on the bridge list carry no restricted marker, so isPublic is closed for them; settle that with zellous first), and the Discover listing, deletions and flags are not accepted from a role holder yet. The owner decides whether the key leaves; rotation (section 4) is a separate migration.
 
 Policy events are read on every bridge relay, which includes the four the client uses for policy (primal, sathoarder, nostrcheck, nostr.net), on the moderation connections that hold few subscriptions.

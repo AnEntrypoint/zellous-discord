@@ -45,9 +45,9 @@ window.rig = {
 window.rigReady = true;
 `;
 
-export async function startRig(root) {
+export async function startRig(root, script = PAGE) {
   const work = mkdtempSync(join(tmpdir(), "zdb-av-"));
-  writeFileSync(join(work, "page.js"), PAGE);
+  writeFileSync(join(work, "page.js"), script);
   execFileSync(resolve(root, "node_modules/.bin/esbuild"), [join(work, "page.js"), "--bundle", "--format=esm", "--outfile=" + join(work, "bundle.js"), "--log-level=error"], { env: { ...globalThis.process?.env, NODE_PATH: resolve(root, "node_modules") }, cwd: root });
   const http = createServer((request, response) => {
     if (request.url === "/bundle.js") { response.writeHead(200, { "content-type": "text/javascript" }); response.end(readFileSync(join(work, "bundle.js"))); return; }

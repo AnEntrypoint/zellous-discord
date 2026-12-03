@@ -46,6 +46,7 @@ export const ALERT_RULES: AlertRule[] = [
   { name: "publish_dropped", severity: "error", describe: "the relay publish queue dropped events (overflow or stale) in the last 10 minutes", firing: (history, now) => delta(history, now, "publish.dropped", 10 * MINUTE) >= 1 },
   { name: "guests_roster_stale", severity: "error", describe: "a voice-guests roster is more than 90 s past its heartbeat (45 s with guests, 10 minutes for an empty room) while guests are enabled", firing: (history) => latest(history, "guests.enabled") === 1 && (latest(history, "guests.roster_overdue_seconds") ?? 0) > 90 },
   { name: "sb_commands_unregistered", severity: "warn", describe: "the /sb and /radio slash commands could not be registered on the guild at startup; check the bot's applications.commands scope (see /health soundboard.registration)", firing: (history) => latest(history, "sb.commands_registered") === 0 },
+  { name: "bridge_role_blocked", severity: "warn", describe: "a bridge key is refused by the server's policy, or nothing can sign bridge state, for 5 minutes (see /health bridgeRole)", firing: (history, now) => steady(history, now, "bridge.role_blocked", 5 * MINUTE) },
   { name: "voice_decode_errors", severity: "warn", describe: "100 or more Opus decode errors in the last 5 minutes", firing: (history, now) => delta(history, now, "voice.decode_errors", 5 * MINUTE) >= 100 }
 ];
 

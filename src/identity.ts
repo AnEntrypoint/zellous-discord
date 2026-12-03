@@ -52,6 +52,10 @@ export function bridgeSecretKey(config: Config): Uint8Array {
   return deriveSecretKey(seed, "bridge");
 }
 
+export function bridgeStateKey(config: Config): Uint8Array {
+  return deriveSecretKey(loadOrCreateSeed(config.bridgeStateDir), "zellous-bridge-state");
+}
+
 export function requireOwnerKey(config: Config): Uint8Array {
   if (!config.bridgePrivateKeyHex) throw new Error("owner private key missing: set BRIDGE_PRIVATE_KEY_HEX in .env");
   const secretKey = bridgeSecretKey(config);
