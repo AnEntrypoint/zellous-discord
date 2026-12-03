@@ -17,6 +17,7 @@ import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
 import { retireBrowserPosts } from "./lib/ui-retire.mjs";
+import { anchorExists, APP_READY, until, waitFor } from "./lib/wait.mjs";
 import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
 const nl = String.fromCharCode(10);
@@ -53,6 +54,14 @@ async function relayEvents(roots) {
   } finally { pool.destroy(); }
 }
 
+function inputFor(name) {
+  return "Array.from(document.querySelectorAll('textarea')).some(function(x){return x.getAttribute('placeholder')===" + JSON.stringify("Message #" + name) + "})";
+}
+
+function shownMarker(marker) {
+  return "document.body.innerText.includes(" + JSON.stringify(marker) + ")&&(window.__zellous.chat.messages||[]).some(function(x){return x.content===" + JSON.stringify(marker) + "})";
+}
+
 function channelClick(name) {
   return "eval=(function(){var n=" + JSON.stringify(name) + ";var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')===n});if(!a)return 'missing channel';a.click();return 'clicked'})()";
 }
@@ -75,25 +84,26 @@ function browserSteps(guildName) {
   const join = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
   const cacheName = "eval=(function(){var sid=" + JSON.stringify(serverId) + ";var n=" + JSON.stringify(guildName) + ";var a=JSON.parse(localStorage.getItem('zn_servers')||'[]');var s=a.find(function(x){return x.id===sid});if(!s){a.push({id:sid,name:n})}else{s.name=n}localStorage.setItem('zn_servers',JSON.stringify(a));return 'cached'})()";
   const first = [
+    until("app ready", APP_READY, 9000),
     join,
-    "wait=1500",
+    until("channel listed", anchorExists("inference"), 8000),
     cacheName,
     channelClick("inference"),
-    "wait=2500",
+    until("inference input", inputFor("inference"), 2500),
     focusInput(),
     "type=" + markers.inference,
     "press=Enter",
-    "wait=3500",
+    until("inference marker shown", shownMarker(markers.inference), 3500, { soft: true }),
     capture("inference", markers.inference),
     "screenshot=" + screenshotPath
   ].join(nl);
   const second = [
     channelClick("warez-and-wonders"),
-    "wait=2500",
+    until("warez input", inputFor("warez-and-wonders"), 2500),
     focusInput(),
     "type=" + markers["warez-and-wonders"],
     "press=Enter",
-    "wait=3500",
+    until("warez marker shown", shownMarker(markers["warez-and-wonders"]), 3500, { soft: true }),
     capture("warez", markers["warez-and-wonders"]),
     finalEvidence(guildName)
   ].join(nl);
@@ -168,11 +178,10 @@ async function main() {
   }
   const roots = targets.map(function(target) { return target.root; });
   let events = [];
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  await waitFor("browser markers on relays", 3000, async function() {
     events = await relayEvents(roots);
-    if (targets.every(function(target) { return events.filter(function(event) { return event.content === markers[target.name]; }).length === 1; })) break;
-    await sleep(1500);
-  }
+    return targets.every(function(target) { return events.filter(function(event) { return event.content === markers[target.name]; }).length === 1; });
+  }).catch(function(error) { console.log("UI_MARKER_NOTE " + error.message); });
   const relay = {};
   for (const target of targets) {
     const marker = markers[target.name];
@@ -186,11 +195,10 @@ async function main() {
     relay[target.name] = { eventId: String(found[0].id), pubkey: String(found[0].pubkey), root: rootTag(found[0]), syntheticTagCount: syntheticTags.length };
   }
   const finalMessages = new Map();
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  await waitFor("browser markers in Discord", 5000, async function() {
     for (const channel of channels) finalMessages.set(channel.id, await discordRequest("GET", "/channels/" + channel.id + "/messages?limit=50"));
-    if (targets.every(function(target) { return finalMessages.get(target.id).some(function(message) { return String(message.content).includes(markers[target.name]); }); })) break;
-    await sleep(1500);
-  }
+    return targets.every(function(target) { return finalMessages.get(target.id).some(function(message) { return String(message.content).includes(markers[target.name]); }); });
+  }).catch(function(error) { console.log("UI_MARKER_NOTE " + error.message); });
   await sleep(1500);
   const settled = new Map();
   for (const channel of channels) settled.set(channel.id, await discordRequest("GET", "/channels/" + channel.id + "/messages?limit=50"));
