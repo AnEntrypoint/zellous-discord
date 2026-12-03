@@ -1,17 +1,27 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { APP_READY, bodyBudgetMs, browserBlocks, guardMs, until } from "./lib/wait.mjs";
 
 const gmServer = process.env.GM_MCP_SERVER || "/config/.gm-tools/gm-mcp-server.mjs";
 const browserCwd = process.env.GM_BROWSER_CWD || "/config/workspace/hyperagent";
 const nl = String.fromCharCode(10);
 const replyCap = 2000000;
-const warmBody = ["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000"].join(nl);
+const APP_URL = "https://anentrypoint.github.io/zellous/nostr-chat/";
 
-function browserCode(bodies) {
-  const calls = bodies.map(function(body, index) {
+function warmBody() {
+  return ["url=" + APP_URL, until("app ready", APP_READY, 9000)].join(nl);
+}
+
+function budgeted(body) {
+  const budget = bodyBudgetMs(body);
+  return { raw: "timeout=" + String(budget) + nl + body, budget };
+}
+
+function browserCode(bodies, warm, owners) {
+  const calls = bodies.map(function(item, index) {
     return [
-      "const part" + String(index) + " = await gm.browser({raw_body:" + JSON.stringify(body) + ",max_chars:" + String(replyCap) + ",full_response:true});",
+      "const part" + String(index) + " = await gm.browser({raw_body:" + JSON.stringify(item.raw) + ",max_chars:" + String(replyCap) + ",full_response:true,timeout_seconds:" + String(Math.ceil(item.budget / 1000) + 30) + "});",
       "if (typeof part" + String(index) + " === 'string') throw new Error('browser steps " + String(index) + " returned text, not an object (reply cut at the character cap?): ' + part" + String(index) + ".slice(0, 600));",
       "if (!part" + String(index) + ".ok || part" + String(index) + ".exit_code !== 0) throw new Error('browser steps " + String(index) + " failed: exit_code=' + String(part" + String(index) + ".exit_code) + ' error=' + String(part" + String(index) + ".error) + ' detail=' + JSON.stringify(part" + String(index) + ", function(key, value) { return typeof value === 'string' && value.length > 400 ? value.slice(0, 400) : value; }).slice(0, 1800));",
       "parts.push(part" + String(index) + ");"
@@ -23,15 +33,18 @@ function browserCode(bodies) {
     "let result;",
     "const parts = [];",
     "try {",
-    "const warm = await gm.browser({raw_body:" + JSON.stringify(warmBody) + "});",
-    "if (!warm.ok) throw new Error('browser warmup failed: ' + String(warm.error));",
+    warm.map(function(item, index) { return "const warm" + String(index) + " = await gm.browser({raw_body:" + JSON.stringify(item.raw) + ",timeout_seconds:" + String(Math.ceil(item.budget / 1000) + 30) + "});" + nl + "if (!warm" + String(index) + ".ok) throw new Error('browser warmup failed: ' + String(warm" + String(index) + ".error));"; }).join(nl),
     calls.join(nl),
-    "const evals = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval'; }).map(function(page) { return page.value; }); };",
+    "const isWait = function(page) { return String(page.value).startsWith('{\"zdbWait'); };",
+    "const evals = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval' && !isWait(page); }).map(function(page) { return page.value; }); };",
+    "const waitsOf = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval' && isWait(page); }).map(function(page) { return page.value; }); };",
     "const stepsOf = function(part) { return Array.isArray(part.steps) ? part.steps.map(function(step) { return step.action; }) : []; };",
-    "const evalValuesByBody = parts.map(evals);",
-    "const stepsByBody = parts.map(stepsOf);",
+    "const owners = " + JSON.stringify(owners) + ";",
+    "const perBody = function(read) { return Array.from({length: owners[owners.length - 1] + 1}, function(_, body) { return [].concat(...parts.filter(function(_part, index) { return owners[index] === body; }).map(read)); }); };",
+    "const evalValuesByBody = perBody(evals);",
+    "const stepsByBody = perBody(stepsOf);",
     "const last = parts[parts.length - 1];",
-    "result = {ok:last.ok,exitCode:last.exit_code,evalValues:[].concat(...evalValuesByBody),evalValuesByBody,stepsByBody,firstEvalValues:evalValuesByBody[0],secondEvalValues:evalValuesByBody[1],firstSteps:stepsByBody[0],secondSteps:stepsByBody[1],steps:[].concat(...stepsByBody)};",
+    "result = {ok:last.ok,exitCode:last.exit_code,evalValues:[].concat(...evalValuesByBody),evalValuesByBody,stepsByBody,firstEvalValues:evalValuesByBody[0],secondEvalValues:evalValuesByBody[1],firstSteps:stepsByBody[0],secondSteps:stepsByBody[1],steps:[].concat(...stepsByBody),waits:[].concat(...parts.map(waitsOf))};",
     "} finally {",
     "const endReset = await gm.browser_reset({});",
     "if (!endReset || endReset.ok !== true) throw new Error('browser close failed: ' + String(endReset && endReset.error));",
@@ -40,42 +53,60 @@ function browserCode(bodies) {
   ].join(nl);
 }
 
-async function dispatch(code) {
-  const child = spawn(process.execPath, [gmServer], { stdio: ["pipe", "pipe", "ignore"], cwd: browserCwd });
+async function dispatch(code, budget) {
+  const child = spawn(process.execPath, [gmServer], { stdio: ["pipe", "pipe", "ignore"], cwd: browserCwd, env: { ...process.env, GM_MCP_POLL_TIMEOUT_CEILING_MS: String(budget + 60000) } });
   const rl = createInterface({ input: child.stdout });
   const pending = new Map();
+  let gone = null;
+  const fail = function(reason) {
+    gone = reason;
+    for (const waiter of pending.values()) waiter.reject(new Error(reason));
+    pending.clear();
+  };
+  child.on("exit", function(code, signal) { fail("gm MCP server exited (code " + String(code) + " signal " + String(signal) + ")"); });
+  child.on("error", function(error) { fail("gm MCP server failed to start: " + error.message); });
+  child.stdin.on("error", function(error) { fail("gm MCP server stopped reading: " + error.message); });
   rl.on("line", function(line) {
     let message;
     try { message = JSON.parse(line); } catch { return; }
     if (message.id && pending.has(message.id)) {
-      pending.get(message.id)(message);
+      pending.get(message.id).resolve(message);
       pending.delete(message.id);
     }
   });
-  const request = function(id, method, params) {
+  const request = function(id, method, params, limit) {
     return new Promise(function(resolve, reject) {
-      const timer = setTimeout(function() { reject(new Error("gm MCP request timed out")); }, 180000);
-      pending.set(id, function(message) { clearTimeout(timer); resolve(message); });
+      if (gone) { reject(new Error(gone)); return; }
+      const timer = setTimeout(function() { pending.delete(id); reject(new Error("gm MCP " + method + " gave no answer in " + String(limit) + "ms")); }, limit);
+      pending.set(id, { resolve: function(message) { clearTimeout(timer); resolve(message); }, reject: function(error) { clearTimeout(timer); reject(error); } });
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + nl);
     });
   };
   try {
-    const init = await request(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "zdb-ui-witness", version: "1" } });
+    const init = await request(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "zdb-ui-witness", version: "1" } }, guardMs(5000));
     assert.ok(init.result, "gm MCP initialize failed");
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + nl);
-    const reply = await request(2, "tools/call", { name: "gm_codemode", arguments: { code, cwd: browserCwd, parsed: true, timeout_seconds: 180 } });
+    const reply = await request(2, "tools/call", { name: "gm_codemode", arguments: { code, cwd: browserCwd, parsed: true, timeout_seconds: Math.ceil((budget + 30000) / 1000) } }, budget + 60000);
     const text = (reply.result?.content ?? []).find(function(item) { return item.type === "text"; })?.text;
     assert.ok(text, "gm MCP returned no text");
-    assert.ok(!text.startsWith("gm-mcp: gm_codemode code threw"), "gm codemode failed: " + text.slice(0, 800));
+    assert.ok(!text.startsWith("gm-mcp: gm_codemode code threw"), "gm codemode failed: " + text.slice(0, 1500));
+    assert.ok(text.trimStart().startsWith("{"), "browser step failed: " + text.slice(0, 1500));
     return JSON.parse(text);
   } finally {
+    child.removeAllListeners("exit");
     rl.close();
     child.kill("SIGTERM");
   }
 }
 
 export async function playwriter(...bodies) {
-  const parsed = await dispatch(browserCode(bodies));
+  const started = Date.now();
+  const warm = browserBlocks(warmBody()).map(budgeted);
+  const blocks = bodies.flatMap(function(body, index) { return browserBlocks(body).map(function(block) { return { owner: index, ...budgeted(block) }; }); });
+  const budget = warm.concat(blocks).reduce(function(sum, item) { return sum + item.budget; }, 0);
+  const parsed = await dispatch(browserCode(blocks, warm, blocks.map(function(item) { return item.owner; })), budget);
+  console.log("BROWSER_RUN took " + String(Date.now() - started) + "ms of " + String(budget) + "ms budget");
+  for (const wait of parsed.waits ?? []) console.log("BROWSER_WAIT " + wait);
   assert.equal(parsed.ok, true, "playwriter browser step failed");
   assert.equal(parsed.exitCode, 0, "playwriter browser exit code");
   assert.ok(parsed.evalValues.length > 0, "playwriter returned no evidence");
