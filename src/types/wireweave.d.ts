@@ -30,6 +30,7 @@ declare module "wireweave" {
     health(options: { lastGoodRead: number | null; now: number }): "full" | "reduced" | "closed";
     quorum(relays: number): number;
     PROBE_MS: number;
+    isPublic(channels: ReadonlyArray<{ id?: unknown; restricted?: unknown; parentChannelId?: unknown }>, channelId: string): boolean;
     POLICY_KIND: number;
     mayPublishBridgeState(state: PolicyStateLike, pubkey: string): boolean;
   };

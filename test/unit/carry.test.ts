@@ -105,3 +105,10 @@ test("a thread entry marked restricted is not bridged", () => {
   const threads = [{ id: "abc", name: "a", parentChannelId: "room-" + OPEN }, { id: "def", name: "b", parentChannelId: "room-" + OPEN, restricted: true }];
   assert.deepEqual([...zellousThreadRoots("server", threads, () => true, () => false).values()].map((thread) => thread.threadId), ["abc"]);
 });
+
+test("a channel under a restricted parent entry is not carried, as the engine reads the list", async () => {
+  const carry = gate([{ id: "room-" + MARKED, restricted: true }, { id: "room-" + OPEN, parentChannelId: "room-" + MARKED }, { id: "room-" + UNLISTED }], visible);
+  await carry.refresh();
+  assert.equal(carry.reason(OPEN), "marked-restricted");
+  assert.equal(carry.carries(UNLISTED), true);
+});
