@@ -15,6 +15,7 @@ How a pass is run: npm run dogfood (23 timed steps on the live guild and relays,
 | 7 | 51320e0 | 25 of 25 passed, none failed, none over budget, no test message left behind (ended 2026-12-02 20:31Z); the two new steps read the voice limits from /health and from the room |
 | 8 | 4b4aa68 | window B green; 25 of 25 passed, none over budget; thread, comforts, name, mentions, fidelity, sb-commands, welcome and catchup witnesses green. A sender without a profile 0.6 s (was 3.8), a named sender behind a nameless one 1.8 s (was 2.7). Following the join link as a new visitor (desktop and phone) found 290 old test posts visible in Zellous and 17 in Discord, above minor |
 | 9 | 1b1814e | after the cleanup, the relay backoff and the pin follow to 006e1ce: window B green, 25 of 25 passed, none over budget, fidelity green, 0 test posts left in Zellous or Discord by the whole run (2026-12-03 00:56Z) |
+| 10 | 69646df | after moderation on the text path, the fifth relay and the pin follows to b456421 (2026-12-03 05:28Z): window B green; 25 of 25 passed, one over budget once (second message of a sender without a profile 3.4 s); two reruns 25 of 25 with none over (0.6 and 0.7 s for that step; "a named sender is not held up by a nameless one" 3.97 s in one). The ban check measured on live relays adds p50 144 ms, p95 195 ms, max 337 ms to a new author and nothing to a known one; host load average was 5 to 6; the cause of the slow step is not established. Fidelity green, 0 test posts left |
 
 Times in pass 4: Discord to Zellous 0.3 to 1.2 s; Zellous to Discord 0.3 to 1.1 s; a sender with no profile 2.0 s (one retry before the fallback name); a message behind such a sender in the same channel 3.5 s; Zellous voice join brings the bot in 1.3 s; voice channel status line 5.7 s; leave 0.2 s.
 
@@ -44,6 +45,9 @@ Times in pass 6: Discord to Zellous 0.3 to 1.3 s; Zellous to Discord 0.2 to 1.0 
 | Visitors saw no server owner profile | the signed event was copied unchanged to the other three relays; two serve it, relay.snort.social answers OK and does not | fresh browser shows the server name |
 
 ## What remains, ranked
+
+Found 2026-12-03 after pass 10: the app now trusts a deletion of a Zellous message from an admin; the bridge removes the Discord copy only for a deletion by the author or the owner. Moderator-set nicknames are not applied to names shown in Discord.
+
 
 Pass 6 found nothing above minor in any step it can drive. Above minor (2026-12-03): the Zellous web app shows some deleted messages again, see item 4a under Minor; it needs a change in wireweave. The old witness posts were removed with the owner's approval on 2026-12-02; npm run test-posts:cleanup lists any new ones.
 
