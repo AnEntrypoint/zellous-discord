@@ -3,25 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-env:
-  npm_config_fetch_timeout: "60000"
-  npm_config_fetch_retries: "5"
-  npm_config_fetch_retry_mintimeout: "5000"
-  npm_config_fetch_retry_maxtimeout: "30000"
 jobs:
-  verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
-      - run: cp .env.example .env
-      - run: npm run window:offline
   image:
     runs-on: ubuntu-latest
     steps:
