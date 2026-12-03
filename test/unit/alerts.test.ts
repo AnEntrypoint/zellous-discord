@@ -78,13 +78,13 @@ test("watchdog_restarted opens when the watchdog restarted the service within th
 
 test("a stale voice-guests roster opens guests_roster_stale only while guests are enabled", () => {
   const engine = new AlertEngine();
-  feed(engine, [[0, { "guests.enabled": 1, "guests.roster_age_seconds": 40 }]]);
+  feed(engine, [[0, { "guests.enabled": 1, "guests.roster_overdue_seconds": 40 }]]);
   assert.deepEqual(engine.evaluate(start).opened, []);
-  feed(engine, [[60, { "guests.enabled": 1, "guests.roster_age_seconds": 140 }]]);
+  feed(engine, [[60, { "guests.enabled": 1, "guests.roster_overdue_seconds": 140 }]]);
   assert.deepEqual(engine.evaluate(start + 60000).opened, ["guests_roster_stale"]);
-  feed(engine, [[90, { "guests.enabled": 1, "guests.roster_age_seconds": 3 }]]);
+  feed(engine, [[90, { "guests.enabled": 1, "guests.roster_overdue_seconds": 3 }]]);
   assert.deepEqual(engine.evaluate(start + 90000).resolved, ["guests_roster_stale"]);
   const off = new AlertEngine();
-  feed(off, [[0, { "guests.enabled": 0, "guests.roster_age_seconds": 900 }]]);
+  feed(off, [[0, { "guests.enabled": 0, "guests.roster_overdue_seconds": 900 }]]);
   assert.deepEqual(off.evaluate(start).opened, []);
 });

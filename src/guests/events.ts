@@ -4,6 +4,7 @@ import type { Guest } from "./engine.js";
 export const GUESTS_KIND = 30078;
 export const GUEST_EDGE_KIND = 20043;
 export const GUESTS_HEARTBEAT_MS = 45000;
+export const GUESTS_EMPTY_HEARTBEAT_MS = 600000;
 export const MAX_GUESTS = 99;
 export const EDGE_MAX_PER_SEC = 5;
 export const EDGE_EXPIRY_S = 10;

@@ -143,7 +143,7 @@ export interface NodeWireweaveOptions {
 
 export function createNodeWireweave(config: Config, options: NodeWireweaveOptions = {}): Wireweave {
   installNodeMediaGlobals();
-  publishMeter.configure(join(config.bridgeStateDir, "publish-meter.json"), parseDailyCaps(config.relayDailyCaps));
+  publishMeter.configure(process.env.ZDBRIDGE_PROBE === "1" ? null : join(config.bridgeStateDir, "publish-meter.json"), parseDailyCaps(config.relayDailyCaps));
   const global = globalThis as unknown as { WebSocket?: typeof globalThis.WebSocket };
   if (global.WebSocket) global.WebSocket = publishMeter.socket(global.WebSocket);
   const ww = createWireweave({

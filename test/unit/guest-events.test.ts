@@ -43,7 +43,7 @@ test("the publisher raises created_at per publish, heartbeats while guests are p
   const key = generateSecretKey();
   const sent: Array<{ kind: number; created_at: number; content: string }> = [];
   let clock = 1_800_000_000_000;
-  const publisher = new RelayGuestPublisher({ publish: (event) => { sent.push(event as never); } }, key, "owner:server", { warn: () => undefined }, () => clock, 40);
+  const publisher = new RelayGuestPublisher({ publish: (event) => { sent.push(event as never); } }, key, "owner:server", { warn: () => undefined }, () => clock, 40, 40);
   publisher.roster("room", [guest("1")]);
   publisher.roster("room", [guest("1"), guest("2")]);
   assert.equal(sent.length, 2);

@@ -486,7 +486,7 @@ export class BridgeService {
     const droppedNow = (values["publish.dropped"] ?? 0);
     if (droppedNow > this.droppedSeen) this.logger?.warn("publish queue dropped events", { dropped: droppedNow - this.droppedSeen, total: droppedNow, overflow: values["publish.dropped_overflow"] ?? 0, stale: values["publish.dropped_stale"] ?? 0 });
     this.droppedSeen = droppedNow;
-    if (this.guests && this.guestPublisher && this.guestPublisher.rosterAgeMs() > 3 * GUESTS_HEARTBEAT_MS) {
+    if (this.guests && this.guestPublisher && this.guestPublisher.rosterOverdueMs() > 2 * GUESTS_HEARTBEAT_MS) {
       this.logger?.warn("guest roster stale, republishing", { ageMs: this.guestPublisher.rosterAgeMs(), rooms: this.guestPublisher.roomCount() });
       this.guests.republishAll();
     }

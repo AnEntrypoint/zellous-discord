@@ -274,6 +274,18 @@ Host-wide budget and test harnesses: restart:resume starts one hub and three cli
 
 Atomic reservation (fix 2026-11-30): the shared budget used to check room and then record in two steps, so three processes could each see room and together exceed the limit (the cross-process unit test failed in about two of five runs with 9 events in a 2 second window against a limit of 8). tryRecord now checks and records under a lock file (path plus .lock, stale after 2 s, fail-open after 1.5 s and counted in lockTimeouts), and the publish gate and acquire both use it.
 
+Publish budget per relay (2026-12-03). Events a day the bridge aims for on each relay without a cap, from the intervals in code:
+
+| Source | Interval | Nobody anywhere | Voice room in use |
+|---|---|---|---|
+| parked voice presence | 10 s alone, 5 s with anyone else in the room (PresencePace) | 8,640 | 17,280 at the in-use rate |
+| guest rosters | 10 min empty room, 45 s with guests, at once on change | 144 per room | 1,920 per room with guests |
+| voice limits | on change, refreshed every 10 min | 144 | 144 |
+| speaking edges | on change, an off edge waits 700 ms of silence | 0 | depends on talking |
+| messages, profiles (at most every 6 h while unchanged), reactions, deletions | on activity | 0 | on activity |
+
+Before these cuts the idle bridge sent about 17,280 presence and 1,920 per empty room a day. The client drops a voice participant silent for 15 s and a stored presence older than 30 s, which bounds the alone interval. /health publishing shows the real numbers per relay and per purpose; a daily-capped relay gets lasting events only (section 7).
+
 ## 11. Connectivity truth, self-healing and the chaos pass
 
 What health says. /health carries gateway and relays, and two more degraded features: discord-gateway (the gateway is recovering or not ready) and relays-below-quorum (fewer open relay sockets than the quorum of 3 out of the configured set), both of which make the status degraded (not degraded-idle). One relay down is reported in relays.down but keeps the status, because the quorum holds. A voice human whose bot has not joined reads idle JOINING for 20 seconds and then broken DISCORD_JOIN_STALLED.
@@ -380,7 +392,7 @@ Slash commands (all answers private to the caller unless noted): /sb help; /sb l
 
 ### Voice-guests heartbeat (added 2026-11-30)
 
-The guests publisher republishes the roster of every served voice room every 45 s (GUESTS_HEARTBEAT_MS), including rooms with no guests, and publishes one roster per room within seconds of start. Before this the heartbeat timer ran only while a room had guests and a roster went out only on a change, so after a restart an empty room published nothing and the last empty roster aged without refresh (found 2026-11-30: newest roster 17:58:31Z, none after the 18:50 restart). /health guests shows rooms, lastRosterAt, lastRosterRoom, lastRosterAgeMs and heartbeatMs; /metrics has zdb_guests_rooms and zdb_guests_roster_age_seconds. When the age passes three heartbeats (135 s) while guests are enabled the service republishes every room and logs "guest roster stale, republishing", and the alert guests_roster_stale fires (delivered as a GitHub issue by scripts/alert-issues.mjs, section 13). Witness: npm run guests:witness -- watch 100 on an idle room shows a roster event for each room about every 45 s.
+The guests publisher republishes the roster of every served voice room with guests every 45 s (GUESTS_HEARTBEAT_MS) and of every empty one every 10 minutes (GUESTS_EMPTY_HEARTBEAT_MS; a client treats a roster older than 120 s as no guests, which is the same thing), publishes at once on any change, and publishes one roster per room within seconds of start. Before this the heartbeat timer ran only while a room had guests and a roster went out only on a change, so after a restart an empty room published nothing and the last empty roster aged without refresh (found 2026-11-30: newest roster 17:58:31Z, none after the 18:50 restart). /health guests shows rooms, lastRosterAt, lastRosterRoom, lastRosterAgeMs and heartbeatMs; /metrics has zdb_guests_rooms and zdb_guests_roster_age_seconds. When any roster is more than 90 s past its own heartbeat while guests are enabled the service republishes every room and logs "guest roster stale, republishing", and the alert guests_roster_stale fires (delivered as a GitHub issue by scripts/alert-issues.mjs, section 13). Witness: npm run guests:witness -- watch 100 on an idle room shows a roster event for each room with guests about every 45 s.
 
 ### Speaking-edge bursts (added 2026-12-01)
 
