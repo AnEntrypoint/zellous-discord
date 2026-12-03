@@ -13,6 +13,8 @@ import { findSecretPattern } from "../dist/redaction.js";
 import { hintFromMember, profileFromParts } from "../dist/live/profile.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
+import { retireBrowserPosts } from "./lib/ui-retire.mjs";
+import { anchorExists, APP_READY, loadFactor, pageGuardMs, until, waitFor } from "./lib/wait.mjs";
 
 const nl = String.fromCharCode(10);
 const forumName = "forum-discussion";
@@ -100,51 +102,48 @@ async function main() {
   try {
     let posts = [];
     let replies = [];
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      posts = (await relayEvents(config, { kinds: [11], "#e": [root], since: Math.floor(Date.now() / 1000) - 600 })).filter(function(event) { return (event.tags.find(function(item) { return item[0] === "title"; }) || [])[1] === dTitle; });
+    await waitFor("Discord forum post and reply on the relays", 15000, async function() {
+      posts = (await relayEvents(config, { kinds: [11], "#e": [root], since: Math.floor(Date.now() / 1000) - 900 })).filter(function(event) { return (event.tags.find(function(item) { return item[0] === "title"; }) || [])[1] === dTitle; });
       if (posts.length > 0) replies = (await relayEvents(config, { kinds: [1111], "#e": [posts[0].id] })).filter(function(event) { return event.content === dReply; });
-      if (posts.length > 0 && replies.length > 0) break;
-      await sleep(8000);
-    }
-    assert.ok(posts.length > 0, "Discord forum post did not reach Zellous within the poll window");
+      return posts.length > 0 && replies.length > 0;
+    }, { intervalMs: 2000 });
     cleanup.deleteEvents.push(...posts.map(function(event) { return { id: event.id, key: discordMessageKey(config, botUser.id) }; }), ...replies.map(function(event) { return { id: event.id, key: discordMessageKey(config, botUser.id) }; }));
     const openForum = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')===" + JSON.stringify(forumName) + "});if(!a)return 'missing forum';a.click();return 'clicked'})()";
     const rowProbe = "eval=(function(){var t=" + JSON.stringify(dTitle) + ";var el=Array.from(document.querySelectorAll('.cm-forum *')).filter(function(e){return e.children.length===0&&String(e.textContent||'').trim()===t})[0];if(!el)return JSON.stringify({listed:false,text:''});var row=el;for(var i=0;i<4&&row.parentElement;i+=1){row=row.parentElement;if(String(row.innerText||'').length>t.length+3)break}return JSON.stringify({listed:true,text:String(row.innerText||'').replace(/\\n+/g,' | ').slice(0,300)})})()";
-    const openPost = "eval=(function(){var t=" + JSON.stringify(dTitle) + ";var el=Array.from(document.querySelectorAll('.cm-forum *')).filter(function(e){return e.children.length===0&&String(e.textContent||'').trim()===t})[0];if(!el)return 'missing post';el.click();return 'opened'})()";
-    const replyProbe = "eval=(async function(){var id=" + JSON.stringify(posts[0].id) + ";var r=" + JSON.stringify(dReply) + ";var f=window.nostrForum;try{await f.loadReplies(id)}catch(e){}await new Promise(function(x){setTimeout(x,5000)});var list=(f.repliesFor?f.repliesFor(id):[])||[];var hit=list.filter(function(e){return String(e.content||'')===r})[0];if(!hit)return JSON.stringify({shown:false,text:'replies='+list.length});var name='';var c=window.__zellous.chat;try{c.resolveProfile(hit.author);await new Promise(function(x){setTimeout(x,4000)});name=String(c.resolveProfile(hit.author)||'')}catch(e){}if(!name||/^npub/.test(name)){var tag=(hit.tags||[]).filter(function(t){return t[0]==='t'&&String(t[1]).indexOf('zdb-user:')===0})[0];if(tag)name=decodeURIComponent(String(tag[1]).slice(9))}return JSON.stringify({shown:true,text:r+' | '+name})})()";
-    const create = "eval=(async function(){var s=window.__zellous.state;var ch=s.currentChannelId;var sid=s.currentServerId;window.__zdbForum={};var post=await window.nostrForum.createPost(ch,sid," + JSON.stringify(zTitle) + "," + JSON.stringify(zBody) + ");var reply=await window.nostrForum.reply(post.id,post.pubkey," + JSON.stringify(zReply) + ");window.__zdbForum={post:post.id,reply:reply.id,pubkey:post.pubkey};return JSON.stringify(window.__zdbForum)})()";
-    const remove = "eval=(async function(){var f=window.__zdbForum||{};var ww=window.__zellous.wireweave;var ids=[f.post,f.reply].filter(Boolean);if(ids.length===0)return 'nothing to delete';var signed=await ww.auth.sign({kind:5,created_at:Math.floor(Date.now()/1000),tags:ids.map(function(i){return ['e',i]}),content:''});ww.pool.publish(signed);return 'deleted '+ids.length})()";
+    const replyProbe = "eval=(async function(){/*zdbGuard=" + String(pageGuardMs(12000)) + "*/var id=" + JSON.stringify(posts[0].id) + ";var r=" + JSON.stringify(dReply) + ";var f=window.nostrForum;var c=window.__zellous.chat;var from=Date.now();var pause=function(){return new Promise(function(x){setTimeout(x,500)})};var hit=null,list=[],name='',seen=0;for(;;){try{await f.loadReplies(id)}catch(e){}list=(f.repliesFor?f.repliesFor(id):[])||[];hit=list.filter(function(e){return String(e.content||'')===r})[0];if(hit){try{name=String(c.resolveProfile(hit.author)||'')}catch(e){}if(name&&!/^npub/.test(name))break;if(!seen)seen=Date.now();if((hit.tags||[]).some(function(t){return t[0]==='t'&&String(t[1]).indexOf('zdb-user:')===0})&&Date.now()-seen>=" + String(Math.round(4000 * loadFactor())) + ")break}if(Date.now()-from>=" + String(pageGuardMs(12000)) + ")break;await pause()}if(!hit)return JSON.stringify({shown:false,text:'replies='+list.length});if(!name||/^npub/.test(name)){var tag=(hit.tags||[]).filter(function(t){return t[0]==='t'&&String(t[1]).indexOf('zdb-user:')===0})[0];if(tag)name=decodeURIComponent(String(tag[1]).slice(9))}return JSON.stringify({shown:true,text:r+' | '+name})})()";
+    const create = "eval=(async function(){var s=window.__zellous.state;var ch=s.currentChannelId;var sid=s.currentServerId;window.__zdbForum={};var post=await window.nostrForum.createPost(ch,sid," + JSON.stringify(zTitle) + "," + JSON.stringify(zBody) + ");var reply=await window.nostrForum.reply(post.id,post.pubkey," + JSON.stringify(zReply) + ");window.__zdbForum={post:post.id,reply:reply.id,pubkey:post.pubkey};/*zdbGuard=" + String(pageGuardMs(10000)) + "*/var ww=window.__zellous.wireweave;var held={};ww.pool.subscribe('zdb-forum-own',[{ids:[post.id,reply.id]}],function(e){held[e.id]=true});var from=Date.now();while(!(held[post.id]&&held[reply.id])){if(Date.now()-from>=" + String(pageGuardMs(10000)) + ")throw new Error('the relays never served the forum post and reply back');await new Promise(function(x){setTimeout(x,250)})}return JSON.stringify(window.__zdbForum)})()";
     const sidJoin = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const clear = "eval=(async function(){localStorage.removeItem('zn_servers');localStorage.removeItem('zn_lastServer');var urls=performance.getEntriesByType('resource').map(function(e){return e.name}).filter(function(u){return u.indexOf('anentrypoint.github.io')>=0&&/\\.(js|css|html)(\\?|$)/.test(u)});await Promise.all(urls.map(function(u){return fetch(u,{cache:'reload'}).catch(function(){return null})}));return 'fresh visitor'})()";
-    const browserRun = playwriter([clear, "url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", sidJoin, "wait=8000"].join(nl), [openForum, "wait=8000", rowProbe, replyProbe].join(nl), [create, "wait=40000", remove, "wait=3000"].join(nl));
-    const discordSide = (async function() {
-      await sleep(26000);
-      let threads = [];
-      for (let attempt = 0; attempt < 30; attempt += 1) {
-        const active = await rest("GET", "/guilds/" + config.discordGuildId + "/threads/active");
-        threads = active.threads.filter(function(thread) { return thread.parent_id === String(forum.id) && thread.name === zTitle; });
-        if (threads.length > 0) break;
-        await sleep(4000);
-      }
-      await sleep(12000);
-      const relayPosts = (await relayEvents(config, { kinds: [11], "#e": [root], since: Math.floor(Date.now() / 1000) - 600 })).filter(function(event) { return (event.tags.find(function(item) { return item[0] === "title"; }) || [])[1] === zTitle; });
-      const relayReplies = relayPosts.length > 0 ? (await relayEvents(config, { kinds: [1111], "#e": [relayPosts[0].id] })).filter(function(event) { return event.content === zReply; }) : [];
-      return { threads, relayPosts: relayPosts.length, relayReplies: relayReplies.length };
-    })();
-    const [browser, discordResult] = await Promise.all([browserRun, discordSide]);
+    const listed = until("forum post listed", "JSON.parse(" + rowProbe.slice(5) + ").listed", 8000, { soft: true });
+    const browser = await playwriter([clear, "url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), sidJoin, until("forum listed", anchorExists(forumName), 8000)].join(nl), [openForum, listed, rowProbe, replyProbe].join(nl), create);
+    const made = JSON.parse(browser.evalValuesByBody[2][0]);
+    cleanup.browser = made;
+    const mirroredThreads = async function() {
+      const active = await rest("GET", "/guilds/" + config.discordGuildId + "/threads/active");
+      return active.threads.filter(function(thread) { return thread.parent_id === String(forum.id) && thread.name === zTitle; });
+    };
+    const replyIn = async function(threadId) {
+      return (await rest("GET", "/channels/" + threadId + "/messages?limit=20")).filter(function(message) { return String(message.content).includes(zReply); });
+    };
+    await waitFor("Zellous forum post and reply in Discord", 30000, async function() {
+      const found = await mirroredThreads();
+      return found.length > 0 && (await replyIn(found[0].id)).length > 0;
+    }, { intervalMs: 3000 }).catch(function(error) { console.log("FORUM_WITNESS_NOTE " + error.message); });
+    await sleep(Math.round(6000 * loadFactor()));
+    const threadsNow = await mirroredThreads();
+    const relayPosts = (await relayEvents(config, { kinds: [11], "#e": [root], since: Math.floor(Date.now() / 1000) - 900 })).filter(function(event) { return (event.tags.find(function(item) { return item[0] === "title"; }) || [])[1] === zTitle; });
+    const relayReplies = relayPosts.length > 0 ? (await relayEvents(config, { kinds: [1111], "#e": [relayPosts[0].id] })).filter(function(event) { return event.content === zReply; }) : [];
+    const discordResult = { threads: threadsNow, relayPosts: relayPosts.length, relayReplies: relayReplies.length };
     const threads = discordResult.threads;
     const row = JSON.parse(browser.evalValuesByBody[1].at(-2));
     const replyShown = JSON.parse(browser.evalValuesByBody[1].at(-1));
-    const made = JSON.parse(browser.evalValuesByBody[2][0]);
     cleanup.threads.push(...threads.map(function(thread) { return thread.id; }));
     let starterContent = "";
     let replyMessages = [];
     if (threads.length > 0) {
       const messages = await rest("GET", "/channels/" + threads[0].id + "/messages?limit=20");
       starterContent = String((messages.find(function(message) { return message.id === threads[0].id; }) || {}).content ?? "");
-      await sleep(3000);
-      const refreshed = await rest("GET", "/channels/" + threads[0].id + "/messages?limit=20");
-      replyMessages = refreshed.filter(function(message) { return String(message.content).includes(zReply); });
+      replyMessages = await replyIn(threads[0].id);
     }
     const result = {
       discordToZellous: { threadId: created.id, title: dTitle, username: dUsername, postEvents: posts.length, replyEvents: replies.length, clientListed: row.listed, clientRowText: row.text, clientReplyShown: replyShown.shown, clientReplyText: replyShown.text },
@@ -154,6 +153,7 @@ async function main() {
     assertForumResult(result);
     console.log("FORUM_WITNESS_PASS discordToZellous=" + created.id + " zellousToDiscord=" + (threads[0] || {}).id + " username=" + dUsername + " zellousUser=" + result.zellousToDiscord.expectedUsername);
   } finally {
+    if (cleanup.browser) await retireBrowserPosts(cleanup.browser.pubkey, [cleanup.browser.post, cleanup.browser.reply]).catch(function(error) { console.log("FORUM_WITNESS_CLEANUP_FAILED " + error.message); process.exitCode = 1; });
     for (const id of cleanup.threads) await rest("DELETE", "/channels/" + id).catch(function() {});
     for (const item of cleanup.deleteEvents) {
       useWebSocketImplementation(globalThis.WebSocket);
