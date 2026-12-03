@@ -31,8 +31,8 @@ jobs:
         id: npmseed
         with:
           path: .npmseed
-          key: npmseed-alpine-${{ hashFiles('package-lock.json') }}
-          restore-keys: npmseed-alpine-
+          key: npmseed-alpine-v2-${{ hashFiles('package-lock.json') }}
+          restore-keys: npmseed-alpine-v2-
       - run: mkdir -p .npmseed
       - uses: docker/build-push-action@v6
         with:
@@ -50,7 +50,8 @@ jobs:
           context: .
           target: npmcache
           build-contexts: npmseed=.npmseed
-          no-cache-filters: npmcache-export
+          provenance: false
+          cache-from: type=gha
           outputs: type=local,dest=.npmseed-next
       - name: keep the exported npm cache
         if: steps.npmseed.outputs.cache-hit != 'true'
