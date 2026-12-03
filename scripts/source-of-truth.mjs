@@ -1,3 +1,4 @@
+import { discordViewAccess } from "../dist/live/carry-access.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -29,7 +30,7 @@ function sortedNames(values) {
   return [...new Set(values.map(function(value) { return String(value); }))].sort();
 }
 
-function browserSteps(serverId, scratchDir) {
+function browserSteps(serverId, scratchDir, forumNames) {
   const screenshot = join(scratchDir, "source-discover.png");
   const clear = "eval=(async function(){localStorage.removeItem('zn_servers');localStorage.removeItem('zn_lastServer');var urls=performance.getEntriesByType('resource').map(function(e){return e.name}).filter(function(u){return u.indexOf('anentrypoint.github.io')>=0&&/\\.(js|css|html)(\\?|$)/.test(u)});for(var i=0;i<urls.length;i++){try{await fetch(urls[i],{cache:'reload'})}catch(e){}}return 'fresh visitor, refreshed '+urls.length+' cached assets'})()";
   const joinStep = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
@@ -37,7 +38,6 @@ function browserSteps(serverId, scratchDir) {
   const evidence = "eval=(function(){var sid=" + JSON.stringify(serverId) + ";var all=Array.from(document.querySelectorAll('a[title]'));var firstRules=all.findIndex(function(a){return a.getAttribute('title')==='Rules'});var railEls=all.slice(0,firstRules<0?all.length:firstRules);var chNames=(firstRules<0?[]:all.slice(firstRules)).map(function(a){return String(a.getAttribute('title'))});var generic=['Direct Messages','Zellous Public','Create a server','Find new servers to join'];var guildEls=railEls.filter(function(a){return generic.indexOf(a.getAttribute('title'))<0});var rail=guildEls.find(function(a){return a.classList.contains('active')})||guildEls.find(function(a){return a.getAttribute('title')==='247420'})||guildEls[0]||null;var img=rail?rail.querySelector('img'):null;var bg=rail?String(getComputedStyle(rail).backgroundImage||''):'';var stored=JSON.parse(localStorage.getItem('zn_servers')||'[]').find(function(x){return x.id===sid})||{};var body=String(document.body.innerText||'');return JSON.stringify({url:location.href,source:'playwriter browser DOM',railTitle:rail?String(rail.getAttribute('title')||''):'',railLogoSrc:img?String(img.getAttribute('src')||''):(bg.indexOf('url(')>=0?bg:''),railHtml:rail?rail.outerHTML.slice(0,500):'',railTitles:railEls.map(function(a){return String(a.getAttribute('title'))}),storedName:String(stored.name||''),storedIcon:String(stored.icon||''),bodyHasName:body.indexOf('247420')>=0,staleNamePresent:body.indexOf('Discord Bridge')>=0||String(rail?rail.getAttribute('title'):'').indexOf('Discord Bridge')>=0,stateChannelNames:(((window.__zellous&&window.__zellous.wireweave&&window.__zellous.wireweave.channels&&window.__zellous.wireweave.channels.channels)||[]).map(function(c){return String(c.name)})),stateCategoryNames:(((window.__zellous&&window.__zellous.wireweave&&window.__zellous.wireweave.channels&&window.__zellous.wireweave.channels.categories)||[]).map(function(c){return String(c.name)})),stateTypeFourNames:(((window.__zellous&&window.__zellous.wireweave&&window.__zellous.wireweave.channels&&window.__zellous.wireweave.channels.channels)||[]).filter(function(c){return c.type==='category'}).map(function(c){return String(c.name)})),domVisibleChannelNames:chNames,visibleVoiceChannelNames:chNames.filter(function(x){return x==='the-room-inside-the-room-inside'||x==='the-room-inside-the-room-inside-the-room-inside'||x==='sleep-dungeon-do-not-disturb'}),voiceChannelHeadingVisible:body.indexOf('VOICE CHANNELS')>=0,screenshot:" + JSON.stringify(screenshot) + ",evidenceAt:new Date().toISOString()})})()";
   const explore = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')==='Find new servers to join'});if(!a)return 'no discover button';a.click();return 'clicked'})()";
   const card = "eval=(function(){var cards=Array.from(document.querySelectorAll('.ds-g3-discover'));var card=cards.find(function(c){return String(c.innerText||'').indexOf('247420')>=0});if(!card)return JSON.stringify({found:false,cards:cards.length,surface:String(window.__zellous&&window.__zellous.state&&window.__zellous.state.gameSurface)});var img=card.querySelector('img');var lines=String(card.innerText||'').split(String.fromCharCode(10)).map(function(x){return x.trim()}).filter(Boolean);return JSON.stringify({found:true,cards:cards.length,surface:String(window.__zellous&&window.__zellous.state&&window.__zellous.state.gameSurface),name:lines.indexOf('247420')>=0?'247420':lines[0],logoSrc:img?String(img.getAttribute('src')||''):'',text:lines.join(' | ').slice(0,400),buttons:Array.from(card.querySelectorAll('button,a')).map(function(b){return String(b.innerText||b.getAttribute('title')||'').trim()}).filter(Boolean)})})()";
-  const forumNames = ["longpost-longhouse", "ideas-that-will-ruin-my-life", "forum-discussion", "ideas-that-might-heal-your-soul"];
   const installErrors = "eval=(function(){window.__zdbErr=[];window.addEventListener('error',function(e){window.__zdbErr.push(String(e.message))});window.addEventListener('unhandledrejection',function(e){window.__zdbErr.push(String(e.reason&&e.reason.message||e.reason))});return 'errors armed'})()";
   const forumSteps = forumNames.flatMap(function(name) {
     const click = "eval=(function(){try{var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')===" + JSON.stringify(name) + "});if(!a)return 'missing';a.click();return 'clicked'}catch(e){return 'click error '+String(e&&e.message||e)}})()";
@@ -45,8 +45,9 @@ function browserSteps(serverId, scratchDir) {
     return [click, until("opened " + name, "(function(){var r=JSON.parse(" + record.slice(5) + ");return r.expectedId!==''&&r.currentId===r.expectedId&&r.headerShowsName})()", 1500, { soft: true, guard: guardMs(1500) }), record];
   });
   const second = [until("server named in the rail", "(function(){var r=JSON.parse(" + evidence.slice(5) + ");return r.bodyHasName&&r.railTitle==='247420'&&!!r.railLogoSrc})()", 5000, { soft: true }), evidence, installErrors].join(nl);
-  const forumA = forumSteps.slice(0, 6).join(nl);
-  const forumB = forumSteps.slice(6).join(nl);
+  const half = Math.ceil(forumNames.length / 2) * 3;
+  const forumA = forumSteps.slice(0, half).join(nl);
+  const forumB = forumSteps.slice(half).join(nl);
   const third = [explore, until("discover card", "(function(){var r=JSON.parse(" + card.slice(5) + ");return r.found&&!!r.logoSrc})()", 7000, { soft: true }), card].join(nl);
   return { first, second, forumA, forumB, third, screenshot };
 }
@@ -100,7 +101,13 @@ async function main() {
   const lines = serviceLines();
   assert.equal(lines.length, 1, "more than one live service");
   const liveServicePid = String(lines[0].trim().split(/\s+/)[0]);
-  const steps = browserSteps(serverId, scratchDir);
+  const view = await discordViewAccess(config);
+  const allChannels = await discordRequest("GET", "/guilds/" + config.discordGuildId + "/channels");
+  const discordChannels = allChannels.filter(function(channel) { return view.get(String(channel.id)) === true; });
+  const withheldNames = allChannels.filter(function(channel) { return view.get(String(channel.id)) !== true && !discordChannels.some(function(open) { return open.name === channel.name; }); }).map(function(channel) { return String(channel.name); });
+  const forumNames = discordChannels.filter(function(channel) { return channel.type === 15; }).map(function(channel) { return String(channel.name); }).sort();
+  assert.ok(forumNames.length >= 2, "fewer than two public forum channels to open");
+  const steps = browserSteps(serverId, scratchDir, forumNames);
   const browser = await playwriter(steps.first, steps.second, steps.forumA, steps.forumB, steps.third);
   const evidence = JSON.parse(browser.secondEvalValues[0]);
   const discoverCard = JSON.parse(browser.evalValuesByBody.at(-1).at(-1));
@@ -132,7 +139,6 @@ async function main() {
     assert.equal(icon, discordIcon, surface + " does not carry the Discord guild logo");
     assert.ok(icon.startsWith("https://cdn.discordapp.com/icons/" + config.discordGuildId + "/"), surface + " guild logo is static");
   }
-  const discordChannels = await discordRequest("GET", "/guilds/" + config.discordGuildId + "/channels");
   const discordVoice = sortedNames(discordChannels.filter(function(channel) { return channel.type === 2; }).map(function(channel) { return String(channel.name); }));
   const browserVoice = sortedNames(evidence.visibleVoiceChannelNames ?? []);
   assert.ok(discordVoice.length > 0, "Discord voice bridge hidden");
@@ -162,11 +168,12 @@ async function main() {
   const cachedTypeFour = (evidence.stateTypeFourNames ?? []).filter(function(name) { return typeof name === "string"; });
   const browserDomVisible = sortedNames([...(evidence.domVisibleChannelNames ?? []), ...(evidence.railTitles ?? [])]);
   assert.deepEqual(relaySnapshot, discordRest, "relay channel snapshot disagrees with Discord REST");
+  assert.deepEqual(withheldNames.filter(function(name) { return relaySnapshot.includes(name) || browserDomVisible.includes(name); }), [], "a channel @everyone cannot view is listed");
   const discordCategoryNames = new Set(discordCategories.map(function(channel) { return String(channel.name); }));
   const cachedExpected = (evidence.stateCategoryNames ?? []).length > 0 || cachedTypeFour.length > 0 ? discordRest : discordRest.filter(function(name) { return !discordCategoryNames.has(name); });
   assert.deepEqual(cachedChannelMap, cachedExpected, "client channel state disagrees with Discord REST");
   if (cachedTypeFour.length > 0) warnings.push({ surface: "client", message: "the live client cache still lists Discord categories as channels: " + cachedTypeFour.join(",") });
-  assert.equal(discordRest.length, 22, "changed channel count");
+  assert.equal(discordRest.length, 19, "changed channel count");
   for (const name of requiredChannelNames) assert.ok(browserDomVisible.includes(name), "browser DOM missing channel " + name);
   const railExpected = discordRest.filter(function(name) { return !discordCategoryNames.has(name); });
   const hiddenChannels = railExpected.filter(function(name) { return !browserDomVisible.includes(name); });
@@ -175,7 +182,7 @@ async function main() {
   const output = JSON.stringify({ ok: true, owner, serverId, surfaces, iconSurfaces, relayMetadata, accepting, staleRelays, silentRelays, warnings, liveClient, rail, discoverCard: { ...discoverCard, ok: cardOk }, forumOpen, channelSurfaces: { discordRest, relaySnapshot, cachedChannelMap, browserDomVisible }, voiceSurfaces: { discordRest: discordVoice, browserDom: browserVoice, headingVisible: voiceSectionVisible }, channelCount: discordRest.length, liveServiceCount: lines.length, liveServicePid, browser: { url: String(evidence.url), sendPath: evidence.browserSendPath, cachedOnly: evidence.browserCachedOnly, steps: evidence.browserSteps, firstSteps: evidence.browserFirstSteps, secondSteps: evidence.browserSecondSteps, firstBody: evidence.browserFirstBody, secondBody: evidence.browserSecondBody, screenshot: steps.screenshot }, sourceEvidenceAt: evidence.evidenceAt });
   assert.equal(findSecretPattern(output), null, "secret value in source-of-truth output");
   writeFileSync("data/source-truth.json", output, { mode: 0o600 });
-  writeFileSync(join(scratchDir, "discover-evidence.txt"), ["JOIN_OK: serverId=" + serverId, "CHANNELS_OK: channelCount=22 rulesPage=Rules channelNames=" + discordRest.join(","), "CHAT_OK: bridged Discord-origin and Zellous-origin messages are visible in #warez-and-wonders live DOM", "DISCOVER_CARD_VISIBLE: found=" + String(discoverCard.found) + " name=" + String(discoverCard.name) + " logo=" + String(discoverCard.logoSrc === discordIcon), "SERVER_NAME_OK: acceptingRelays=" + String(accepting.length - staleRelays.length) + "/" + String(accepting.length) + " clientNameShown=" + String(liveClient.nameShown), "LOGO_OK: source=cdn.discordapp.com/icons/" + config.discordGuildId + "/" + guildIconHash + ".png railLogoRendered=" + String(liveClient.railLogoRendered), "VOICE_BRIDGE_OK: headingVisible=true channels=" + discordVoice.join(","), "SCREENSHOT=" + steps.screenshot, ""].join(nl), { mode: 0o600 });
+  writeFileSync(join(scratchDir, "discover-evidence.txt"), ["JOIN_OK: serverId=" + serverId, "CHANNELS_OK: channelCount=" + String(discordRest.length) + " rulesPage=Rules channelNames=" + discordRest.join(","), "CHAT_OK: bridged Discord-origin and Zellous-origin messages are visible in #warez-and-wonders live DOM", "DISCOVER_CARD_VISIBLE: found=" + String(discoverCard.found) + " name=" + String(discoverCard.name) + " logo=" + String(discoverCard.logoSrc === discordIcon), "SERVER_NAME_OK: acceptingRelays=" + String(accepting.length - staleRelays.length) + "/" + String(accepting.length) + " clientNameShown=" + String(liveClient.nameShown), "LOGO_OK: source=cdn.discordapp.com/icons/" + config.discordGuildId + "/" + guildIconHash + ".png railLogoRendered=" + String(liveClient.railLogoRendered), "VOICE_BRIDGE_OK: headingVisible=true channels=" + discordVoice.join(","), "SCREENSHOT=" + steps.screenshot, ""].join(nl), { mode: 0o600 });
   for (const warning of warnings) console.log("SOURCE_WARNING " + JSON.stringify(warning));
   if (rail.missing.length > 0) { console.log("SOURCE_RAIL_SHORT listed=" + String(rail.listed) + " mapped=" + String(rail.mapped) + " missing=" + rail.missing.join(",")); process.exitCode = 1; }
   console.log("SOURCE_OF_TRUTH_PASS name=" + discordName + " acceptingRelays=" + String(accepting.length) + " staleRelays=" + String(staleRelays.length) + " clientNameShown=" + String(liveClient.nameShown) + " railLogoRendered=" + String(liveClient.railLogoRendered) + " discoverCard=" + String(cardOk) + " forumsOpened=" + String(forumOpen.filter(function(f) { return f.opened && f.errors.length === 0; }).length) + "/" + String(forumOpen.length) + " warnings=" + String(warnings.length) + " voiceChannels=" + String(discordVoice.length) + " channels=" + String(discordRest.length));

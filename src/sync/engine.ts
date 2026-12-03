@@ -29,6 +29,19 @@ export class SyncEngine {
     this.suppression = new SuppressionStore(ledger);
   }
 
+  viewable: (() => Promise<Map<string, boolean>>) | null = null;
+
+  private async withholding(): Promise<(discordId: string | null | undefined) => boolean> {
+    if (!this.viewable) return () => false;
+    try {
+      const view = await this.viewable();
+      return (discordId) => Boolean(discordId) && view.get(String(discordId)) !== true;
+    } catch (error) {
+      this.logger.warn("room listing withheld: discord channel access not read", { message: error instanceof Error ? error.message : String(error) });
+      return (discordId) => Boolean(discordId);
+    }
+  }
+
   async start(): Promise<void> {
     const began = Date.now();
     const step = (name: string) => this.logger.info("engine start step", { step: name, sinceStartMs: Date.now() - began });
@@ -68,6 +81,10 @@ export class SyncEngine {
     if (process.env.ZDBRIDGE_READ_ONLY === "1" && target.source === "discord" && event.operation.startsWith("room.")) {
       return { ok: true, sourceId: translated.sourceId, version: event.version, suppressed: true };
     }
+    if (target.source === "zellous" && (event.operation === "room.create" || event.operation === "room.upsert" || event.operation === "room.rename")) {
+      const withheld = await this.withholding();
+      if (withheld((translated.payload.room as RoomRecord | undefined)?.discordId)) return { ok: true, sourceId: translated.sourceId, version: event.version, suppressed: true };
+    }
     let result: ApplyResult;
     try {
       result = await target.apply(translated);
@@ -103,6 +120,7 @@ export class SyncEngine {
     const readOnly = process.env.ZDBRIDGE_READ_ONLY === "1";
     const discord = await this.discord.snapshot();
     const zellous = await this.zellous.snapshot();
+    const withheld = await this.withholding();
     const discordByKey = new Map(discord.rooms.map((room) => [roomKey(room), room]));
     const zellousByKey = new Map(zellous.rooms.map((room) => [roomKey(room), room]));
     for (const room of discord.rooms) {
@@ -113,7 +131,7 @@ export class SyncEngine {
         this.mapping.upsertRoom(bridged, "bridge");
         continue;
       }
-      if (this.mapping.getRoomByDiscordId(room.discordId)) continue;
+      if (this.mapping.getRoomByDiscordId(room.discordId) || withheld(room.discordId)) continue;
       const bridged = { ...room, roomId: "room-" + room.discordId, zellousId: "zellous-" + room.discordId, contentVersion: Math.max(room.contentVersion, 1) };
       if (!readOnly) await this.zellous.apply(this.roomEvent(bridged, "room.upsert", "zellous"));
       this.mapping.upsertRoom(bridged, "bridge");
@@ -135,7 +153,7 @@ export class SyncEngine {
     }
     if (!readOnly) {
       for (const mapped of this.mapping.allRooms()) {
-        if (mapped.tombstone) continue;
+        if (mapped.tombstone || withheld(mapped.discordId)) continue;
         const discordRoom = discord.rooms.find((room) => room.discordId === mapped.discordId);
         const zellousRoom = zellous.rooms.find((room) => room.zellousId === mapped.zellousId);
         if (!discordRoom && zellousRoom) {

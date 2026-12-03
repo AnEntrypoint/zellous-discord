@@ -44,13 +44,28 @@ export function listedMarks(entries: ListedChannel[]): Map<string, boolean> {
   return marks;
 }
 
-export function withRestrictedMarks(channels: Array<Record<string, unknown>>, hidden: Set<string>, previous: ListedChannel[]): Array<Record<string, unknown>> {
+export interface ChannelListState {
+  channels: Array<Record<string, unknown>>;
+  categories: Array<Record<string, unknown>>;
+}
+
+const SNOWFLAKE = /^(?:room-)?([0-9]{17,20})$/;
+
+export function discordIdOf(value: unknown): string | null {
+  return SNOWFLAKE.exec(String(value ?? ""))?.[1] ?? null;
+}
+
+export function publicList(list: ChannelListState, access: Map<string, boolean>, previous: ListedChannel[]): ChannelListState {
+  const open = (value: unknown): boolean => { const id = discordIdOf(value); return id === null || access.get(id) === true; };
+  const categories = list.categories.filter((category) => open(category.id));
+  const keptCategories = new Set(categories.map((category) => String(category.id)));
   const before = new Map(previous.filter(markedRestricted).map((entry) => [String(entry.id), entry.restricted]));
-  return channels.map((channel) => {
-    const id = String(channel.id);
-    if (before.has(id)) return { ...channel, restricted: before.get(id) };
-    return hidden.has(LISTED.exec(id)?.[1] ?? "") ? { ...channel, restricted: true } : channel;
+  const channels = list.channels.filter((channel) => open(channel.id) && open(channel.parentChannelId)).map((channel) => {
+    const categoryId = channel.categoryId && !keptCategories.has(String(channel.categoryId)) && !open(channel.categoryId) ? null : channel.categoryId;
+    const mark = before.get(String(channel.id));
+    return { ...channel, ...(categoryId === channel.categoryId ? {} : { categoryId }), ...(mark === undefined ? {} : { restricted: mark }) };
   });
+  return { channels, categories };
 }
 
 export class CarryGate {
@@ -96,6 +111,10 @@ export class CarryGate {
     return true;
   }
 
+  listedHidden(): string[] {
+    return [...listedMarks(this.ports.list()).keys()].filter((id) => this.visible?.get(id) === false).sort();
+  }
+
   announce(): void {
     const closed = this.notCarried();
     const key = this.known() ? closed.map((item) => item.id + ":" + item.reason).join() : "unknown";
@@ -104,9 +123,9 @@ export class CarryGate {
     this.ports.changed?.(closed);
   }
 
-  snapshot(): { known: boolean; carried: number; notCarried: Array<{ id: string; reason: CarryReason }>; refreshFailures: number } {
+  snapshot(): { known: boolean; carried: number; notCarried: Array<{ id: string; reason: CarryReason }>; listedHidden: string[]; refreshFailures: number } {
     const closed = this.notCarried();
     const total = new Set([...(this.visible?.keys() ?? []), ...listedMarks(this.ports.list()).keys()]).size;
-    return { known: this.known(), carried: total - closed.length, notCarried: closed, refreshFailures: this.refreshFailures };
+    return { known: this.known(), carried: total - closed.length, notCarried: closed, listedHidden: this.listedHidden(), refreshFailures: this.refreshFailures };
   }
 }
