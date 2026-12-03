@@ -16,6 +16,12 @@ export function onDiscordRateLimit(listener: (wait: DiscordWait) => void): void 
   waited = listener;
 }
 
+let listReads = 0;
+
+export function channelListReads(): number {
+  return listReads;
+}
+
 export function discordRoute(path: string): string {
   return path.split("?")[0].replace(/(\/(?:webhooks|interactions)\/\d+\/)[^/]+/, "$1:token");
 }
@@ -31,6 +37,7 @@ function pause(ms: number): Promise<void> {
 }
 
 export async function discordFetch(token: string, method: string, path: string, body?: unknown, options: DiscordFetchOptions = {}): Promise<Response> {
+  if (method === "GET" && /^\/guilds\/\d+\/channels$/.test(path)) listReads += 1;
   const attempts = options.attempts ?? 8;
   const backoff = options.backoffMs ?? 500;
   let serverErrors = 0;

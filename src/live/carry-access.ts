@@ -1,4 +1,5 @@
 import type { Config } from "../config.js";
+import { guildChannels } from "../discord-channels.js";
 import { discordRequestWithToken } from "../discord-rest.js";
 import { parseChannelState } from "../nostr.js";
 import { everyoneSees, publicList, type ChannelListState, type DiscordChannelAccess, type ListedChannel } from "./carry.js";
@@ -15,7 +16,7 @@ async function guildView(config: Config): Promise<Array<{ id: string; type: numb
   const token = config.discordToken.reveal();
   const guild = config.discordGuildId;
   const [channels, roles] = await Promise.all([
-    discordRequestWithToken(token, "GET", "/guilds/" + guild + "/channels") as Promise<DiscordChannelAccess[]>,
+    guildChannels<DiscordChannelAccess>(token, guild),
     discordRequestWithToken(token, "GET", "/guilds/" + guild + "/roles") as Promise<Array<{ id: string; permissions: string }>>
   ]);
   const everyone = roles.find((role) => role.id === guild);
