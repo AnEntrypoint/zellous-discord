@@ -40,4 +40,4 @@ const decision = chooseFollow(before, after);
 mkdirSync("data", { recursive: true, mode: 0o700 });
 writeFileSync(FOLLOW_RECORD, JSON.stringify({ from: OLD, to: NEW, ...decision, digest: packageDigest(after.files) }), { mode: 0o600 });
 console.log("PIN_FOLLOW_EDITED old=" + OLD + " new=" + NEW + " files=" + files.join(","));
-console.log("PIN_FOLLOW_CHOICE " + decision.choice + (decision.reasons.length ? " because " + decision.reasons.join("; ") : " changed=" + decision.changed.join(",")) + " next=" + (decision.choice === "cheap" ? "commit, then npm run window:pin through the gate, push, no restart" : "npm run live:alignment, then window A"));
+console.log("PIN_FOLLOW_CHOICE " + decision.choice + (decision.reasons.length ? " because " + decision.reasons.join("; ") : " changed=" + decision.changed.join(",")) + " next=" + (decision.choice === "cheap" ? "move outside the wire: commit, within two hours batch it with npm run window:pin through the gate, push, no restart" : "protocol-affecting: follow now, npm run live:alignment, then window A, push, restart, window B"));

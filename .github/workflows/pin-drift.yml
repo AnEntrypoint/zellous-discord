@@ -1,7 +1,7 @@
 name: pin-drift
 on:
   schedule:
-    - cron: "17 */4 * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       simulate:
@@ -33,5 +33,6 @@ jobs:
       - name: fail the run on drift
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           PIN_DRIFT_SIMULATE: ${{ inputs.simulate && '1' || '' }}
         run: node scripts/pin-drift.mjs | tee drift.txt

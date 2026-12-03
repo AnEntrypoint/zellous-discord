@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { extractPin, pinnedIn } from "./pin-drift.mjs";
+import { extractPin, judgeMove, pinnedIn } from "./pin-drift.mjs";
 import { emptyKindState, realGh, REPO, syncIssue } from "./lib/issues.mjs";
 
 const PAGES = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
@@ -37,9 +37,10 @@ export function backupCondition(status, lastRun) {
   return { kind: "backup-failed", firing: !status.ok || stale, title: "Backup failed or stale", runbook: "8", details: { lastRunAt: status.at, ageHours: status.ageSeconds < 0 ? null : Math.floor(status.ageSeconds / 3600), lastRunOk: status.ok, error: lastRun && lastRun.error ? lastRun.error : null, staleAfterHours: BACKUP_STALE_SECONDS / 3600 } };
 }
 
-export function pinDriftCondition(live, pinned, simulated) {
-  const firing = live === null || pinned === null ? null : live !== pinned;
-  return { kind: "pin-drift", firing, title: "Live Pages left the wireweave pin", runbook: "9", details: { livePages: live, bridgePin: pinned, simulated: simulated || undefined, fix: "a pin-follow pull request is opened by the pin-follow workflow; or run: npm run pin:follow -- " + String(live) } };
+export function pinDriftCondition(live, pinned, simulated, move = null) {
+  const drifted = live === null || pinned === null ? null : live !== pinned;
+  const firing = drifted && move && !move.alert ? null : drifted;
+  return { kind: "pin-drift", firing, title: "Live Pages left the wireweave pin", runbook: "9", details: { livePages: live, bridgePin: pinned, simulated: simulated || undefined, move: move ? move.class : undefined, why: move && move.reasons.length ? move.reasons.slice(0, 8) : undefined, fix: "a pin-follow pull request is opened by the pin-follow workflow; or run: npm run pin:follow -- " + String(live) } };
 }
 
 async function main() {
@@ -75,7 +76,9 @@ async function main() {
     let live = null;
     if (simulated) live = "0".repeat(40);
     else { const response = await fetch(PAGES, { signal: AbortSignal.timeout(30000), headers: { "cache-control": "no-cache" } }).catch(function() { return null; }); if (response && response.ok) live = extractPin(await response.text()); }
-    conditions.push(pinDriftCondition(live, pinnedIn(readFileSync("src/config.ts", "utf8")), simulated));
+    const pinned = pinnedIn(readFileSync("src/config.ts", "utf8"));
+    const move = !simulated && live && pinned && live !== pinned ? await judgeMove(live, pinned) : null;
+    conditions.push(pinDriftCondition(live, pinned, simulated, move));
   }
   const selected = conditions.filter(function(condition) { return !only || only.includes(condition.kind); });
   const gh = dryRun ? function(args) { console.log("DRY_RUN gh " + args.slice(0, 3).join(" ")); return args[0] === "issue" && args[1] === "list" ? "[]" : "https://github.com/" + REPO + "/issues/0"; } : realGh(option("repo", REPO));
@@ -106,5 +109,6 @@ if (process.argv.includes("--self-test")) {
   must(backupCondition({ ok: true, ageSeconds: 40 * 3600, at: "x" }, null).firing === true, "stale backup fires");
   must(backupCondition({ ok: false, ageSeconds: -1, at: null }, null).firing === true, "no backup fires");
   must(pinDriftCondition("a", "a", false).firing === false && pinDriftCondition("a", "b", false).firing === true && pinDriftCondition(null, "b", false).firing === null, "pin drift states");
+  must(pinDriftCondition("a", "b", false, { class: "other", alert: false, reasons: [] }).firing === null && pinDriftCondition("a", "b", false, { class: "other", alert: true, reasons: [] }).firing === true && pinDriftCondition("a", "b", false, { class: "protocol", alert: true, reasons: ["wire file src/chat.js"] }).firing === true, "pin drift grace");
   console.log("ALERT_ISSUES_SELF_TEST_PASS cases=12");
 } else await main();

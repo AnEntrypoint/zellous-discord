@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { classifyCompare } from "./lib/wireweave-wire.mjs";
 
 const index = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
+const REPOSITORY = "AnEntrypoint/wireweave";
+export const OTHER_MOVE_GRACE_MS = 6 * 3600 * 1000;
 
 export function extractPin(indexText) {
   const match = /wireweave@([0-9a-f]{40})/.exec(indexText);
@@ -20,6 +23,32 @@ export function drift(live, pinned) {
   return { ok: true, message: "live Pages pin " + live + " equals the bridge pin" };
 }
 
+export function moveVerdict(compare, manifests, now) {
+  const reasons = classifyCompare(compare, manifests);
+  if (reasons.length > 0) return { class: "protocol", reasons, alert: true, ageMs: null };
+  const dates = (compare.commits ?? []).map((item) => Date.parse(item.commit?.committer?.date)).filter(Number.isFinite);
+  const ageMs = dates.length > 0 ? now - Math.min(...dates) : null;
+  return { class: "other", reasons, alert: ageMs === null || ageMs >= OTHER_MOVE_GRACE_MS, ageMs };
+}
+
+export async function judgeMove(live, pinned, now = Date.now(), get = fetch) {
+  const headers = { accept: "application/vnd.github+json", "user-agent": "pin-drift" };
+  if (process.env.GH_TOKEN) headers.authorization = "Bearer " + process.env.GH_TOKEN;
+  const read = async (url, as) => { const response = await get(url, { signal: AbortSignal.timeout(30000), headers: as === "text" ? { "user-agent": "pin-drift" } : headers }).catch(() => null); return response && response.ok ? await response[as]() : null; };
+  const compare = await read("https://api.github.com/repos/" + REPOSITORY + "/compare/" + pinned + "..." + live, "json");
+  let manifests = null;
+  if (compare?.files?.some((file) => file.filename === "package.json")) {
+    const [before, after] = await Promise.all([pinned, live].map((ref) => read("https://raw.githubusercontent.com/" + REPOSITORY + "/" + ref + "/package.json", "text")));
+    if (before && after) manifests = { before, after };
+  }
+  return moveVerdict(compare, manifests, now);
+}
+
+export function describeMove(verdict) {
+  if (verdict.class === "protocol") return "protocol-affecting move, follow now with the full window: " + verdict.reasons.slice(0, 6).join("; ");
+  return "move outside the wire, follow in a batch with the short check and no restart" + (verdict.ageMs === null ? "" : " (" + String(Math.floor(verdict.ageMs / 60000)) + " min old, alerts after " + String(OTHER_MOVE_GRACE_MS / 3600000) + " h)");
+}
+
 function selfTest() {
   const a = "a".repeat(40);
   const b = "b".repeat(40);
@@ -31,7 +60,15 @@ function selfTest() {
   if (!drift(a, b).message.includes("pin:follow -- " + a)) throw new Error("message must name the fix");
   if (drift(null, b).ok || drift(a, null).ok) throw new Error("missing pin must fail");
   if (!drift("0".repeat(40), b).message.includes("0".repeat(40))) throw new Error("simulated drift must name the sha");
-  console.log("PIN_DRIFT_SELF_TEST_PASS cases=8");
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  const at = (hours) => ({ commit: { committer: { date: new Date(now - hours * 3600000).toISOString() } } });
+  const quiet = { status: "ahead", total_commits: 2, commits: [at(5), at(1)], files: [{ filename: "src/dm.js", patch: "+const a = 1;" }] };
+  if (moveVerdict(quiet, null, now).alert || moveVerdict(quiet, null, now).class !== "other") throw new Error("a young move outside the wire must wait");
+  if (!moveVerdict({ ...quiet, commits: [at(6), at(1)] }, null, now).alert) throw new Error("a six hour old move must alert");
+  const wire = moveVerdict({ ...quiet, commits: [at(0)], total_commits: 1, files: [{ filename: "src/relay-pool.js", patch: "+x" }] }, null, now);
+  if (!wire.alert || wire.class !== "protocol" || !describeMove(wire).includes("src/relay-pool.js")) throw new Error("a wire move must alert at once");
+  if (!moveVerdict(null, null, now).alert) throw new Error("an unreadable compare must alert");
+  console.log("PIN_DRIFT_SELF_TEST_PASS cases=12");
 }
 
 async function main() {
@@ -41,8 +78,11 @@ async function main() {
   const live = simulated ? "0".repeat(40) : extractPin(await response.text());
   const result = drift(live, pinnedIn(readFileSync("src/config.ts", "utf8")));
   if (simulated) result.message = "SIMULATED DRY RUN (no real drift): " + result.message;
-  console.log((result.ok ? "PIN_DRIFT_OK " : "PIN_DRIFT_FAIL ") + result.message);
-  process.exitCode = result.ok ? 0 : 1;
+  const pinned = pinnedIn(readFileSync("src/config.ts", "utf8"));
+  const verdict = !result.ok && !simulated && live && pinned ? await judgeMove(live, pinned) : null;
+  const waiting = verdict !== null && !verdict.alert;
+  console.log((result.ok ? "PIN_DRIFT_OK " : waiting ? "PIN_DRIFT_WAIT " : "PIN_DRIFT_FAIL ") + result.message + (verdict ? " | " + describeMove(verdict) : ""));
+  process.exitCode = result.ok || waiting ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
