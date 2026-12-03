@@ -453,6 +453,27 @@ Browsers cannot read /health, so the same limits are published per voice room as
 
 Witness: npm run av:witness, also part of window A (isolated local relay, two to three headless Chromium browsers with a fake camera and microphone; needs chromium; runs with --no-sandbox and loads only its own local page). It never touches the live room.
 
+## 15b. Voice moderation (added 2026-12-03)
+
+The Zellous app enforces moderation in each client. The bridge now enforces it too, so an app that ignores it is not heard on Discord.
+
+Who may moderate is decided by the pinned client's own rule (wireweave bans._mayModerate with the signed zellous-roles event): the server owner against anyone else, an admin against members and moderators. A user with the moderator role has no voice authority in the client, so the bridge ignores their events too.
+
+| Aimed at a Zellous user | What the bridge does |
+| --- | --- |
+| server mute | their audio is not sent to Discord and the bridge hub does not relay it |
+| server deafen | the bridge sends them no audio, own mix or relayed |
+| disconnect, or move to another room | both of the above until they leave or join again |
+| ban, timeout | both of the above until lifted or expired |
+
+Aimed at the bridge itself: server mute stops Discord audio entering the room, server deafen stops room audio entering Discord, disconnect, move, ban and timeout make it leave and stay out until that room empties. It never follows a move.
+
+Discord users cannot be moderated from Zellous. Actions aimed at a guest id or at a guest's bridged chat identity change nothing, are listed under discordGuests.aimedAt in the room limits, and the bridge never calls Discord's mute, deafen, move or disconnect API.
+
+Limits: when another peer is the room hub, a deafened Zellous user hears the bridge through that peer and the bridge cannot cut it. A newly seen speaker is held until the relays answer the moderation query, at most 1.5 s. If no relay delivers a moderation event the bridge cannot know about it.
+
+Where to look: /health voiceModeration, /health voiceActivity.zellousToDiscord=ZELLOUS_SPEAKER_MODERATED, /metrics zdb_voice_moderation_*, the moderation section of the room limits event (d zellous-voice-bridge-limits:roomId), and the log line "zellous voice moderation". Witness: npm run moderation:witness (throwaway server on a local relay, two headless browsers with fake microphones; nothing touches the live room or Discord).
+
 ## 16. Message fidelity
 
 What a user sees, both directions:
