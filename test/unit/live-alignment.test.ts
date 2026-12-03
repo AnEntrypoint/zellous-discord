@@ -5,10 +5,10 @@ import { BRIDGE_RELAYS, BRIDGE_RELAY_QUORUM, CLIENT_DEFAULT_RELAYS, DEVELOPMENT_
 import { VOICE_FIELDS } from "../../src/contract.js";
 
 test("Stage 5 uses the live Pages pin and six-relay bridge set", () => {
-  assert.equal(LIVE_WIREWEAVE_PIN, "39c8414a97eed40681a933b02aa7e14dc42e23d6");
+  assert.equal(LIVE_WIREWEAVE_PIN, "7afb1353b4280d2b89668bdec36080a5b28a029d");
   assert.equal(DEVELOPMENT_WIREWEAVE_PIN, "4508d66ff4cd3fde31959cc8b998810f367be321");
-  assert.deepEqual(CLIENT_DEFAULT_RELAYS, ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com"]);
-  assert.deepEqual(BRIDGE_RELAYS, [...CLIENT_DEFAULT_RELAYS, "wss://relay.nostrcheck.me"]);
+  assert.deepEqual(CLIENT_DEFAULT_RELAYS, ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com", "wss://relay.nostrcheck.me"]);
+  assert.deepEqual(BRIDGE_RELAYS, CLIENT_DEFAULT_RELAYS);
   assert.equal(BRIDGE_RELAY_QUORUM, 3);
   assert.ok(BRIDGE_RELAYS.filter((relay) => CLIENT_DEFAULT_RELAYS.includes(relay)).length >= 2, "the client must see the bridge through at least two shared relays");
 });
