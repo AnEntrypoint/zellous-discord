@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratchRoot } from "./lib/env.mjs";
+import { readLivePin } from "./lib/live-pin.mjs";
 import { windowEntries } from "./manifest.mjs";
 
 const evidencePath = join(scratchRoot(), "zellous-discord", "discover-evidence.txt");
@@ -21,6 +22,14 @@ if (part === "b") {
   const { loadConfigFromEnvFile } = await import("../dist/config.js");
   lockPath = join(loadConfigFromEnvFile().bridgeStateDir, "window.lock");
   writeFileSync(lockPath, JSON.stringify({ pid: process.pid, part, at: new Date().toISOString() }), { mode: 0o600 });
+}
+if (part !== "offline") {
+  try {
+    process.env.ZDB_LIVE_PIN_AT_START = await readLivePin();
+    console.log("LIVE_PIN_AT_START " + process.env.ZDB_LIVE_PIN_AT_START);
+  } catch (error) {
+    console.log("LIVE_PIN_AT_START unread: " + String(error.message || error));
+  }
 }
 try {
   rmSync(evidencePath, { force: true });
