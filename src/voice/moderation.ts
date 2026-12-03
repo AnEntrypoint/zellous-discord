@@ -24,6 +24,7 @@ interface Decision {
 export interface PolicySource {
   state(serverId: string): unknown;
   addEventListener(name: string, listener: () => void): void;
+  decide(serverId: string, subject: string, permission: string, options?: { channel?: string | null; joinedAt?: number | null }): { allow: boolean; reason: string };
 }
 
 export function staffOf(source: PolicySource, serverId: string): string[] {
@@ -40,6 +41,7 @@ export class VoiceModeration {
   private readonly records = new Map<string, Map<string, Decision>>();
   private readonly since = new Map<string, number>();
   private readonly removals = new Map<string, { at: number; reason: "disconnected" | "moved" }>();
+  serverKicked: (target: string, joinedAt: number) => boolean = () => false;
 
   constructor(private readonly serverId: string, private readonly mayModerate: MayModerate, private readonly now: () => number = Date.now) {}
 
@@ -93,7 +95,9 @@ export class VoiceModeration {
   }
 
   private removal(target: string, channel: string): "disconnected" | "moved" | null {
-    const since = this.since.get(target) ?? Math.floor(this.now() / 1000) - KICK_HOLD_S;
+    const joinedAt = this.since.get(target);
+    if (joinedAt !== undefined && this.serverKicked(target, joinedAt)) return "disconnected";
+    const since = joinedAt ?? Math.floor(this.now() / 1000) - KICK_HOLD_S;
     const kick = this.latest("kick", target);
     const move = this.latest("move", target);
     if (kick && kick.at >= since) this.removals.set(target, { at: kick.at, reason: "disconnected" });

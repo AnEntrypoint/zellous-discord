@@ -62,8 +62,9 @@ export class NostrAdapter implements BridgeAdapter {
     this.moderationRelays = createNameRelays(config.nostrRelays);
     this.staffDeletions = new StaffDeletions({
       serverId,
+      relays: config.nostrRelays.length,
       pool: {
-        subscribe: (id, filters, onEvent) => this.moderationRelays.subscribe(id, filters, onEvent, () => undefined),
+        subscribe: (id, filters, onEvent, onEose) => this.moderationRelays.subscribe(id, filters, onEvent, onEose ?? (() => undefined)),
         unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id)
       }
     });
@@ -139,6 +140,10 @@ export class NostrAdapter implements BridgeAdapter {
         unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id)
       }
     });
+  }
+
+  policyReads(): ReturnType<StaffDeletions["reads"]["report"]> {
+    return this.staffDeletions.reads.report();
   }
 
   policySamples(): ReturnType<StaffDeletions["samples"]> {

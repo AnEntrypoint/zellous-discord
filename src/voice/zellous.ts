@@ -331,6 +331,7 @@ export class ZellousVoiceBridge {
       pool: wire.pool,
       mayModerate: (author, target, action) => wire.bans._mayModerate(this.serverId, author, target, action),
       staff: () => staffOf(wire.policy, this.serverId),
+      serverKicked: (pubkey, joinedAt) => wire.policy.decide(this.serverId, pubkey, "voice-join", { joinedAt }).reason === "kicked",
       report: (pubkey, speaker, listener) => this.logger.info("zellous voice moderation", { peer: pubkey.slice(0, 8), speaker, listener })
     });
     this.moderation = moderation;

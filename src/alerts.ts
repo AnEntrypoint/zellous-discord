@@ -48,6 +48,7 @@ export const ALERT_RULES: AlertRule[] = [
   { name: "sb_commands_unregistered", severity: "warn", describe: "the /sb and /radio slash commands could not be registered on the guild at startup; check the bot's applications.commands scope (see /health soundboard.registration)", firing: (history) => latest(history, "sb.commands_registered") === 0 },
   { name: "bridge_role_blocked", severity: "warn", describe: "a bridge key is refused by the server's policy, or nothing can sign bridge state, for 5 minutes (see /health bridgeRole)", firing: (history, now) => steady(history, now, "bridge.role_blocked", 5 * MINUTE) },
   { name: "hidden_channel_listed", severity: "error", describe: "the public Zellous channel list names a channel that @everyone cannot view on Discord, for 5 minutes (see /health carry.listedHidden; npm run discover:publish republishes the list without it)", firing: (history, now) => steady(history, now, "bridge.carry_listed_hidden", 5 * MINUTE) },
+  { name: "policy_read_stale", severity: "warn", describe: "the server's moderation policy has not been read from a majority of relays for 5 minutes; Zellous staff deletions wait and other rules keep their last state (see /health policyReads)", firing: (history, now) => steady(history, now, "bridge.policy_read_closed", 5 * MINUTE) },
   { name: "voice_decode_errors", severity: "warn", describe: "100 or more Opus decode errors in the last 5 minutes", firing: (history, now) => delta(history, now, "voice.decode_errors", 5 * MINUTE) >= 100 }
 ];
 

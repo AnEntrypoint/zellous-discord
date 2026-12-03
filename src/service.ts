@@ -584,7 +584,7 @@ export class BridgeService {
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
     const gateway = this.discord instanceof DiscordAdapter && !this.stopping ? this.discord.gatewayState() : null;
     const relays = this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.relayState() : null;
-    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.carry && this.carry.listedHidden().length > 0 ? ["hidden-channel-listed"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : [])] : ["uninitialized"];
+    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.carry && this.carry.listedHidden().length > 0 ? ["hidden-channel-listed"] : []), ...(this.zellous instanceof NostrAdapter && !this.stopping && this.zellous.policyReads().health === "closed" ? ["policy-read-stale"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : [])] : ["uninitialized"];
     const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
       status: healthStatus(features, activity, this.stopping),
@@ -624,6 +624,7 @@ export class BridgeService {
       radio: this.radio ? this.radio.snapshot() : null,
       carry: this.carry ? this.carry.snapshot() : null,
       bridgeRole: this.bridgeRole ? this.bridgeRole.report() : null,
+      policyReads: this.zellous instanceof NostrAdapter ? this.zellous.policyReads() : null,
       webhooks: this.discord instanceof DiscordAdapter && this.discord.webhooks ? { enabled: true, ...this.discord.webhooks.mode(), sent: this.discord.webhooks.sent, fallbacks: this.discord.webhooks.fallbacks, failures: this.discord.webhooks.failures, lastError: this.discord.webhooks.lastError } : { enabled: false, mode: "degraded-prefix", hint: "DISCORD_WEBHOOKS is off: Zellous names and avatars show as a [name] prefix" },
       guests: { state: this.guestsState === "on" && this.bridgeRole?.signingWith() === "none" ? "waiting-for-bridge-role" : this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0, rooms: this.guestPublisher?.roomCount() ?? 0, lastRosterAt: this.guestPublisher?.lastRosterAt ? new Date(this.guestPublisher.lastRosterAt).toISOString() : null, lastRosterRoom: this.guestPublisher?.lastRosterRoom || null, lastRosterAgeMs: this.guestPublisher ? this.guestPublisher.rosterAgeMs() : null, heartbeatMs: GUESTS_HEARTBEAT_MS },
       soundboard: this.sb ? { registration: this.sbRegistration, plays: this.sb.plays, refusals: this.sb.refusals, errors: this.sb.errors } : null,

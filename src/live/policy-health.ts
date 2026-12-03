@@ -1,0 +1,95 @@
+import type { Event, Filter } from "nostr-tools";
+import { policy } from "wireweave";
+
+export type PolicyHealthState = "full" | "reduced" | "closed";
+
+const PROBE_WAIT_MS = 8000;
+
+export interface PolicyHealthPorts {
+  serverId: string;
+  relays: number;
+  pool: {
+    subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string) => void): unknown;
+    unsubscribe(id: string): unknown;
+  };
+  read(event: Event): void;
+  good(): void;
+  now?: () => number;
+  waitMs?: number;
+}
+
+export class PolicyHealth {
+  private lastGoodRead: number | null = null;
+  private answered = 0;
+  private serial = 0;
+  private timer: NodeJS.Timeout | null = null;
+  private finish: (() => void) | null = null;
+  private readonly now: () => number;
+  reads = 0;
+  failedReads = 0;
+
+  constructor(private readonly ports: PolicyHealthPorts) {
+    this.now = ports.now ?? Date.now;
+  }
+
+  start(): void {
+    this.probe();
+    this.timer = setInterval(() => { this.probe(); }, policy.PROBE_MS);
+    this.timer.unref();
+  }
+
+  close(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.finish?.();
+  }
+
+  state(): PolicyHealthState {
+    return policy.health({ lastGoodRead: this.lastGoodRead, now: this.now() });
+  }
+
+  needed(): number {
+    return policy.quorum(this.ports.relays);
+  }
+
+  probe(): void {
+    this.finish?.();
+    this.serial += 1;
+    const id = "zdb-policy-read-" + String(this.serial);
+    const began = this.now();
+    const seen = new Set<string>();
+    let open = true;
+    const settle = (): void => {
+      if (!open) return;
+      open = false;
+      clearTimeout(deadline);
+      this.finish = null;
+      this.ports.pool.unsubscribe(id);
+      this.answered = seen.size;
+      if (seen.size < this.needed()) { this.failedReads += 1; return; }
+      this.reads += 1;
+      this.lastGoodRead = began;
+      this.ports.good();
+    };
+    const deadline = setTimeout(settle, this.ports.waitMs ?? PROBE_WAIT_MS);
+    deadline.unref();
+    this.finish = settle;
+    this.ports.pool.subscribe(id, policy.filters({ server: this.ports.serverId }) as Filter[], (event) => { this.ports.read(event); }, (url) => {
+      seen.add(String(url));
+      if (seen.size >= this.ports.relays) settle();
+    });
+  }
+
+  report(): { health: PolicyHealthState; lastGoodReadAgeSeconds: number | null; relaysAnswered: number; relaysNeeded: number; relays: number } {
+    return { health: this.state(), lastGoodReadAgeSeconds: this.lastGoodRead === null ? null : Math.round((this.now() - this.lastGoodRead) / 1000), relaysAnswered: this.answered, relaysNeeded: this.needed(), relays: this.ports.relays };
+  }
+
+  samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
+    return [
+      { name: "bridge.policy_health", value: { full: 2, reduced: 1, closed: 0 }[this.state()], kind: "gauge" },
+      { name: "bridge.policy_read_closed", value: this.state() === "closed" ? 1 : 0, kind: "gauge" },
+      { name: "bridge.policy_read_answered", value: this.answered, kind: "gauge" },
+      { name: "bridge.policy_reads_failed", value: this.failedReads, kind: "counter" }
+    ];
+  }
+}

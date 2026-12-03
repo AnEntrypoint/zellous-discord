@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Bans } from "wireweave/bans";
+import { policy } from "wireweave";
 import { KICK_HOLD_S, MODERATION_WAIT_MS, moderationFilters, VoiceModeration } from "../../src/voice/moderation.js";
 import { ModerationGate } from "../../src/voice/moderation-gate.js";
 import { moderationLimits } from "../../src/voice/moderation-limits.js";
@@ -203,4 +204,20 @@ test("an unscoped moderation event counts only from the owner and never for a di
   const kick = rules(1000).state;
   kick.ingest(bare("kick", owner));
   assert.equal(kick.speakerBlock(member, "av"), null);
+});
+
+test("a server kick removes a Zellous session that joined before it and not one that joined after", () => {
+  const kickedOwner = "9".repeat(64);
+  const kickedServer = kickedOwner + ":s";
+  const store = new policy.PolicyStore({ relayPool: {} });
+  store.ingest(kickedServer, { id: "1".repeat(64), kind: 30078, pubkey: kickedOwner, created_at: 500, tags: [["d", "zellous-srvkick:" + kickedServer + ":" + member], ["s", kickedServer]], content: JSON.stringify({ action: "srvkick", pubkey: member }) });
+  const state = new VoiceModeration(kickedServer, () => false, () => 1000000);
+  state.serverKicked = (target, joinedAt) => store.decide(kickedServer, target, "voice-join", { joinedAt }).reason === "kicked";
+  state.presence(member, "join", 400);
+  assert.equal(state.removedFrom(member, "room"), "disconnected");
+  assert.equal(state.speakerBlock(member, "room"), "disconnected");
+  state.presence(member, "join", 600);
+  assert.equal(state.removedFrom(member, "room"), null);
+  state.presence(other, "join", 400);
+  assert.equal(state.removedFrom(other, "room"), null);
 });
