@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   pull_request:
+env:
+  npm_config_fetch_timeout: "60000"
+  npm_config_fetch_retries: "5"
+  npm_config_fetch_retry_mintimeout: "5000"
+  npm_config_fetch_retry_maxtimeout: "30000"
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -13,7 +18,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts
+          cache: npm
+      - run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
       - run: cp .env.example .env
       - run: npm run window:offline
   image:
@@ -21,13 +27,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - uses: actions/cache@v4
+        id: npmseed
+        with:
+          path: .npmseed
+          key: npmseed-alpine-${{ hashFiles('package-lock.json') }}
+          restore-keys: npmseed-alpine-
+      - run: mkdir -p .npmseed
       - uses: docker/build-push-action@v6
         with:
           context: .
+          target: runtime
           load: true
           tags: zdb-ci
+          build-contexts: npmseed=.npmseed
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: export the npm cache for the next run
+        if: steps.npmseed.outputs.cache-hit != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: npmcache
+          build-contexts: npmseed=.npmseed
+          no-cache-filters: npmcache-export
+          outputs: type=local,dest=.npmseed-next
+      - name: keep the exported npm cache
+        if: steps.npmseed.outputs.cache-hit != 'true'
+        run: |
+          if [ -d .npmseed-next/_cacache ]; then rm -rf .npmseed && mv .npmseed-next .npmseed; fi
       - name: image holds no secrets or state and runs unprivileged
         run: |
           docker run --rm --entrypoint sh zdb-ci -c 'test "$(id -u)" != 0 && ! test -e /app/.env && ! test -e /app/data/bridge-ledger.jsonl && test -f /app/dist/cli.js && ! test -d /app/test && ! test -d /app/docs'

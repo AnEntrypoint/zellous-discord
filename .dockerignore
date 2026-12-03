@@ -6,6 +6,7 @@
 !.env.example
 data
 node_modules
+.npmseed
 dist
 coverage
 *.log
