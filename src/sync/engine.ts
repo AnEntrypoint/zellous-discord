@@ -30,11 +30,15 @@ export class SyncEngine {
   }
 
   async start(): Promise<void> {
-    this.unsubscribers = [
-      await this.discord.subscribe(async (event) => { await this.ingest(event, "discord"); }),
-      await this.zellous.subscribe(async (event) => { await this.ingest(event, "zellous"); })
-    ];
+    const began = Date.now();
+    const step = (name: string) => this.logger.info("engine start step", { step: name, sinceStartMs: Date.now() - began });
+    const discord = await this.discord.subscribe(async (event) => { await this.ingest(event, "discord"); });
+    step("discord subscribed");
+    const zellous = await this.zellous.subscribe(async (event) => { await this.ingest(event, "zellous"); });
+    step("zellous subscribed");
+    this.unsubscribers = [discord, zellous];
     await this.reconcile();
+    step("reconciled");
   }
 
   async stop(): Promise<void> {
