@@ -67,6 +67,8 @@
     "pin:drift": "node scripts/pin-drift.mjs",
     "pin:follow-pr": "node scripts/pin-follow-pr.mjs",
     "pin:follow": "node scripts/pin-follow.mjs",
+    "window:pin": "node scripts/pin-check.mjs",
+    "graph:check": "node scripts/wireweave-graph-check.mjs",
     "profile:witness": "node scripts/profile-witness.mjs",
     "attribution:witness": "node scripts/attribution-witness.mjs",
     "forum:witness": "node scripts/forum-witness.mjs",
