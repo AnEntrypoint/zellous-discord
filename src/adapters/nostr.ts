@@ -31,6 +31,7 @@ import { ZellousWriter } from "../live/zellous-writer.js";
 import { TextModeration, type TextModerationPorts } from "../live/text-moderation.js";
 import { ModeratorNicks } from "../live/moderator-nicks.js";
 import { staffOf } from "../voice/moderation.js";
+import { StaffDeletions } from "../live/staff-deletions.js";
 
 export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
@@ -44,6 +45,7 @@ export class NostrAdapter implements BridgeAdapter {
   private admission: VoiceAdmission | null = null;
   private readonly nameRelays: DedicatedNamePool;
   private readonly moderationRelays: DedicatedNamePool;
+  private readonly staffDeletions: StaffDeletions;
   private readonly watchedRelays: DedicatedNamePool;
   private readonly secondLookup: SecondLookup;
   private readonly startedAt = Date.now();
@@ -57,6 +59,12 @@ export class NostrAdapter implements BridgeAdapter {
     const namePool = this.nameRelays;
     this.secondLookup = createSecondLookup(config.nostrRelays);
     this.moderationRelays = createNameRelays(config.nostrRelays);
+    this.staffDeletions = new StaffDeletions({
+      serverId,
+      subscribe: (id, filters, onEvent) => this.moderationRelays.subscribe(id, filters, onEvent, () => undefined),
+      unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id)
+    });
+    this.writer.staff = this.staffDeletions;
     this.names = new ZellousNames(namePool, serverId, {
       overrides: { ready: () => this.moderatorNicks.ready(), get: (pubkey) => this.moderatorNicks.get(pubkey) },
       memoryPath: join(config.bridgeStateDir, "zellous-names.json"),
@@ -116,6 +124,10 @@ export class NostrAdapter implements BridgeAdapter {
       this.metrics.increment("relay.publish.relay_failures", failed);
       this.logger.warn("relay publish failure", { state: status.state, failures: (status.failures ?? []).map((item) => ({ url: item.url, reason: String(item.reason ?? "").slice(0, 80) })) });
     }
+  }
+
+  policySamples(): ReturnType<StaffDeletions["samples"]> {
+    return this.staffDeletions.samples();
   }
 
   listedChannels(): ListedChannel[] {
@@ -193,6 +205,7 @@ export class NostrAdapter implements BridgeAdapter {
       this.listeners.push(() => target.removeEventListener(name, listener));
     };
     attach(this.ww.channels, "updated", (detail) => this.roomEvent(detail, "room.upsert"));
+    this.staffDeletions.start();
     const lanes = new InboundLanes(this.startedAt - 60000, (error) => { this.logger.warn("zellous message handling failed", { message: error instanceof Error ? error.message : String(error) }); }, (count, ms) => { this.logger.info("zellous message backlog handled", { count, ms }); });
     const receive = (event: Event): void => {
       const createdAt = Number(event.created_at ?? 0) * 1000;
@@ -293,6 +306,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.textModeration.close();
     this.presenceModeration.close();
     this.moderatorNicks.close();
+    this.staffDeletions.close();
     this.secondLookup.close();
     this.nameRelays.disconnect();
     this.moderationRelays.disconnect();

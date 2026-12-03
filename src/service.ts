@@ -280,7 +280,7 @@ export class BridgeService {
       { name: "guests.enabled", value: this.guestsState === "on" ? 1 : 0, kind: "gauge" },
       ...(this.discord instanceof DiscordAdapter && this.discord.webhooks ? this.discord.webhooks.samples() : []),
       ...(this.guestPublisher ? this.guestPublisher.samples() : []),
-      ...(this.zellous instanceof NostrAdapter ? this.zellous.writer.samples() : []),
+      ...(this.zellous instanceof NostrAdapter ? [...this.zellous.writer.samples(), ...this.zellous.policySamples()] : []),
       ...(this.sbRegistration ? [{ name: "sb.commands_registered", value: this.sbRegistration.registered ? 1 : 0, kind: "gauge" as const }] : []),
       ...publishGate.samples(),
       ...publishMeter.samples(),
