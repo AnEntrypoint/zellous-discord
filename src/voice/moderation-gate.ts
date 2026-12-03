@@ -38,6 +38,7 @@ export interface ModerationOptions {
   pool: ModerationPool;
   mayModerate: MayModerate;
   staff: () => string[];
+  serverKicked?: (pubkey: string, joinedAt: number) => boolean;
   report: (pubkey: string, speaker: BlockReason | null, listener: BlockReason | null) => void;
   now?: () => number;
 }
@@ -68,6 +69,7 @@ export class ModerationGate {
   constructor(private readonly options: ModerationOptions) {
     this.now = options.now ?? Date.now;
     this.rules = new VoiceModeration(options.serverId, options.mayModerate, this.now);
+    if (options.serverKicked) this.rules.serverKicked = options.serverKicked;
     this.subId = "zdb-voice-moderation-" + options.serverId;
   }
 

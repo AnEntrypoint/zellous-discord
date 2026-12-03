@@ -1,5 +1,6 @@
 import type { Event, Filter } from "nostr-tools";
 import { policy, type PolicyStoreLike } from "wireweave";
+import { PolicyHealth } from "./policy-health.js";
 
 const MANAGE_MESSAGES = "manage-messages";
 const HOLDER = "zdb-staff-deletions";
@@ -7,10 +8,13 @@ const MAX_PARKED = 200;
 
 export interface StaffDeletionPorts {
   serverId: string;
+  relays: number;
   pool: {
-    subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void): unknown;
+    subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string) => void): unknown;
     unsubscribe(id: string): unknown;
   };
+  now?: () => number;
+  waitMs?: number;
 }
 
 interface Parked {
@@ -25,9 +29,11 @@ export class StaffDeletions {
   private readonly judge = () => { this.judgeParked(); };
   honoured = 0;
   refused = 0;
+  readonly reads: PolicyHealth;
 
   constructor(private readonly ports: StaffDeletionPorts) {
     this.store = new policy.PolicyStore({ relayPool: ports.pool });
+    this.reads = new PolicyHealth({ serverId: ports.serverId, relays: ports.relays, pool: ports.pool, read: (event) => { this.store.ingest(ports.serverId, event); }, good: this.judge, now: ports.now, waitMs: ports.waitMs });
   }
 
   policyStore(): PolicyStoreLike {
@@ -37,10 +43,11 @@ export class StaffDeletions {
   start(): void {
     this.store.addEventListener("updated", this.judge);
     this.store.subscribe(this.ports.serverId, HOLDER);
+    this.reads.start();
   }
 
   may(pubkey: string, channelId: string): boolean {
-    return this.store.decide(this.ports.serverId, pubkey, MANAGE_MESSAGES, { channel: "room-" + channelId }).allow;
+    return this.reads.state() === "full" && this.store.decide(this.ports.serverId, pubkey, MANAGE_MESSAGES, { channel: "room-" + channelId }).allow;
   }
 
   deletion(key: string, pubkey: string, channelId: string, act: () => void): void {
@@ -56,6 +63,7 @@ export class StaffDeletions {
   }
 
   close(): void {
+    this.reads.close();
     this.store.removeEventListener("updated", this.judge);
     this.store.unsubscribe(this.ports.serverId, HOLDER);
     this.parked.clear();
@@ -65,7 +73,8 @@ export class StaffDeletions {
     return [
       { name: "bridge.staff_deletions_honoured", value: this.honoured, kind: "counter" },
       { name: "bridge.staff_deletions_refused", value: this.refused, kind: "counter" },
-      { name: "bridge.policy_events", value: this.store.events(this.ports.serverId).length, kind: "gauge" }
+      { name: "bridge.policy_events", value: this.store.events(this.ports.serverId).length, kind: "gauge" },
+      ...this.reads.samples()
     ];
   }
 

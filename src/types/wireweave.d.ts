@@ -14,7 +14,7 @@ declare module "wireweave" {
   export interface PolicyStoreLike extends EventTarget {
     subscribe(serverId: string, holder: string): void;
     unsubscribe(serverId: string, holder: string): void;
-    decide(serverId: string, subject: string, permission: string, options?: { channel?: string | null; target?: string | null }): { allow: boolean; reason: string; until: number | null };
+    decide(serverId: string, subject: string, permission: string, options?: { channel?: string | null; target?: string | null; joinedAt?: number | null }): { allow: boolean; reason: string; until: number | null };
     events(serverId: string): unknown[];
     state(serverId: string): PolicyStateLike;
     ingest(serverId: string, event: unknown): boolean;
@@ -27,6 +27,9 @@ declare module "wireweave" {
   export const policy: {
     PolicyStore: new (options: { relayPool: unknown }) => PolicyStoreLike;
     filters(options: { server: string; state?: unknown }): unknown[];
+    health(options: { lastGoodRead: number | null; now: number }): "full" | "reduced" | "closed";
+    quorum(relays: number): number;
+    PROBE_MS: number;
     POLICY_KIND: number;
     mayPublishBridgeState(state: PolicyStateLike, pubkey: string): boolean;
   };
