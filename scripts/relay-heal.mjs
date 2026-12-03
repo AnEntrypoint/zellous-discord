@@ -84,7 +84,7 @@ async function main() {
   const relayStates = { ...(state.relays ?? {}) };
   const name = await liveGuildName(config);
   const icon = await liveGuildIconUrl(config);
-  const event = buildOwnerBundle(config, serverId, [], requireOwnerKey(config), Math.floor(Date.now() / 1000), name, icon)[0];
+  const event = buildOwnerBundle(config, serverId, [], requireOwnerKey(config), Math.floor(Date.now() / 1000), name, icon, function(list) { return list; })[0];
   useWebSocketImplementation(globalThis.WebSocket);
   const pool = new SimplePool({ enableReconnect: false });
   const results = {};

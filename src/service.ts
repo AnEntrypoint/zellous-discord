@@ -24,7 +24,7 @@ import { ownerHex, resolveServerId } from "./identity.js";
 import { BridgeEchoStore } from "./sync/echo.js";
 import { ForumBridge, type ForumPool } from "./forum/bridge.js";
 import { CarryGate } from "./live/carry.js";
-import { discordChannelAccess } from "./live/carry-access.js";
+import { discordChannelAccess, discordViewAccess } from "./live/carry-access.js";
 import { ForumStore } from "./forum/store.js";
 import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
@@ -155,6 +155,7 @@ export class BridgeService {
     }
     if (this.discord instanceof DiscordAdapter && this.zellous instanceof NostrAdapter) await this.startCarry(resolvedConfig, mapping, this.discord, this.zellous);
     this.engine = new SyncEngine(this.discord, this.zellous, this.ledger, mapping, this.logger, this.voice!);
+    if (this.discord instanceof DiscordAdapter) this.engine.viewable = () => discordViewAccess(resolvedConfig);
     if (!config.discordWebhooks) this.logger.warn("degraded prefix mode: DISCORD_WEBHOOKS is off, Zellous messages post as the bot with a [name] prefix");
     await this.engine.start();
     phase("engine started");
@@ -261,7 +262,7 @@ export class BridgeService {
     if (this.bridgeRole) backup.push(...this.bridgeRole.samples());
     if (this.carry) {
       const carry = this.carry.snapshot();
-      backup.push({ name: "bridge.carry_known", value: carry.known ? 1 : 0, kind: "gauge" }, { name: "bridge.carry_channels", value: carry.carried, kind: "gauge" }, { name: "bridge.carry_not_carried", value: carry.notCarried.length, kind: "gauge" }, { name: "bridge.carry_refresh_failures", value: carry.refreshFailures, kind: "counter" });
+      backup.push({ name: "bridge.carry_known", value: carry.known ? 1 : 0, kind: "gauge" }, { name: "bridge.carry_channels", value: carry.carried, kind: "gauge" }, { name: "bridge.carry_not_carried", value: carry.notCarried.length, kind: "gauge" }, { name: "bridge.carry_refresh_failures", value: carry.refreshFailures, kind: "counter" }, { name: "bridge.carry_listed_hidden", value: carry.listedHidden.length, kind: "gauge" });
     }
     if (this.config && process.env.ZDBRIDGE_PROBE !== "1") {
       const status = backupStatus(process.env.BACKUP_DIR ?? join(dirname(this.config.bridgeStateDir), "backups"));
@@ -583,7 +584,7 @@ export class BridgeService {
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
     const gateway = this.discord instanceof DiscordAdapter && !this.stopping ? this.discord.gatewayState() : null;
     const relays = this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.relayState() : null;
-    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : [])] : ["uninitialized"];
+    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.carry && this.carry.listedHidden().length > 0 ? ["hidden-channel-listed"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : [])] : ["uninitialized"];
     const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
       status: healthStatus(features, activity, this.stopping),

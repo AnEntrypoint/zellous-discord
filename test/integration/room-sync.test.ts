@@ -79,3 +79,23 @@ test("every mapped room type and mutation converges in both systems", async () =
   await context.engine.stop();
   rmSync(context.dir, { recursive: true, force: true });
 });
+test("a room that everyone cannot view is never written to Zellous, and an unread access list withholds all", async () => {
+  const read = async () => new Map([["discord-1", true], ["discord-2", false]]);
+  const unread = async (): Promise<Map<string, boolean>> => { throw new Error("503"); };
+  for (const { view, crosses } of [{ view: read, crosses: true }, { view: unread, crosses: false }]) {
+    const context = makeEngine();
+    context.engine.viewable = view;
+    await context.engine.start();
+    await context.discord.createRoom("text", "room-open");
+    await context.discord.createRoom("text", "room-secret");
+    await tick();
+    const names = context.zellous.liveRooms().map((room) => room.name);
+    assert.equal(names.includes("room-open"), crosses);
+    assert.ok(!names.includes("room-secret"));
+    await context.engine.stop();
+    await context.engine.start();
+    assert.ok(!context.zellous.liveRooms().some((room) => room.name === "room-secret"));
+    assert.equal(context.discord.liveRooms().length, 2);
+    context.engine.viewable = null;
+  }
+});

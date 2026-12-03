@@ -1,16 +1,17 @@
 import type { Config } from "../config.js";
 import { discordRequestWithToken } from "../discord-rest.js";
 import { parseChannelState } from "../nostr.js";
-import { everyoneSees, withRestrictedMarks, type DiscordChannelAccess, type ListedChannel } from "./carry.js";
+import { everyoneSees, publicList, type ChannelListState, type DiscordChannelAccess, type ListedChannel } from "./carry.js";
 
-export async function restrictedMarker(config: Config, previousContent: string | null): Promise<(channels: Array<Record<string, unknown>>) => Array<Record<string, unknown>>> {
-  const access = await discordChannelAccess(config);
-  const hidden = new Set([...access].filter(([, seen]) => !seen).map(([id]) => id));
+const CATEGORY = 4;
+
+export async function publicListFilter(config: Config, previousContent: string | null): Promise<(list: ChannelListState) => ChannelListState> {
+  const access = await discordViewAccess(config);
   const previous = previousContent ? parseChannelState(previousContent).channels as ListedChannel[] : [];
-  return (channels) => withRestrictedMarks(channels, hidden, previous);
+  return (list) => publicList(list, access, previous);
 }
 
-export async function discordChannelAccess(config: Config): Promise<Map<string, boolean>> {
+async function guildView(config: Config): Promise<Array<{ id: string; type: number; open: boolean }>> {
   const token = config.discordToken.reveal();
   const guild = config.discordGuildId;
   const [channels, roles] = await Promise.all([
@@ -19,5 +20,13 @@ export async function discordChannelAccess(config: Config): Promise<Map<string, 
   ]);
   const everyone = roles.find((role) => role.id === guild);
   if (!everyone) throw new Error("the everyone role is missing from the guild role list");
-  return new Map(channels.filter((channel) => channel.type !== 4).map((channel) => [channel.id, everyoneSees(guild, everyone.permissions, channel)]));
+  return channels.map((channel) => ({ id: channel.id, type: channel.type, open: everyoneSees(guild, everyone.permissions, channel) }));
+}
+
+export async function discordViewAccess(config: Config): Promise<Map<string, boolean>> {
+  return new Map((await guildView(config)).map((channel) => [channel.id, channel.open]));
+}
+
+export async function discordChannelAccess(config: Config): Promise<Map<string, boolean>> {
+  return new Map((await guildView(config)).filter((channel) => channel.type !== CATEGORY).map((channel) => [channel.id, channel.open]));
 }

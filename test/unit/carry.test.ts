@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CarryGate, everyoneSees, withRestrictedMarks, type ListedChannel } from "../../src/live/carry.js";
+import { CarryGate, everyoneSees, publicList, type ListedChannel } from "../../src/live/carry.js";
 import { withinCarriedChannels } from "../../src/sync/engine.js";
 import { zellousThreadRoots } from "../../src/live/zellous-threads.js";
 import type { CanonicalEvent } from "../../src/types.js";
@@ -62,9 +62,35 @@ test("everyone visibility follows the guild permission and the channel overwrite
   assert.equal(everyoneSees(GUILD, VIEW, { id: OPEN, type: 0, permission_overwrites: [{ id: "300000000000000001", type: 0, allow: "0", deny: VIEW }] }), true);
 });
 
-test("republishing the owner list keeps earlier marks and marks hidden channels", () => {
-  const next = withRestrictedMarks([{ id: "room-" + OPEN }, { id: "room-" + HIDDEN }, { id: "room-" + MARKED }], new Set([HIDDEN]), [{ id: "room-" + MARKED, restricted: true }]);
-  assert.deepEqual(next, [{ id: "room-" + OPEN }, { id: "room-" + HIDDEN, restricted: true }, { id: "room-" + MARKED, restricted: true }]);
+test("the published list leaves out every channel and category that everyone cannot view", () => {
+  const shut = "400000000000000001";
+  const openCategory = "400000000000000002";
+  const access = new Map([[OPEN, true], [HIDDEN, false], [MARKED, true], [shut, false], [openCategory, true]]);
+  const list = {
+    channels: [
+      { id: "room-" + OPEN, categoryId: shut, name: "open" },
+      { id: "room-" + HIDDEN, categoryId: openCategory, name: "secret", topic: "secret topic" },
+      { id: "room-" + MARKED, categoryId: openCategory },
+      { id: "room-" + UNLISTED, name: "gone from Discord" },
+      { id: "thread-a", parentChannelId: "room-" + HIDDEN, name: "under a hidden channel" },
+      { id: "rules" }
+    ],
+    categories: [{ id: shut, name: "secret category" }, { id: openCategory, name: "open category" }]
+  };
+  const next = publicList(list, access, [{ id: "room-" + MARKED, restricted: true }, { id: "room-" + HIDDEN, restricted: true }]);
+  assert.deepEqual(next.channels, [{ id: "room-" + OPEN, categoryId: null, name: "open" }, { id: "room-" + MARKED, categoryId: openCategory, restricted: true }, { id: "rules" }]);
+  assert.deepEqual(next.categories, [{ id: openCategory, name: "open category" }]);
+  assert.ok(!JSON.stringify(next).includes("secret"));
+});
+
+test("a listed channel that everyone cannot view is reported", async () => {
+  const carry = gate(listed, visible);
+  await carry.refresh();
+  assert.deepEqual(carry.listedHidden(), [HIDDEN]);
+  const clean = gate(listed.filter((entry) => entry.id !== "room-" + HIDDEN), visible);
+  await clean.refresh();
+  assert.deepEqual(clean.listedHidden(), []);
+  assert.equal(clean.reason(HIDDEN), "hidden-on-discord");
 });
 
 test("a join into a channel that is not carried reaches voice as a leave", () => {

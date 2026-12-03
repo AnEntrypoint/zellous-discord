@@ -6,10 +6,10 @@ import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent } from "nostr-tools/pure";
 import type { Config } from "../config.js";
 import { bridgeSecretKey, ownerHex, publicKeyHex } from "../identity.js";
-import { ownerCategories, ownerChannels } from "./discover.js";
+import { ownerList } from "./discover.js";
 import { channelStateContent, dtag, parseChannelState, replaceableTimestamp } from "../nostr.js";
 import { discordInventory } from "./inventory.js";
-import { restrictedMarker } from "./carry-access.js";
+import { publicListFilter } from "./carry-access.js";
 import type { RoomRecord } from "../types.js";
 
 export interface ReconcilePublication {
@@ -65,10 +65,15 @@ async function publishEvent(pool: SimplePool, config: Config, content: string, t
   return { eventId: event.id, createdAt: event.created_at, accepted: settled.filter(function(entry) { return entry.status === "fulfilled"; }).length };
 }
 
+export async function publicContent(config: Config, content: string): Promise<string> {
+  const state = parseChannelState(content);
+  const list = (await publicListFilter(config, content))({ channels: state.channels as Array<Record<string, unknown>>, categories: state.categories as Array<Record<string, unknown>> });
+  return channelStateContent(list.channels, list.categories);
+}
+
 export async function publishRoomSnapshot(config: Config, serverId: string): Promise<ReconcilePublication> {
   const rooms = await discordInventory(config);
   const duplicates = duplicateNames(rooms);
-  const categories = ownerCategories(rooms);
   const secretKey = bridgeSecretKey(config);
   const ownerPubkey = ownerHex(config);
   if (publicKeyHex(secretKey) !== ownerPubkey) throw new Error("owner private key does not match ZELLOUS_SERVER_OWNER_HEX");
@@ -77,7 +82,7 @@ export async function publishRoomSnapshot(config: Config, serverId: string): Pro
   const pool = new SimplePool({ enableReconnect: true });
   const previous = await pool.get(config.nostrRelays, { kinds: [30078], authors: [ownerPubkey], "#d": [dtag("channels", serverId)] }, { maxWait: 8000 });
   const previousChannels = previous ? parseChannelState(String(previous.content)).channels.length : 0;
-  const channels = (await restrictedMarker(config, previous ? String(previous.content) : null))(ownerChannels(rooms));
+  const { channels, categories } = (await publicListFilter(config, previous ? String(previous.content) : null))(ownerList(rooms));
   const content = channelStateContent(channels, categories);
   const published = await publishEvent(pool, config, content, tags, secretKey, previous?.created_at ?? 0);
   pool.destroy();
@@ -115,7 +120,7 @@ export async function rollbackRoomSnapshot(config: Config): Promise<ReconcileRol
   const path = backupPath(config);
   if (!existsSync(path)) throw new Error("no snapshot backup exists");
   const backup = JSON.parse(readFileSync(path, "utf8")) as SnapshotBackup;
-  const content = backup.previousContent ?? channelStateContent([], []);
+  const content = await publicContent(config, backup.previousContent ?? channelStateContent([], []));
   const tags = backup.previousTags.length > 0 ? backup.previousTags : [["d", dtag("channels", backup.serverId)]];
   const secretKey = bridgeSecretKey(config);
   useWebSocketImplementation(globalThis.WebSocket);

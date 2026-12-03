@@ -9,8 +9,10 @@ import type { Config } from "../config.js";
 import { ownerHex, requireOwnerKey } from "../identity.js";
 import { mapDiscordChannelToRoom, type DiscordChannelLike } from "../mappers.js";
 import { channelStateContent, dtag, replaceableTimestamp } from "../nostr.js";
-import { ownerCategories, ownerChannels } from "./discover.js";
-import { restrictedMarker } from "./carry-access.js";
+import { ownerList } from "./discover.js";
+import { publicListFilter } from "./carry-access.js";
+import type { ChannelListState } from "./carry.js";
+import { publicContent } from "./reconcile.js";
 
 const DISCORD_EPOCH_MS = 1420070400000n;
 const BRIDGE_CREATED_AFTER_MS = BigInt(Date.parse("2026-11-01T00:00:00.000Z"));
@@ -141,11 +143,10 @@ async function publishEvent(config: Config, pool: SimplePool, event: Event): Pro
   return settled.filter(function(entry) { return entry.status === "fulfilled"; }).length;
 }
 
-function buildSnapshotContent(channels: DiscordChannelLike[], config: Config, serverId: string, mark: (channels: Array<Record<string, unknown>>) => Array<Record<string, unknown>>): string {
+function buildSnapshotContent(channels: DiscordChannelLike[], config: Config, serverId: string, filter: (list: ChannelListState) => ChannelListState): string {
   const rooms = channels.map(function(channel) { return mapDiscordChannelToRoom(channel, serverId, config.discordGuildId); });
-  const zellousChannels = mark(ownerChannels(rooms));
-  const categories = ownerCategories(rooms);
-  return channelStateContent(zellousChannels, categories);
+  const list = filter(ownerList(rooms));
+  return channelStateContent(list.channels, list.categories);
 }
 
 function backupPath(config: Config): string {
@@ -183,7 +184,7 @@ export async function cleanupDuplicateChannels(config: Config, serverId: string)
   const previousSnapshotCreatedAt = previous ? previous.created_at as number : 0;
   const previousSnapshotContent = previous ? String(previous.content) : channelStateContent([], []);
   const previousSnapshotTags = previous ? previous.tags as string[][] : [["d", dtag("channels", serverId)]];
-  const publishedSnapshotContent = buildSnapshotContent(split.canonical, config, serverId, await restrictedMarker(config, previousSnapshotContent));
+  const publishedSnapshotContent = buildSnapshotContent(split.canonical, config, serverId, await publicListFilter(config, previousSnapshotContent));
   const publishedSnapshotTags = [["d", dtag("channels", serverId)]];
   const publishedSnapshotCreatedAt = replaceableTimestamp(previousSnapshotCreatedAt);
   const publishedSnapshotEvent = finalizeEvent({ kind: 30078, created_at: publishedSnapshotCreatedAt, tags: publishedSnapshotTags, content: publishedSnapshotContent }, secretKey);
@@ -269,7 +270,7 @@ export async function cleanupDuplicateChannels(config: Config, serverId: string)
 export async function rollbackCleanup(config: Config): Promise<CleanupRollbackResult> {
   const backup = readCleanupBackup(config);
   const secretKey = requireOwnerKey(config);
-  const restoredSnapshotEvent = finalizeEvent({ kind: 30078, created_at: replaceableTimestamp(backup.publishedSnapshotCreatedAt), tags: backup.previousSnapshotTags, content: backup.previousSnapshotContent }, secretKey);
+  const restoredSnapshotEvent = finalizeEvent({ kind: 30078, created_at: replaceableTimestamp(backup.publishedSnapshotCreatedAt), tags: backup.previousSnapshotTags, content: await publicContent(config, backup.previousSnapshotContent) }, secretKey);
   useWebSocketImplementation(globalThis.WebSocket);
   const pool = new SimplePool({ enableReconnect: true });
   let restoredSnapshotAccepted = 0;

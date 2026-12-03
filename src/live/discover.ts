@@ -10,7 +10,8 @@ import { roomToZellousChannel } from "../mappers.js";
 import { channelStateContent, dtag } from "../nostr.js";
 import type { RoomRecord } from "../types.js";
 import { discordInventory } from "./inventory.js";
-import { restrictedMarker } from "./carry-access.js";
+import { publicListFilter } from "./carry-access.js";
+import type { ChannelListState } from "./carry.js";
 import { liveGuildIconUrl, liveGuildName, refreshCachedServerName } from "./source.js";
 
 export interface OwnerBundleEvent {
@@ -48,11 +49,14 @@ export function ownerChannels(rooms: RoomRecord[]): Record<string, unknown>[] {
   return channels;
 }
 
-export function buildOwnerBundle(config: Config, serverId: string, rooms: RoomRecord[], secretKey: Uint8Array, createdAtBase: number, guildName: string, guildIcon: string, mark: (channels: Array<Record<string, unknown>>) => Array<Record<string, unknown>> = (channels) => channels): Event[] {
+export function ownerList(rooms: RoomRecord[]): ChannelListState {
+  return { channels: ownerChannels(rooms), categories: ownerCategories(rooms) };
+}
+
+export function buildOwnerBundle(config: Config, serverId: string, rooms: RoomRecord[], secretKey: Uint8Array, createdAtBase: number, guildName: string, guildIcon: string, filter: (list: ChannelListState) => ChannelListState): Event[] {
   const owner = ownerHex(config);
   if (publicKeyHex(secretKey) !== owner) throw new Error("owner private key does not match ZELLOUS_SERVER_OWNER_HEX");
-  const channels = mark(ownerChannels(rooms));
-  const categories = ownerCategories(rooms);
+  const { channels, categories } = filter(ownerList(rooms));
   const adminPubkey = publicKeyHex(deriveSecretKey(loadOrCreateSeed(config.bridgeStateDir), "discover-admin"));
   const listing = {
     v: 1,
@@ -86,9 +90,9 @@ export async function publishOwnerBundle(config: Config, serverId: string): Prom
   useWebSocketImplementation(globalThis.WebSocket);
   const pool = new SimplePool({ enableReconnect: true });
   const listed = await pool.get(config.nostrRelays, { kinds: [30078], authors: [ownerHex(config)], "#d": [dtag("channels", serverId)] }, { maxWait: 8000 });
-  const mark = await restrictedMarker(config, listed ? String(listed.content) : null);
-  const channels = mark(ownerChannels(rooms));
-  const events = buildOwnerBundle(config, serverId, rooms, secretKey, Math.floor(Date.now() / 1000), guildName, guildIcon, mark);
+  const filter = await publicListFilter(config, listed ? String(listed.content) : null);
+  const { channels } = filter(ownerList(rooms));
+  const events = buildOwnerBundle(config, serverId, rooms, secretKey, Math.floor(Date.now() / 1000), guildName, guildIcon, filter);
   const published: OwnerBundleEvent[] = [];
   for (const event of events) {
     const accepted = new Set<string>();

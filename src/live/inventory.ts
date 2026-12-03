@@ -2,6 +2,7 @@ import { discordRequestWithToken } from "../discord-rest.js";
 import { SimplePool } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import type { Config } from "../config.js";
+import { discordViewAccess } from "./carry-access.js";
 import { ownerHex } from "../identity.js";
 import { mapDiscordChannelToRoom, mapZellousChannelToRoom, type DiscordChannelLike, type ZellousChannelLike } from "../mappers.js";
 import { channelStateFilter, parseChannelState } from "../nostr.js";
@@ -65,7 +66,8 @@ export async function nostrInventory(config: Config, serverId: string): Promise<
 }
 
 export async function liveInventory(config: Config, serverId: string): Promise<InventoryComparison> {
-  const discordRooms = await discordInventory(config);
+  const view = await discordViewAccess(config);
+  const discordRooms = (await discordInventory(config)).filter((room) => !room.discordId || view.get(room.discordId) === true);
   const zellousRooms = await nostrInventory(config, serverId);
   return compareInventories(discordRooms, zellousRooms);
 }
