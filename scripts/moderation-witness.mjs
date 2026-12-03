@@ -119,7 +119,8 @@ try {
     await act();
     await settle();
     playDiscord(true);
-    const mine = await measure();
+    let mine = await measure();
+    if (mine.speakerKbps < 0) { console.log("MOD_NOTE " + name + " connection closed inside the window, measuring again"); mine = await measure(); }
     const theirs = mine.speakerKbps;
     playDiscord(false);
     await rejoin(speaker);
