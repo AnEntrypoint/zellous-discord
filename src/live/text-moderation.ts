@@ -6,6 +6,8 @@ export const TEXT_MODERATION_WAIT_MS = 3000;
 export const TEXT_ROLES_WAIT_MS = 8000;
 const MAX_TARGETS = 300;
 const BATCH_MS = 150;
+const QUORUM_GRACE_MS = 1000;
+const START_MS = 30000;
 const SUBSCRIPTION = "zdb-text-moderation";
 const PUBKEY = /^[0-9a-f]{64}$/;
 
@@ -16,6 +18,8 @@ export interface TextModerationPorts {
   subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void, onEose: (url?: string) => void): unknown;
   unsubscribe(id: string): unknown;
   connected(): number;
+  quorum: number;
+  graceMs?: number;
   mayModerate: MayModerate;
   admins(): string[];
   rolesKnown(): boolean;
@@ -76,20 +80,24 @@ export class TextModeration implements TextBar {
     this.subscribed = key;
     const asked = [...this.targets.keys()];
     const seen = new Set<string>();
+    let grace: ReturnType<typeof setTimeout> | null = null;
     const settle = (answered: boolean): void => {
       if (this.inflight !== guard) return;
       clearTimeout(guard);
+      if (grace) clearTimeout(grace);
       this.inflight = null;
       if (answered) for (const pubkey of asked) if (this.targets.has(pubkey)) this.targets.set(pubkey, signers.join());
       for (const wake of this.waiters.splice(0)) wake();
       if (this.again) { this.again = false; this.refresh(); }
     };
-    const guard = setTimeout(() => { settle(false); }, this.ports.waitMs ?? TEXT_MODERATION_WAIT_MS);
+    const guard = setTimeout(() => { settle(false); }, this.waitMs());
     guard.unref?.();
     this.inflight = guard;
     this.ports.subscribe(SUBSCRIPTION, filters, (event) => { this.rules.ingest(event); }, (url) => {
       seen.add(String(url ?? seen.size));
-      if (seen.size >= Math.max(1, this.ports.connected())) settle(true);
+      if (seen.size < this.ports.quorum) return;
+      if (seen.size >= this.ports.connected()) settle(true);
+      else grace ??= setTimeout(() => { settle(true); }, this.ports.graceMs ?? QUORUM_GRACE_MS);
     });
   }
 
@@ -102,9 +110,13 @@ export class TextModeration implements TextBar {
     return this.targets.get(pubkey) === this.signers().join() && (this.ports.rolesKnown() || this.now() - this.startedAt >= (this.ports.rolesWaitMs ?? TEXT_ROLES_WAIT_MS));
   }
 
+  private waitMs(): number {
+    return this.ports.waitMs ?? (this.now() - this.startedAt < START_MS ? TEXT_ROLES_WAIT_MS : TEXT_MODERATION_WAIT_MS);
+  }
+
   private async answer(pubkey: string): Promise<void> {
     const rolesLeft = this.ports.rolesKnown() ? 0 : Math.max(0, this.startedAt + (this.ports.rolesWaitMs ?? TEXT_ROLES_WAIT_MS) - this.now());
-    const deadline = Date.now() + Math.max(this.ports.waitMs ?? TEXT_MODERATION_WAIT_MS, rolesLeft);
+    const deadline = Date.now() + Math.max(this.waitMs(), rolesLeft);
     while (!this.ready(pubkey) && Date.now() < deadline) {
       await new Promise<void>((done) => {
         const timer = setTimeout(done, Math.min(100, Math.max(1, deadline - Date.now())));

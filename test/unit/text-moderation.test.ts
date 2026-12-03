@@ -11,12 +11,12 @@ const serverId = owner + ":s";
 const nowS = Math.floor(Date.now() / 1000);
 const event = (ns: string, author: string, target: string, body: Record<string, unknown> = {}) => ({ kind: 30078, pubkey: author, created_at: nowS, tags: [["d", "zellous-" + ns + ":" + serverId + ":" + target], ["s", serverId]], content: JSON.stringify(body) }) as unknown as Event;
 
-function harness(options: { rolesKnown?: boolean; waitMs?: number; rolesWaitMs?: number } = {}) {
+function harness(options: { rolesKnown?: boolean; waitMs?: number; rolesWaitMs?: number; connected?: number; quorum?: number } = {}) {
   const asked: Array<{ filters: Filter[]; onEvent: (e: Event) => void; onEose: (url?: string) => void }> = [];
   const blocked: string[] = [];
   const roles = { known: options.rolesKnown ?? true };
   const gate = new TextModeration({
-    serverId, subscribe: (_id, filters, onEvent, onEose) => { asked.push({ filters, onEvent, onEose }); }, unsubscribe: () => undefined, connected: () => 2,
+    serverId, subscribe: (_id, filters, onEvent, onEose) => { asked.push({ filters, onEvent, onEose }); }, unsubscribe: () => undefined, connected: () => options.connected ?? 2, quorum: options.quorum ?? 2, graceMs: 150,
     mayModerate: (author, target) => (author === owner || (roles.known && author === admin)) && target !== owner, admins: () => (roles.known ? [admin] : []), rolesKnown: () => roles.known,
     blocked: (_pubkey, route, reason) => blocked.push(route + ":" + reason), waitMs: options.waitMs ?? 2000, rolesWaitMs: options.rolesWaitMs ?? 2000
   });
@@ -83,6 +83,24 @@ test("a stream of new authors cannot keep pushing the answer away", async () => 
   asked[0].onEose("two");
   assert.equal(await done, "banned");
   assert.equal(asked.length, 2);
+});
+
+test("two silent relays out of five do not hold a message past the grace once three have answered, and fewer than three never counts", async () => {
+  const slow = harness({ connected: 5, quorum: 3, waitMs: 1500 });
+  const started = Date.now();
+  const done = slow.gate.barred(member, "message");
+  await tick(200);
+  slow.asked[0].onEvent(event("ban", owner, member));
+  for (const url of ["one", "two", "three"]) slow.asked[0].onEose(url);
+  assert.equal(await done, "banned");
+  assert.ok(Date.now() - started < 1200);
+  assert.equal(slow.gate.unanswered, 0);
+  const starved = harness({ connected: 1, quorum: 3, waitMs: 300 });
+  const lone = starved.gate.barred(other, "message");
+  await tick(200);
+  starved.asked[0].onEose("one");
+  await lone;
+  assert.equal(starved.gate.unanswered, 1);
 });
 
 test("typing from an unchecked or barred person is not shown", async () => {
