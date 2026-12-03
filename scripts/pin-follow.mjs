@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pinnedIn } from "./pin-drift.mjs";
+import { FOLLOW_RECORD, packageDigest } from "./lib/follow-record.mjs";
+import { chooseFollow, snapshot } from "./lib/wireweave-graph.mjs";
 
 const NEW = process.argv[2];
 if (!/^[0-9a-f]{40}$/.test(NEW ?? "")) throw new Error("usage: npm run pin:follow -- <40 hex wireweave commit that live Pages serves>");
@@ -9,6 +11,9 @@ if (!OLD) throw new Error("src/config.ts names no LIVE_WIREWEAVE_PIN");
 if (OLD === NEW) throw new Error("the bridge already pins " + NEW);
 const PREV = /const previousLivePin = "([0-9a-f]{40})"/.exec(readFileSync("scripts/live-alignment.mjs", "utf8"))?.[1];
 if (!PREV) throw new Error("scripts/live-alignment.mjs names no previousLivePin");
+
+if (!readFileSync("package-lock.json", "utf8").includes(OLD)) throw new Error("the installed wireweave is not the old pin; run npm ci --ignore-scripts first");
+const before = snapshot(".");
 
 function edit(file, change) {
   const before = readFileSync(file, "utf8");
@@ -30,4 +35,9 @@ edit("scripts/live-alignment.mjs", function(text) { return text.replace('const l
 edit("scripts/spec-alignment.mjs", function(text) { return text.replace('  "' + OLD + '",' + String.fromCharCode(10), '  "' + NEW + '",' + String.fromCharCode(10) + '  "' + OLD + '",' + String.fromCharCode(10)).split("currentPin=" + OLD).join("currentPin=" + NEW); });
 for (const doc of ["docs/LIVE_PIN_DIFF.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", "docs/SPEC_ALIGNMENT.md"]) edit(doc, function(text) { return text.trimEnd() + String.fromCharCode(10) + paragraph; });
 execFileSync("npm", ["install", "--ignore-scripts", "--save-exact", "github:AnEntrypoint/wireweave#" + NEW], { stdio: "inherit" });
-console.log("PIN_FOLLOW_EDITED old=" + OLD + " new=" + NEW + " files=" + files.join(",") + " next=npm run live:alignment, then window A");
+const after = snapshot(".");
+const decision = chooseFollow(before, after);
+mkdirSync("data", { recursive: true, mode: 0o700 });
+writeFileSync(FOLLOW_RECORD, JSON.stringify({ from: OLD, to: NEW, ...decision, digest: packageDigest(after.files) }), { mode: 0o600 });
+console.log("PIN_FOLLOW_EDITED old=" + OLD + " new=" + NEW + " files=" + files.join(","));
+console.log("PIN_FOLLOW_CHOICE " + decision.choice + (decision.reasons.length ? " because " + decision.reasons.join("; ") : " changed=" + decision.changed.join(",")) + " next=" + (decision.choice === "cheap" ? "commit, then npm run window:pin through the gate, push, no restart" : "npm run live:alignment, then window A"));

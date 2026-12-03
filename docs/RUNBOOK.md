@@ -106,6 +106,10 @@ Rules (AGENTS.md): one live service; never restart inside a witness window; rest
 5. Voice health reads degraded (VOICE_FRAMES_UNPROVEN) after a restart until a human speaks, and persisted voice evidence counts for 30 minutes. That is expected and not a defect.
 6. Rollback: `git checkout <previous good commit>`, `npm ci --ignore-scripts`, `npm run build`, `npm run live:restart`, then return the branch to main.
 
+Restart logs: live:restart keeps the log of the service it stopped as live-service-previous.log beside live-service-current.log, prints LIVE_RESTART_STEPS (the start steps and any Discord rate limit waits), and copies the new log to live-restart-slow-<time>.log when ready took over 15 s.
+
+Slow start of a851b7e (2026-12-03, 36157 ms against about 4.5 s): the ledger shows the startup reconcile taking 28.8 s (snapshots 19:53:22.5, checkpoint 19:53:51.3) against 0.37 s on the next restart. The live service is in read-only inventory mode, so the only wait between those two points is the Discord channel and role read, and src/discord-rest.ts sleeps a 429 retry_after of up to 30 s. It did so silently, and the log of that run was overwritten, so the 429 is inferred and not seen. Each such wait is now logged ("discord rest rate limited, waiting") and counted in zdb_discord_rest_rate_limit_waits_total.
+
 ## 3. Ledger compaction
 
 The ledger (data/bridge-ledger.jsonl) replays at every start. Compaction keeps the newest full record of every room, message, presence, profile, voice, worker, identity, suppression and checkpoint and turns older payloads into stubs that keep their idempotency keys, so replayed events are still recognised as seen.
@@ -258,6 +262,18 @@ Measured on the live data at 21:59Z on 2026-11-29: 14 files, 33.4 MB plain, 6.9 
 When live Pages starts serving a different wireweave commit than LIVE_WIREWEAVE_PIN, two scheduled workflows react (every 4 hours): pin-drift fails and opens an issue, and pin-follow (.github/workflows/pin-follow.yml, scripts/pin-follow-pr.mjs) opens a pull request that does the edits: scripts/pin-follow.mjs moves the pin everywhere it is recorded (package.json, lock file, src/config.ts, the alignment scripts, the tests and the four drift documents), then the job runs npm run build on the branch pin-follow/<short sha>, commits, pushes and opens the pull request with the compare link, the files wireweave changed and the build result. A failed build opens a draft titled "[needs work]" with the output tail; a green one opens a normal pull request. No check runs in CI: run window A on the branch on the bridge host before merging. It never merges. It does not open a second pull request while one is open for the same commit. Hosted CI does not start on pull requests created with the Actions token. After a human merges: npm run backup:run, npm run live:restart (outside a witness window), then npm run window:b.
 
 Dry run: gh workflow run pin-follow.yml -f dry_run=true -f simulate_sha=<any wireweave commit> opens a draft "DRY RUN" pull request on pin-follow-dry-run/<sha> with the label pin-follow-dry-run; close it and delete the branch afterwards (gh pr close <n> --delete-branch).
+
+### How a follow is chosen (added 2026-12-03)
+
+npm run pin:follow -- <sha> compares the installed old pin with the new one and prints PIN_FOLLOW_CHOICE, recording it in data/pin-follow.json. The bridge's graph is every wireweave file reachable from the imports in src: static and literal dynamic imports, re-exports and new URL(..., import.meta.url) files. A named import from the index.js barrel counts only the module that defines the name. The follow is full when any changed file is in the old or new graph, when index.js changes or drops an existing statement, when package.json changes dependencies or an existing export, when the lock file changes another package, or when the graph holds a dynamic import it cannot follow. Otherwise it is cheap.
+
+Cheap: commit the follow, then through the gate, npm run window:pin && git push origin HEAD:main, and no restart. window:pin refuses unless the record says cheap, the push changes only the files a follow edits (src/config.ts and package.json only in the pin string), and the installed package is the one judged; it runs typecheck, build, graph:check, the whole unit suite, live:alignment, spec:alignment, secret:scan, pin:drift and reads the live /health. The running service keeps reporting the old pin in /health until its next restart; the files it loaded are the same in both.
+
+Full: window A, push, backup, restart and window B as before.
+
+npm run graph:check (offline window) loads the built bridge with a resolve hook and fails if wireweave loads a file the graph lacks, or the built bridge imports a wireweave specifier src does not show.
+
+Expect few cheap follows: createWireweave loads most of the library (91 files of 159 in the repository at 5067e43). Replaying the eight pin moves from bc78bd6 to 5067e43, one was cheap (372e212 to 55918ea).
 
 ### What hosted CI may check
 
