@@ -14,7 +14,7 @@ const channelId = "805320534370943016";
 
 export function assertAttribution(row, username, marker) {
   assert.ok(String(row.text).includes(marker), "marker not shown in the live Zellous channel");
-  assert.ok(String(row.text).includes(username), "Zellous row does not show the Discord username " + username);
+  assert.ok(String(row.text).includes(username), "Zellous row does not show the Discord username " + username + "; row=" + JSON.stringify({ text: String(row.text).slice(0, 160), author: String(row.author).slice(0, 80) }));
   assert.ok(!/\bbridge\b/i.test(String(row.author)) || String(row.author).includes(username), "Zellous row shows a generic bridge author");
 }
 
