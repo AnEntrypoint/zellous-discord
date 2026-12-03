@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const nl = String.fromCharCode(10);
-const livePin = "39c8414a97eed40681a933b02aa7e14dc42e23d6";
-const previousLivePin = "f01407befd317232463b0b310e8a826c76230d53";
+const livePin = "7afb1353b4280d2b89668bdec36080a5b28a029d";
+const previousLivePin = "39c8414a97eed40681a933b02aa7e14dc42e23d6";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
-const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com"];
+const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com", "wss://relay.nostrcheck.me"];
 const pagesIndex = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
 const pagesBridge = "https://anentrypoint.github.io/zellous/js/wireweave-bridge.js";
 const changedFiles = ["src/hub-liveness.js","src/lane-analyser.js","src/lane-host.js","src/lane-worker.js","src/modules/voice-thread.js","src/servers.js","src/unread.js","src/vad/clip-filter.js","src/vad/detector.js","src/vad/index.js","src/vad/rnnoise-loader.js","src/vad/stream-tap.js","src/voice-thread-audio.js","src/voice.js"];
@@ -30,12 +30,19 @@ function extractPin(indexText) {
 }
 
 function extractRelays(bridgeText) {
-  const key = "state.nostrRelays || [";
-  const start = bridgeText.indexOf(key) + key.length;
-  const end = bridgeText.indexOf("]", start);
+  const own = "state.nostrRelays || [";
+  const deferred = "state.nostrRelays ? { relays: state.nostrRelays }";
+  if (bridgeText.indexOf(own) >= 0) return relayList(bridgeText, own);
+  assert(bridgeText.indexOf(deferred) >= 0, "live Pages relay default mismatch: the page no longer says where its relays come from");
+  return relayList(readFileSync("node_modules/wireweave/src/relay-pool.js", "utf8"), "const DEFAULT_RELAYS = [");
+}
+
+function relayList(text, key) {
+  const start = text.indexOf(key) + key.length;
+  const end = text.indexOf("]", start);
   const quote = String.fromCharCode(34);
   const apostrophe = String.fromCharCode(39);
-  return bridgeText.slice(start, end).split(",").map(function(part) { return part.trim().split(quote).join("").split(apostrophe).join(""); }).filter(Boolean);
+  return text.slice(start, end).split(",").map(function(part) { return part.trim().split(quote).join("").split(apostrophe).join(""); }).filter(Boolean);
 }
 
 function trackedFiles() {
@@ -152,6 +159,8 @@ function selfTest() {
   const quotedRelays = liveRelays.map(function(relay) { return String.fromCharCode(34) + relay + String.fromCharCode(34); }).join(",");
   const bridge = "state.nostrRelays || [" + quotedRelays + "]";
   expectThrow(function() { assertLiveArtifacts("wireweave@" + previousLivePin, bridge); }, "stale live Pages pin");
+  expectThrow(function() { extractRelays("state.relaysSomewhereElse"); }, "a page that does not say where its relays come from");
+  assert(JSON.stringify(extractRelays("...(state.nostrRelays ? { relays: state.nostrRelays } : {})")) === JSON.stringify(liveRelays), "library relay default mismatch");
   console.log("LIVE_ALIGNMENT_SELF_TEST_PASS");
 }
 

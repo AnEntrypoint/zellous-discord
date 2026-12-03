@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { LogLevel } from "./logger.js";
 import { parseMentionMap } from "./live/render.js";
 
-export const LIVE_WIREWEAVE_PIN = "39c8414a97eed40681a933b02aa7e14dc42e23d6";
+export const LIVE_WIREWEAVE_PIN = "7afb1353b4280d2b89668bdec36080a5b28a029d";
 export const DEVELOPMENT_WIREWEAVE_PIN = "4508d66ff4cd3fde31959cc8b998810f367be321";
 export const LIVE_PAGES_URL = "https://anentrypoint.github.io/zellous/";
 export const OWNER_NPUB = "npub1nz90wez9p4cj3csw35csqnhmw9lazz4l6709wgjyvkrrmq2xsugsx4cz42";
@@ -14,7 +14,8 @@ export const CLIENT_DEFAULT_RELAYS = [
   "wss://relay.snort.social",
   "wss://relay.nostr.net",
   "wss://nostr.sathoarder.com",
-  "wss://purplerelay.com"
+  "wss://purplerelay.com",
+  "wss://relay.nostrcheck.me"
 ];
 export const BRIDGE_RELAYS = [
   "wss://relay.primal.net",
