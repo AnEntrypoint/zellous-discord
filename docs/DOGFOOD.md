@@ -49,7 +49,7 @@ Times in pass 6: Discord to Zellous 0.3 to 1.3 s; Zellous to Discord 0.2 to 1.0 
 Found 2026-12-03 after pass 10: the app now trusts a deletion of a Zellous message from an admin; the bridge removes the Discord copy only for a deletion by the author or the owner. Moderator-set nicknames are not applied to names shown in Discord.
 
 
-Pass 6 found nothing above minor in any step it can drive. Above minor (2026-12-03): the Zellous web app shows some deleted messages again, see item 4a under Minor; it needs a change in wireweave. The old witness posts were removed with the owner's approval on 2026-12-02; npm run test-posts:cleanup lists any new ones.
+Pass 6 found nothing above minor in any step it can drive. The old witness posts were removed with the owner's approval on 2026-12-02; npm run test-posts:cleanup lists any new ones.
 
 Minor, for the Zellous web app: a new visitor following the join link gets the first-run dialog and the join dialog stacked on each other.
 
@@ -62,7 +62,7 @@ Held, waiting on the owner, and therefore not tested:
 Minor:
 
 4. Zellous web app: the join dialog keeps "Run by npub1nz9...cz42" because it writes that line once, before the owner profile arrives (docs/js/legacy/servers-join.js, showJoinPreview). The name resolves at about 1.5 s.
-4a. Zellous web app (wireweave src/chat.js, loadHistory): deleted messages stay visible when any relay still serves the original. It asks each relay for the newest 300 deletions from anyone in 7 days (65 to 297 minutes of network traffic on 2026-12-02), not for deletions of the messages on screen; loadOlder asks for none; and only the first e tag of a deletion is applied (21 of 289 would match even with every response fresh).
+4a. Fixed in wireweave pin b456421, checked 2026-12-03 06:30Z to 06:41Z on the live site in headless Chromium with publishing blocked in the page: of 127 removed posts that relay.nostr.net still serves, the browser received 83 in the loaded history of #warez-and-wonders and #inference and showed none, including posts whose deletions are outside the newest 300 deletions of every relay. Control with the deletion lookups suppressed in the same page: 69 of them appeared. The load reached them without pressing Load older messages, so that button was not exercised. Earlier fault: the app asked for the newest deletions from anyone instead of deletions of the messages on screen.
 5. relay.snort.social does not serve the owner profile.
 6. Replay after a restart is bounded: 15 minutes of missed messages, the newest 100 messages per channel for edits, deletes and reactions, 20 deletes and 40 reaction changes.
 7. Typing from Zellous shows as the bridge bot typing; Discord does not let a bot type under another name.
