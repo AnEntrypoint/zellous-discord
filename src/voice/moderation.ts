@@ -1,0 +1,124 @@
+import type { Event, Filter } from "nostr-tools";
+
+export const MODERATION_KIND = 30078;
+export const KICK_HOLD_S = 10;
+export const MODERATION_WAIT_MS = 1500;
+const NAMESPACES = ["vmod", "kick", "ban", "unban", "timeout"] as const;
+
+type Namespace = (typeof NAMESPACES)[number] | "move";
+
+export type MayModerate = (author: string, target: string) => boolean;
+export type BlockReason = "checking" | "banned" | "timed-out" | "disconnected" | "moved" | "server-muted" | "server-deafened";
+export type AimedAction = "server-mute" | "server-deafen" | "move" | "disconnect" | "ban" | "timeout";
+
+interface Decision {
+  author: string;
+  at: number;
+  mute: boolean;
+  deaf: boolean;
+  moveTo: string;
+  expiry: number;
+}
+
+export function moderationFilters(serverId: string, signers: string[], targets: string[]): Filter[] {
+  const d = targets.flatMap((target) => NAMESPACES.map((ns) => (ns === "kick" ? "zellous-kick:" + target : "zellous-" + ns + ":" + serverId + ":" + target)));
+  return [{ kinds: [MODERATION_KIND], authors: [...new Set(signers)].sort(), "#d": d.sort() }];
+}
+
+export class VoiceModeration {
+  private readonly records = new Map<string, Map<string, Decision>>();
+  private readonly since = new Map<string, number>();
+  private readonly removals = new Map<string, { at: number; reason: "disconnected" | "moved" }>();
+
+  constructor(private readonly serverId: string, private readonly mayModerate: MayModerate, private readonly now: () => number = Date.now) {}
+
+  private store(ns: Namespace, target: string, record: Decision): boolean {
+    const key = ns + "|" + target;
+    const byAuthor = this.records.get(key) ?? new Map<string, Decision>();
+    const previous = byAuthor.get(record.author);
+    if (previous && previous.at >= record.at) return false;
+    byAuthor.set(record.author, record);
+    this.records.set(key, byAuthor);
+    return true;
+  }
+
+  ingest(event: Pick<Event, "kind" | "pubkey" | "created_at" | "tags" | "content">): boolean {
+    if (event.kind !== MODERATION_KIND) return false;
+    const d = String(event.tags.find((tag) => tag[0] === "d")?.[1] ?? "");
+    const scope = event.tags.find((tag) => tag[0] === "s")?.[1];
+    let ns: Namespace | null = null;
+    let target = "";
+    for (const name of NAMESPACES) {
+      const prefix = name === "kick" ? "zellous-kick:" : "zellous-" + name + ":" + this.serverId + ":";
+      if (d.startsWith(prefix)) { ns = name; target = d.slice(prefix.length); }
+    }
+    if (!ns || !target) return false;
+    if (ns === "kick" && scope !== this.serverId && !(scope === undefined && event.pubkey === this.serverId.split(":")[0])) return false;
+    let body: { mute?: unknown; deaf?: unknown; moveTo?: unknown; moveAt?: unknown; expiry?: unknown } = {};
+    if (ns === "vmod" || ns === "timeout") {
+      try { body = JSON.parse(event.content) as typeof body; } catch { return false; }
+    }
+    const record: Decision = { author: event.pubkey, at: event.created_at, mute: body.mute === true, deaf: body.deaf === true, moveTo: typeof body.moveTo === "string" ? body.moveTo.slice(0, 200) : "", expiry: typeof body.expiry === "number" ? body.expiry : 0 };
+    const changed = this.store(ns, target, record);
+    if (ns === "vmod" && record.moveTo && typeof body.moveAt === "number") this.store("move", target, { ...record, at: body.moveAt });
+    return changed;
+  }
+
+  private latest(ns: Namespace, target: string): Decision | null {
+    let found: Decision | null = null;
+    for (const record of this.records.get(ns + "|" + target)?.values() ?? []) if ((!found || record.at > found.at) && this.mayModerate(record.author, target)) found = record;
+    return found;
+  }
+
+  forgetPresence(): void {
+    this.since.clear();
+    this.removals.clear();
+  }
+
+  presence(pubkey: string, action: string, at: number): void {
+    if (action === "leave") { this.since.delete(pubkey); this.removals.delete(pubkey); return; }
+    if (action === "join" || !this.since.has(pubkey)) this.since.set(pubkey, at);
+  }
+
+  private removal(target: string, channel: string): "disconnected" | "moved" | null {
+    const since = this.since.get(target) ?? Math.floor(this.now() / 1000) - KICK_HOLD_S;
+    const kick = this.latest("kick", target);
+    const move = this.latest("move", target);
+    if (kick && kick.at >= since) this.removals.set(target, { at: kick.at, reason: "disconnected" });
+    if (move && move.moveTo !== channel && move.at >= since) this.removals.set(target, { at: move.at, reason: "moved" });
+    const held = this.removals.get(target);
+    if (!held) return null;
+    if (held.at < since) { this.removals.delete(target); return null; }
+    return held.reason;
+  }
+
+  private barred(target: string, channel: string): BlockReason | null {
+    const ban = this.latest("ban", target);
+    if (ban && ban.at >= (this.latest("unban", target)?.at ?? 0)) return "banned";
+    const timeout = this.latest("timeout", target);
+    if (timeout && timeout.expiry > Math.floor(this.now() / 1000)) return "timed-out";
+    return this.removal(target, channel);
+  }
+
+  speakerBlock(target: string, channel: string): BlockReason | null {
+    return this.barred(target, channel) ?? (this.latest("vmod", target)?.mute ? "server-muted" : null);
+  }
+
+  listenerBlock(target: string, channel: string): BlockReason | null {
+    return this.barred(target, channel) ?? (this.latest("vmod", target)?.deaf ? "server-deafened" : null);
+  }
+
+  removedFrom(target: string, channel: string): BlockReason | null {
+    return this.barred(target, channel);
+  }
+
+  aimedAt(target: string): AimedAction[] {
+    const out: AimedAction[] = [];
+    const vmod = this.latest("vmod", target);
+    if (vmod?.mute) out.push("server-mute");
+    if (vmod?.deaf) out.push("server-deafen");
+    if (this.latest("move", target)) out.push("move");
+    if (this.latest("kick", target)) out.push("disconnect");
+    return out;
+  }
+}

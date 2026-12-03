@@ -49,7 +49,7 @@ import { RadioCommand } from "./radio/command.js";
 import { chimePcm, VoiceFeedback } from "./voice/feedback.js";
 import { Welcome, WELCOME_HEADING, welcomeText } from "./live/welcome.js";
 import { zellousJoinLink } from "./live/join.js";
-import { channelRoot } from "./live/source.js";
+import { channelRoot, discordMessageKey } from "./live/source.js";
 import { TypingRelay } from "./live/typing.js";
 import { emptyVoiceProof, voiceReadiness } from "./voice/readiness.js";
 import type { BridgeAdapter } from "./types.js";
@@ -393,6 +393,13 @@ export class BridgeService {
     const guests = this.guests;
     this.discord.voiceStateHandler = guestVoiceHandler(guests, (userId, hint) => profileFromParts(config.discordGuildId, userId, hint));
     this.voice.setSpeakingListener((userId, speaking) => guests.setSpeaking(userId, speaking));
+    const bridged = new Map<string, string>();
+    const textIdentity = (userId: string): string => {
+      const known = bridged.get(userId) ?? publicKeyHex(discordMessageKey(config, userId));
+      bridged.set(userId, known);
+      return known;
+    };
+    this.voice.setGuestAliases((channelName) => guests.guestsIn(zellousVoiceRoomId(serverId, channelName)).map((guest) => ({ id: guest.id, targets: ["guest:" + guest.id, guest.id, textIdentity(guest.id)] })));
     this.guestsState = "on";
     const discord = this.discord;
     const reconcile = (): void => {
@@ -441,7 +448,7 @@ export class BridgeService {
         for (const room of bridgedVoiceRooms(mapping.allRooms())) {
           const here = view.room === room.name;
           const limits = this.limits(here ? view : { ...view, room: null, hub: "idle", otherHubAudio: null, policy: null, forwarding: null });
-          if (limits) this.roomLimits?.offer(zellousVoiceRoomId(serverId, room.name), roomLimits(limits, room.discordId));
+          if (limits) this.roomLimits?.offer(zellousVoiceRoomId(serverId, room.name), roomLimits(limits, room.discordId, here ? this.voice.moderation() : null));
         }
       } catch (error) { this.logger?.warn("room limits tick failed", { message: error instanceof Error ? error.message : String(error) }); }
     }, 20000);
@@ -534,6 +541,7 @@ export class BridgeService {
       audioSettings: this.audio ? { ...this.audio.health(), roomPolicy: this.quality ? this.quality.health() : null } : null,
       limits: this.limits(),
       roomLimits: this.roomLimits ? { published: this.roomLimits.published, failures: this.roomLimits.failures } : null,
+      voiceModeration: this.voice ? this.voice.moderation() : null,
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,

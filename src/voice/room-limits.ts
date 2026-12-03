@@ -1,5 +1,7 @@
 import { finalizeEvent, type Event } from "nostr-tools/pure";
 import { OPUS_MAX_KBPS, OPUS_MIN_KBPS } from "./limits.js";
+import type { ModerationView } from "./moderation-gate.js";
+import { moderationLimits } from "./moderation-limits.js";
 
 export const ROOM_LIMITS_PREFIX = "zellous-voice-bridge-limits:";
 export const ROOM_LIMITS_KIND = 30078;
@@ -7,7 +9,7 @@ export const ROOM_LIMITS_REFRESH_MS = 600000;
 
 type Section = Record<string, unknown>;
 
-export function roomLimits(limits: Record<string, unknown>, discordChannelId: string): Section {
+export function roomLimits(limits: Record<string, unknown>, discordChannelId: string, moderation: Pick<ModerationView, "aimedAtGuests"> | null = null): Section {
   const discord = limits.discord as Section;
   const zellous = limits.zellousRoom as Section;
   const audio = zellous.audio as Section | null;
@@ -15,6 +17,7 @@ export function roomLimits(limits: Record<string, unknown>, discordChannelId: st
   const bridgeIsHub = zellous.hub === "bridge" || zellous.hub === "idle";
   return {
     v: 1,
+    moderation: moderationLimits(bridgeIsHub, moderation),
     opus: { minKbps: OPUS_MIN_KBPS, maxKbps: OPUS_MAX_KBPS },
     discord: {
       guildMaxKbps: discord.guildMaxBitrateKbps,
