@@ -113,6 +113,7 @@
     "moderation:witness": "node scripts/moderation-witness.mjs",
     "text-moderation:witness": "node scripts/text-moderation-witness.mjs",
     "presence-moderation:witness": "node scripts/presence-moderation-witness.mjs",
+    "moderator-nick:witness": "node scripts/moderator-nick-witness.mjs",
     "test-posts:cleanup": "npm run build && node scripts/test-posts-cleanup.mjs",
     "thread:witness": "node scripts/thread-witness.mjs",
     "dogfood": "node scripts/dogfood.mjs",

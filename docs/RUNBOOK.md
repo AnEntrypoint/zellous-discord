@@ -210,7 +210,7 @@ Fifth relay added 2026-12-03 at the owner's request: wss://purplerelay.com. Boun
 | relay.nostr.wirednet.jp | refuses ephemeral typing, read back 0 of 7 |
 | nos.lol, nostr.mom, relay.damus.io, nostr-pub.wellorder.net, relay.mostr.pub, relay.nostr.bg, nostr21.com | no usable connection from this host |
 
-The probe saw no rate limit on purplerelay at these volumes; its limit under heavier load is not known. It is one short observation, not a track record. The zellous client defaults include it since wireweave pin b456421 (2026-12-03).
+The probe saw no rate limit on purplerelay at these volumes; its limit under heavier load is not known. It is one short observation, not a track record. The zellous client defaults include it since wireweave pin b456421 (2026-12-03). **Found 2026-12-03 06:46Z: it refuses publishes with "rate-limited: at most 2000 events per day, try again tomorrow".** The probe did not reveal this cap. The bridge sent 48 publishes in 195 s after a restart (about 21,000 a day if that rate held), so the cap is reached within hours and the bridge then backs off from this relay; it is not a dependable fifth relay for the bridge. With relay.nostr.net also blocking, three of five were usable at 07:14Z (quorum three, alert firing, issue 25).
 
 Quorum 3 of 5 survives the loss of any two relays. Replacing a relay: probe it (the probe is scratch tooling: connect, publish the three kinds with a throwaway key, read back, delete), edit BRIDGE_RELAYS and .env.example together, `npm run window:offline`, `npm run discover:publish` to republish the owner events to the new set, `npm run discover:query`, restart, and tell the zellous peer the new list.
 
@@ -472,7 +472,9 @@ Witness: npm run av:witness, also part of window A (isolated local relay, two to
 
 The Zellous app enforces moderation in each client. The bridge now enforces it too, so an app that ignores it is not heard on Discord.
 
-Who may moderate is decided by the pinned client's own rule (wireweave bans._mayModerate with the signed zellous-roles event). Since pin dfc2074: the server owner against anyone else; an admin against anyone who is not an admin or the owner; a moderator against ordinary members, for server mute, deafen, move, disconnect and timeout but not ban or unban. The client's server kick (zellous-srvkick, which also sends a disconnect) is honoured only through that disconnect, since a kicked member may join again; moderator-set nicknames are not applied to names shown in Discord.
+Who may moderate is decided by the pinned client's own rule (wireweave bans._mayModerate with the signed zellous-roles event). Since pin dfc2074: the server owner against anyone else; an admin against anyone who is not an admin or the owner; a moderator against ordinary members, for server mute, deafen, move, disconnect and timeout but not ban or unban. The client's server kick (zellous-srvkick, which also sends a disconnect) is honoured only through that disconnect, since a kicked member may join again; moderator-set nicknames are applied to names shown in Discord (below).
+
+**Moderator nicknames (added 2026-12-03).** A nickname set by the owner, an admin or a moderator (zellous-modnick, by the client's rule) is the author name in Discord, also for someone with no profile. The later of it and the person's own server nickname wins; clearing it returns the profile name. The bridge watches these live on its dedicated moderation connections (src/live/moderator-nicks.ts); the person's own nickname change can still take up to ten minutes to be noticed. Messages already in Discord keep the name they were sent with. Witness: npm run moderator-nick:witness (local relay).
 
 | Aimed at a Zellous user | What the bridge does |
 | --- | --- |

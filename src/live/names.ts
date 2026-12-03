@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { verifyEvent, type Event, type Filter } from "nostr-tools";
 import { dtag } from "../nostr.js";
 import { liveClientAuthor } from "./source.js";
+import type { NickOverrides } from "./moderator-nicks.js";
 
 export interface NamePool {
   relays?: Map<string, { ws?: { readyState: number } | null }>;
@@ -16,6 +17,7 @@ export interface NameOptions {
   retryDelayMs?: number;
   direct?: (filters: Filter[], onEvent?: (event: Event) => void) => Promise<Event[]>;
   memoryPath?: string;
+  overrides?: NickOverrides;
   report?: (outcome: NameMiss, pubkey: string) => void;
   waitMs?: number;
   refreshMs?: number;
@@ -154,6 +156,8 @@ export class ZellousNames {
 
   peek(pubkey: string): string | null {
     const known = this.entries.get(pubkey) ?? this.memory.get(pubkey);
+    const set = this.options.overrides?.get(pubkey);
+    if (set && set.at >= (known?.nick?.at ?? 0)) return cleanName(set.value) || (known ? nameOf({ nick: null, profile: known.profile }) : "") || null;
     return (known && nameOf(known)) || null;
   }
 
@@ -172,7 +176,7 @@ export class ZellousNames {
     if (!fallback) return "";
     try {
       const entry = this.ensure(pubkey);
-      const limit = nameOf(entry) || this.missed.has(pubkey) ? this.repeatWaitMs : this.firstWaitMs;
+      await this.options.overrides?.ready();      const limit = nameOf(entry) || this.missed.has(pubkey) ? this.repeatWaitMs : this.firstWaitMs;
       let timer: NodeJS.Timeout | null = null;
       await Promise.race([entry.settled, new Promise<void>((resolve) => { timer = setTimeout(resolve, limit); })]).finally(() => { if (timer) clearTimeout(timer); });
     } catch {

@@ -28,6 +28,7 @@ import { MessageLinks } from "../live/links.js";
 import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
 import { TextModeration, type TextModerationPorts } from "../live/text-moderation.js";
+import { ModeratorNicks } from "../live/moderator-nicks.js";
 import { staffOf } from "../voice/moderation.js";
 
 export class NostrAdapter implements BridgeAdapter {
@@ -38,6 +39,7 @@ export class NostrAdapter implements BridgeAdapter {
   readonly writer: ZellousWriter;
   readonly textModeration: TextModeration;
   private readonly presenceModeration: TextModeration;
+  private readonly moderatorNicks: ModeratorNicks;
   private admission: VoiceAdmission | null = null;
   private readonly nameRelays: DedicatedNamePool;
   private readonly moderationRelays: DedicatedNamePool;
@@ -55,6 +57,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.secondLookup = createSecondLookup(config.nostrRelays);
     this.moderationRelays = createNameRelays(config.nostrRelays);
     this.names = new ZellousNames(namePool, serverId, {
+      overrides: { ready: () => this.moderatorNicks.ready(), get: (pubkey) => this.moderatorNicks.get(pubkey) },
       memoryPath: join(config.bridgeStateDir, "zellous-names.json"),
       direct: (filters, onEvent) => this.secondLookup.query(filters, onEvent),
       report: (outcome, pubkey) => {
@@ -82,7 +85,9 @@ export class NostrAdapter implements BridgeAdapter {
     } satisfies TextModerationPorts;
     this.textModeration = new TextModeration(moderationPorts);
     this.presenceModeration = new TextModeration({ ...moderationPorts, subscription: "zdb-presence-moderation", everyAction: true });
-    wire.roles.addEventListener("updated", () => { this.textModeration.refresh(); this.presenceModeration.refresh(); });
+    this.moderatorNicks = new ModeratorNicks({ ...moderationPorts });
+    this.moderatorNicks.refresh();
+    wire.roles.addEventListener("updated", () => { this.textModeration.refresh(); this.presenceModeration.refresh(); this.moderatorNicks.refresh(); });
   }
 
   metrics: Metrics = new Metrics();
@@ -277,6 +282,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.names.close();
     this.textModeration.close();
     this.presenceModeration.close();
+    this.moderatorNicks.close();
     this.secondLookup.close();
     this.nameRelays.disconnect();
     this.moderationRelays.disconnect();

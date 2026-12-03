@@ -46,7 +46,7 @@ Times in pass 6: Discord to Zellous 0.3 to 1.3 s; Zellous to Discord 0.2 to 1.0 
 
 ## What remains, ranked
 
-Found 2026-12-03 after pass 10: the app now trusts a deletion of a Zellous message from an admin; the bridge removes the Discord copy only for a deletion by the author or the owner. Moderator-set nicknames are not applied to names shown in Discord.
+Found 2026-12-03 after pass 10: the app now trusts a deletion of a Zellous message from an admin; the bridge removes the Discord copy only for a deletion by the author or the owner.
 
 
 Pass 6 found nothing above minor in any step it can drive. The old witness posts were removed with the owner's approval on 2026-12-02; npm run test-posts:cleanup lists any new ones.
