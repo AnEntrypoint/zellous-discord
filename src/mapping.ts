@@ -72,6 +72,24 @@ export class MappingStore {
     return messageId ? this.ledger.getState().messages.get(messageId) : undefined;
   }
 
+  private gate: ((discordId: string) => boolean) | null = null;
+
+  restrictTo(gate: (discordId: string) => boolean): void {
+    this.gate = gate;
+  }
+
+  carries(discordId: string): boolean {
+    return this.gate ? this.gate(discordId) : true;
+  }
+
+  carriedRooms(): RoomRecord[] {
+    return this.allRooms().filter((room) => !room.discordId || this.carries(String(room.discordId)));
+  }
+
+  carriedByDiscordId(id: string): RoomRecord | undefined {
+    return this.carries(id) ? this.getRoomByDiscordId(id) : undefined;
+  }
+
   allRooms(): RoomRecord[] {
     return Array.from(this.ledger.getState().rooms.values());
   }
