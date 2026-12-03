@@ -28,7 +28,21 @@ export function refusals(matches, approved = new Set()) {
   return out;
 }
 
+export function listedTargets(events, listed) {
+  const found = events.filter((event) => listed.has(event.id));
+  const missing = [...listed].filter((id) => !found.some((event) => event.id === id));
+  if (missing.length) throw new Error("listed ids not found in the test channels: " + missing.map((id) => id.slice(0, 12)).join(","));
+  const unmarked = found.filter((event) => !LOOSE.test(event.content));
+  if (unmarked.length) throw new Error("listed ids carry no test marker at all: " + unmarked.map((event) => event.id.slice(0, 12)).join(","));
+  return found;
+}
+
 if (process.argv.includes("--self-test")) {
+  const old = { id: "a", content: "zdb-dump-1795980260522" };
+  const human = { id: "b", content: "hello" };
+  assert.deepEqual(listedTargets([old, human], new Set(["a"])), [old]);
+  assert.throws(() => listedTargets([old, human], new Set(["a", "b"])), /no test marker/);
+  assert.throws(() => listedTargets([old], new Set(["a", "c"])), /not found/);
   for (const yes of ["zdbtest-13964103 reply", "[npub1hw0...xjrx] zdb-name-profile-name-4b2a11cd", "zdb-ui-warez-d0995ba4-2307-4aff", "https://cdn.discordapp.com/attachments/1/2/zdbtest-aedf0a81.png?ex=1"]) assert.ok(isTestPost(yes), yes);
   for (const no of ["hello", "the zdb bridge is great", "what does zdb-attr mean", "https://cdn.discordapp.com/attachments/1/2/cat.png", "I saw zdbtest-13964103 earlier", "look: zdb-attr-9d0aa1b2", "zdbtest-13964103x"]) assert.ok(!isTestPost(no), no);
   assert.ok(isTestMessage({ content: "", attachments: [{ filename: "zdbtest-aedf0a81.png" }] }) && !isTestMessage({ content: "my cat", attachments: [{ filename: "zdbtest-aedf0a81.png" }] }));
@@ -47,6 +61,9 @@ const apply = process.argv.includes("--apply");
 const approvedAt = process.argv.indexOf("--approved");
 const approved = new Set(approvedAt > 0 ? JSON.parse(readFileSync(process.argv[approvedAt + 1], "utf8")).ids : []);
 assert.ok([...approved].every((id) => /^[0-9a-f]{64}$/.test(id)), "approvals are exact event ids");
+const idsAt = process.argv.indexOf("--ids");
+const listed = new Set(idsAt > 0 ? JSON.parse(readFileSync(process.argv[idsAt + 1], "utf8")).ids : []);
+assert.ok([...listed].every((id) => /^[0-9a-f]{64}$/.test(id)), "listed targets are exact event ids");
 const verify = process.argv.includes("--verify");
 const { SimplePool, verifyEvent } = await import("nostr-tools");
 const { finalizeEvent, getPublicKey } = await import("nostr-tools/pure");
@@ -115,9 +132,9 @@ for (const channel of CHANNELS) {
   }
 }
 const removedBefore = await removalsOf(zellousAll);
-const testEvents = zellousAll.filter((event) => isTestPost(event.content));
+const testEvents = listed.size ? listedTargets(zellousAll, listed) : zellousAll.filter((event) => isTestPost(event.content));
 const zellous = testEvents.filter((event) => !removedBefore.has(event.id));
-const discord = discordAll.filter((message) => isTestMessage(message));
+const discord = listed.size ? [] : discordAll.filter((message) => isTestMessage(message));
 
 const classes = new Map();
 async function classify(pubkey) {
@@ -135,7 +152,7 @@ async function classify(pubkey) {
 }
 
 const matches = [];
-for (const event of zellous) matches.push({ side: "zellous", id: event.id, marked: isTestPost(event.content), author: await classify(event.pubkey), pubkey: event.pubkey, content: event.content, channelName: event.channelName });
+for (const event of zellous) matches.push({ side: "zellous", id: event.id, marked: isTestPost(event.content) || listed.has(event.id), author: await classify(event.pubkey), pubkey: event.pubkey, content: event.content, channelName: event.channelName });
 for (const message of discord) {
   let author = "human member";
   if (message.webhook_id) author = ourHooks.has(message.webhook_id) ? "bridge-webhook" : "someone else's webhook";
