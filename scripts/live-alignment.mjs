@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process";
 import { extractPin, fetchText, PAGES_INDEX, runStartPin } from "./lib/live-pin.mjs";
 
 const nl = String.fromCharCode(10);
-const livePin = "372e2120a1350c17d51895af45aaee5cbffb465d";
-const previousLivePin = "e45a83852ac6dd0ed2dd6ac50cbcf5dc8612b2eb";
+const livePin = "55918ea0a13db5266bba02bad394360c7f3df2fa";
+const previousLivePin = "372e2120a1350c17d51895af45aaee5cbffb465d";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
 const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com", "wss://relay.nostrcheck.me"];
 const SETTLE_MS = 90000;
