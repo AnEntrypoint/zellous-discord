@@ -20,6 +20,7 @@ export interface StaffDeletionPorts {
 interface Parked {
   pubkey: string;
   channelId: string;
+  authorPubkey: string;
   act: () => void;
 }
 
@@ -46,19 +47,19 @@ export class StaffDeletions {
     this.reads.start();
   }
 
-  may(pubkey: string, channelId: string): boolean {
-    return this.reads.state() === "full" && this.store.decide(this.ports.serverId, pubkey, MANAGE_MESSAGES, { channel: "room-" + channelId }).allow;
+  may(pubkey: string, channelId: string, authorPubkey: string): boolean {
+    return this.reads.state() === "full" && this.store.decide(this.ports.serverId, pubkey, MANAGE_MESSAGES, { channel: "room-" + channelId, target: authorPubkey }).allow;
   }
 
-  deletion(key: string, pubkey: string, channelId: string, act: () => void): void {
-    if (this.may(pubkey, channelId)) {
+  deletion(key: string, pubkey: string, channelId: string, authorPubkey: string, act: () => void): void {
+    if (this.may(pubkey, channelId, authorPubkey)) {
       this.parked.delete(key);
       this.honoured += 1;
       act();
       return;
     }
     if (!this.parked.has(key)) this.refused += 1;
-    this.parked.set(key, { pubkey, channelId, act });
+    this.parked.set(key, { pubkey, channelId, authorPubkey, act });
     if (this.parked.size > MAX_PARKED) this.parked.delete(this.parked.keys().next().value as string);
   }
 
@@ -79,6 +80,6 @@ export class StaffDeletions {
   }
 
   private judgeParked(): void {
-    for (const [key, item] of [...this.parked]) if (this.may(item.pubkey, item.channelId)) this.deletion(key, item.pubkey, item.channelId, item.act);
+    for (const [key, item] of [...this.parked]) if (this.may(item.pubkey, item.channelId, item.authorPubkey)) this.deletion(key, item.pubkey, item.channelId, item.authorPubkey, item.act);
   }
 }
