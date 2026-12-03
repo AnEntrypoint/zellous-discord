@@ -1,3 +1,5 @@
+import { BRIDGE_RELAY_FLOOR } from "./config.js";
+
 export interface GatewayState {
   ready: boolean;
   status: number;
@@ -28,8 +30,8 @@ export function connectivityFeatures(gateway: GatewayState | null, relays: Relay
   return features;
 }
 
-export function relaysAtFloor(relays: RelayState): boolean {
-  return relays.configured.length > relays.quorum && relays.connected.length === relays.quorum;
+export function relaysBelowFloor(relays: RelayState, floor: number = BRIDGE_RELAY_FLOOR): boolean {
+  return relays.configured.length >= floor && relays.connected.length < floor;
 }
 
 export function relayStateFrom(configured: string[], active: string[], readyState: (url: string) => number | undefined, quorum: number, refusing: string[] = []): RelayState {

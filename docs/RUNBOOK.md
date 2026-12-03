@@ -80,7 +80,7 @@ The service evaluates rules every 30 seconds over the last 15 minutes of its own
 |---|---|
 | log_errors | an error line was logged in the last 5 minutes |
 | discord_gateway_down | the Discord gateway has been recovering or down for a full minute |
-| relays_at_floor | exactly as many relays as the quorum (3) are usable for a full minute: no spare is left (warn) |
+| relays_at_floor | fewer than four relays (BRIDGE_RELAY_FLOOR) are usable for a full minute; with five configured one loss is silent, two raise it (warn) |
 | relays_below_quorum | fewer relays are connected than the quorum (3) for a full minute |
 | backup_stale (warn) | no successful backup in 36 hours, none recorded, or the last run failed |
 | relay_publish_failed | a publish failed on every relay in the last 10 minutes |
@@ -176,7 +176,7 @@ The tag names are defined by wireweave, not by this repository: commit 9608f42 (
 
 ## 7. Relay set
 
-One list in src/config.ts, BRIDGE_RELAYS, is the bridge relay set: the sync adapters, the voice bridge, the Discover publisher (publishOwnerBundle), the witnesses and the relay checks all read config.nostrRelays, which defaults to it (override with ZELLOUS_RELAYS). BRIDGE_RELAY_QUORUM is 3: every owner-signed event (kind 34550 server, kind 30078 listing, roles and channel snapshot) must be on at least three of the four relays (npm run discover:query). CLIENT_DEFAULT_RELAYS is what the live Pages client defaults to: the zellous peer adopted the bridge list as its client default (read from wireweave-bridge.js on 2026-11-29 at 23:12Z), so the two lists are now identical; scripts/live-alignment.mjs requires the two lists to share at least two relays so the client can see bridge events, and prints RELAY_ALIGNMENT_NOTE for the difference.
+Since 2026-12-03 the set has five relays; the text and evidence below about four describe the earlier set. One list in src/config.ts, BRIDGE_RELAYS, is the bridge relay set: the sync adapters, the voice bridge, the Discover publisher (publishOwnerBundle), the witnesses and the relay checks all read config.nostrRelays, which defaults to it (override with ZELLOUS_RELAYS). BRIDGE_RELAY_QUORUM is 3: every owner-signed event (kind 34550 server, kind 30078 listing, roles and channel snapshot) must be on at least three of the four relays (npm run discover:query). CLIENT_DEFAULT_RELAYS is what the live Pages client defaults to: the zellous peer adopted the bridge list as its client default (read from wireweave-bridge.js on 2026-11-29 at 23:12Z), so the two lists are now identical; scripts/live-alignment.mjs requires the two lists to share at least two relays so the client can see bridge events, and prints RELAY_ALIGNMENT_NOTE for the difference.
 
 Set chosen on 2026-11-29: wss://relay.primal.net, wss://relay.snort.social, wss://relay.nostr.net, wss://nostr.sathoarder.com. For the zellous client defaults use exactly this list in this order.
 
@@ -197,7 +197,22 @@ Evidence (probe from this host at 21:25Z, a throwaway key, one connection per re
 | nostr.oxtr.dev | connect | write error (storage) | not used |
 | relay.damus.io, nos.lol, relay.nostr.band, nostr.mom, relay.0xchat.com, relayable.org, wellorder, strfry.iris.to, hodl.ar, nostr.fmt.wiz.biz | no WebSocket upgrade from this host | not used |
 
-Quorum 3 of 4 survives the loss of any one relay. Replacing a relay: probe it (the probe is scratch tooling: connect, publish the three kinds with a throwaway key, read back, delete), edit BRIDGE_RELAYS and .env.example together, `npm run window:offline`, `npm run discover:publish` to republish the owner events to the new set, `npm run discover:query`, restart, and tell the zellous peer the new list.
+Fifth relay added 2026-12-03 at the owner's request: wss://purplerelay.com. Bounded probe from this host (throwaway keys, three rounds 20 seconds apart, removed afterwards):
+
+| Relay | Result |
+|---|---|
+| purplerelay.com | chosen: connect 82 ms, acknowledgements about 10 ms, kinds 34550, 30078, 0, 42, 11, 1111, 7 accepted and read back 7 of 7, d, e and s tag queries answered, 20 kB replaceable event replaced and delivered live to a second connection, 24 concurrent requests, 30-event burst accepted, deletion honoured, still served after 15 minutes; advertises 200 subscriptions and 131072 byte messages |
+| nostr-01.yakihonne.com | reserve: all kinds, 170 ms, answers "too many concurrent REQs" below 24 |
+| nostr.data.haus | reserve: all kinds, advertises only 20 subscriptions, too few headroom for the bridge |
+| relay.fountain.fm | read back 2 of 7, tag queries empty |
+| relay.noswhere.com | accepted, not read back |
+| relay.ditto.pub | refuses public chat |
+| relay.nostr.wirednet.jp | refuses ephemeral typing, read back 0 of 7 |
+| nos.lol, nostr.mom, relay.damus.io, nostr-pub.wellorder.net, relay.mostr.pub, relay.nostr.bg, nostr21.com | no usable connection from this host |
+
+The probe saw no rate limit on purplerelay at these volumes; its limit under heavier load is not known. It is one short observation, not a track record. The zellous client defaults do not include it yet, so Zellous users read the bridge through the other four until wireweave adds it.
+
+Quorum 3 of 5 survives the loss of any two relays. Replacing a relay: probe it (the probe is scratch tooling: connect, publish the three kinds with a throwaway key, read back, delete), edit BRIDGE_RELAYS and .env.example together, `npm run window:offline`, `npm run discover:publish` to republish the owner events to the new set, `npm run discover:query`, restart, and tell the zellous peer the new list.
 
 ## 8. Backup and restore
 

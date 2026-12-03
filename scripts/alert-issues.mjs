@@ -21,7 +21,7 @@ export function healthConditions(health) {
   const pick = function(name) { return alerts === null ? null : alerts.includes(name); };
   return [
     { kind: "relays-below-quorum", firing: pick("relays_below_quorum"), title: "Relays below quorum", runbook: "7 and 11", details: { status: health ? health.status : null, relays: health ? health.relays : null } },
-    { kind: "relays-at-floor", firing: pick("relays_at_floor"), title: "No spare relay: one more failure drops below the quorum", runbook: "11", details: { status: health ? health.status : null, relays: health ? health.relays : null } },
+    { kind: "relays-at-floor", firing: pick("relays_at_floor"), title: "Fewer than four relays usable", runbook: "11", details: { status: health ? health.status : null, relays: health ? health.relays : null } },
     { kind: "gateway-down", firing: pick("discord_gateway_down"), title: "Discord gateway down", runbook: "11", details: { status: health ? health.status : null, gateway: health ? health.gateway : null } },
     { kind: "slash-commands-unregistered", firing: pick("sb_commands_unregistered"), title: "Slash commands /sb and /radio are not registered on the guild", runbook: "13 and 16", details: { status: health ? health.status : null, registration: health && health.soundboard ? health.soundboard.registration : null } }
   ];
