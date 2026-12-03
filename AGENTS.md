@@ -49,7 +49,7 @@ Operations: /health status is ok, degraded-idle (only voice is degraded and nobo
 
 Backups: npm run backup writes a checksummed, optionally encrypted copy of the identity seed, ledger and peer state to backups/ (git-ignored, mode 700); never .env. docs/RUNBOOK.md section 8 has the restore procedure; run npm run backup before any restart that changes the ledger or the relay set.
 
-Bridge relay set: five relays since 2026-12-03 (the client's four plus wss://purplerelay.com, docs/RUNBOOK.md section 7); quorum stays 3 and the relays_at_floor alert fires when fewer than four are usable (BRIDGE_RELAY_FLOOR). An .env NOSTR_RELAYS line that lists an older set overrides the code.
+Bridge relay set: five relays since 2026-12-03 (the same five the client defaults to since pin b456421, docs/RUNBOOK.md section 7); quorum stays 3 and the relays_at_floor alert fires when fewer than four are usable (BRIDGE_RELAY_FLOOR). An .env NOSTR_RELAYS line that lists an older set overrides the code.
 
 Moderation: Zellous bans and timeouts also stop text, reactions, forum posts and typing from reaching Discord (src/live/text-moderation.ts, npm run text-moderation:witness); voice rules are in docs/RUNBOOK.md section 15b.
 

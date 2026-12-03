@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const nl = String.fromCharCode(10);
-const livePin = "dfc2074b775896cdb143ae1b918e571a72c838d4";
-const previousLivePin = "006e1ce19e02d28bf3b9b5ad85cf21039db40279";
+const livePin = "b456421b2ad1dc90ac2a9aba2cb57d051ca2851c";
+const previousLivePin = "dfc2074b775896cdb143ae1b918e571a72c838d4";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
-const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com"];
+const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com"];
 const pagesIndex = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
 const pagesBridge = "https://anentrypoint.github.io/zellous/js/wireweave-bridge.js";
 const changedFiles = ["src/hub-liveness.js","src/lane-analyser.js","src/lane-host.js","src/lane-worker.js","src/modules/voice-thread.js","src/servers.js","src/unread.js","src/vad/clip-filter.js","src/vad/detector.js","src/vad/index.js","src/vad/rnnoise-loader.js","src/vad/stream-tap.js","src/voice-thread-audio.js","src/voice.js"];

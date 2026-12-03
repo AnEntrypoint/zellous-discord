@@ -210,7 +210,7 @@ Fifth relay added 2026-12-03 at the owner's request: wss://purplerelay.com. Boun
 | relay.nostr.wirednet.jp | refuses ephemeral typing, read back 0 of 7 |
 | nos.lol, nostr.mom, relay.damus.io, nostr-pub.wellorder.net, relay.mostr.pub, relay.nostr.bg, nostr21.com | no usable connection from this host |
 
-The probe saw no rate limit on purplerelay at these volumes; its limit under heavier load is not known. It is one short observation, not a track record. The zellous client defaults do not include it yet, so Zellous users read the bridge through the other four until wireweave adds it.
+The probe saw no rate limit on purplerelay at these volumes; its limit under heavier load is not known. It is one short observation, not a track record. The zellous client defaults include it since wireweave pin b456421 (2026-12-03).
 
 Quorum 3 of 5 survives the loss of any two relays. Replacing a relay: probe it (the probe is scratch tooling: connect, publish the three kinds with a throwaway key, read back, delete), edit BRIDGE_RELAYS and .env.example together, `npm run window:offline`, `npm run discover:publish` to republish the owner events to the new set, `npm run discover:query`, restart, and tell the zellous peer the new list.
 
