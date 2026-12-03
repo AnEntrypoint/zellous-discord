@@ -13,7 +13,7 @@ import { confirmedPublish, publishWithRetry } from "./publish-confirm.js";
 import { reactionForZellous, replyPrefix } from "./render.js";
 import { BRIDGE_TAG, bridgedMessageEvent, channelRoot, discordMessageKey, discordProfileEvent, EDIT_RETIRE } from "./source.js";
 
-const PROFILE_REPEAT_MS = 30 * 60 * 1000;
+const PROFILE_REPEAT_MS = 6 * 60 * 60 * 1000;
 const WATCH_LIMIT = 400;
 const SIDE_REPLAY_S = 900;
 const WATCH_DEBOUNCE_MS = 750;

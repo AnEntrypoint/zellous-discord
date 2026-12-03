@@ -12,6 +12,7 @@ import { staffOf } from "./moderation.js";
 import { ModerationGate, type GuestAlias, type ModeratedVoice, type ModerationPool, type ModerationView } from "./moderation-gate.js";
 import { capAudioBandwidth, OPUS_MAX_KBPS } from "./limits.js";
 import type { WireAudioTrack, WireEvent, WireEventTarget, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
+import { PresencePace, type PacedVoice } from "./presence-pace.js";
 
 type VoiceListener = (event: WireEvent<Record<string, unknown>>) => void;
 
@@ -347,6 +348,7 @@ export class ZellousVoiceBridge {
       return acceptMungedOffers(pc);
     };
     voice.setAudioSettings?.({ hubBitrateKbps: OPUS_MAX_KBPS, hubStereo: true, hubFec: true });
+    new PresencePace(voice as unknown as PacedVoice);
     const own = voiceBridgePubkey(this.config);
     const munge = voice._mungeDtx;
     if (munge) voice._mungeDtx = (sdp: string) => {

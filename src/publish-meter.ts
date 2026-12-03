@@ -140,6 +140,7 @@ export class PublishMeter {
   }
 
   record(url: string, event: Event): void {
+    if (/^wss?:\/\/(127\.|localhost|\[::1\])/.test(url)) return;
     const day = this.today();
     const minute = Math.floor(this.now() / 60000);
     let slot = this.minutes[this.minutes.length - 1];
