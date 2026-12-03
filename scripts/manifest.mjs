@@ -63,6 +63,8 @@ const entries = [
   { name: "comforts:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "av:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "av:witness", windows: ["a"] },
+  { name: "moderation:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "moderation:witness", windows: ["a"] },
   { name: "welcome:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "name:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "name:speed", args: ["--self-test"], windows: ["offline"] },
