@@ -15,6 +15,12 @@ function bridgeActor(source: Source) {
   return { source, sourceUserId: "bridge", bridgePubkey: null, displayName: "bridge", avatarUrl: null };
 }
 
+export function withinCarriedChannels(event: CanonicalEvent, mapping: { carries(discordId: string): boolean }): CanonicalEvent {
+  const voice = event.payload.voice as { channelId?: string | null } | undefined;
+  if (!voice?.channelId || mapping.carries(voice.channelId)) return event;
+  return { ...event, operation: "voice.leave", payload: { ...event.payload, voice: { ...voice, channelId: null } } };
+}
+
 export class SyncEngine {
   private readonly suppression: SuppressionStore;
   private unsubscribers: Array<() => Promise<void>> = [];
@@ -51,7 +57,7 @@ export class SyncEngine {
     }
     const appended = this.ledger.appendEvent(event, event.operation);
     if (appended.duplicate) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
-    if (this.voice && event.operation.startsWith("voice.")) await this.voice.ingest(event);
+    if (this.voice && event.operation.startsWith("voice.")) await this.voice.ingest(withinCarriedChannels(event, this.mapping));
     if (event.payload.suppressed === true) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
     const target = origin === "discord" ? this.zellous : this.discord;
     const translated = this.translateEvent(event, target.source);

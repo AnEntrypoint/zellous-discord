@@ -2,6 +2,7 @@ import { relayStateFrom, type RelayState } from "../connectivity.js";
 import { relayBlocks, type RelayBlock } from "../relay-blocks.js";
 import { BRIDGE_RELAY_QUORUM } from "../config.js";
 import { Metrics } from "../observability.js";
+import type { ListedChannel } from "../live/carry.js";
 import type { Event, Filter } from "nostr-tools";
 import type { Wireweave, WireDetail, WirePool } from "../wireweave-types.js";
 import { createCanonicalEvent } from "../canonical.js";
@@ -117,6 +118,15 @@ export class NostrAdapter implements BridgeAdapter {
     }
   }
 
+  listedChannels(): ListedChannel[] {
+    return (this.ww.channels.channels ?? []) as ListedChannel[];
+  }
+
+  onChannelList(listener: () => void): void {
+    this.ww.channels.addEventListener("updated", listener);
+    this.listeners.push(() => this.ww.channels.removeEventListener("updated", listener));
+  }
+
   get sidePool(): WirePool {
     return this.watchedRelays as unknown as WirePool;
   }
@@ -193,7 +203,7 @@ export class NostrAdapter implements BridgeAdapter {
     const stopThreads = this.watchThreads(receive);
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
     const stopSide = this.writer.watch({
-      reaction: (reaction, createdAt) => { void (async () => { if (reaction.removed || !await this.textModeration.barred(reaction.pubkey, "reaction")) await handler(this.reactionEvent(reaction, createdAt)); })().catch((error: unknown) => this.logger.warn("zellous reaction not bridged", { message: error instanceof Error ? error.message : String(error) })); },
+      reaction: (reaction, createdAt) => { if (!reaction.removed && !this.mapping.carries(reaction.channelId)) return; void (async () => { if (reaction.removed || !await this.textModeration.barred(reaction.pubkey, "reaction")) await handler(this.reactionEvent(reaction, createdAt)); })().catch((error: unknown) => this.logger.warn("zellous reaction not bridged", { message: error instanceof Error ? error.message : String(error) })); },
       deletion: (link, eventId, createdAt) => {
         const message: MessageRecord = { messageId: "message-" + link.zellousId, discordId: link.discordIds[0], zellousEventId: link.zellousId, roomId: "room-" + link.channelId, author: { source: this.source, sourceUserId: link.authorPubkey, bridgePubkey: link.authorPubkey, displayName: link.name, avatarUrl: null }, content: link.text, createdAt: link.createdAt, editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: true, contentVersion: 2 };
         void handler(this.deletionEvent(message, eventId, createdAt)).catch((error: unknown) => this.logger.warn("zellous deletion not bridged", { message: error instanceof Error ? error.message : String(error) }));
@@ -260,7 +270,7 @@ export class NostrAdapter implements BridgeAdapter {
       this.sidePool.subscribe("zdb-voice-" + this.serverId, [{ kinds: [30078], "#d": [...byDTag.keys()], since: Math.floor(Date.now() / 1000) - 60 }], (event: Event) => {
         const dTag = (event.tags ?? []).find((tag: string[]) => tag[0] === "d")?.[1];
         const room = byDTag.get(String(dTag));
-        if (!room) return;
+        if (!room || !this.mapping.carries(String(room.discordId))) return;
         let data: { action?: string; ts?: number; bridge?: boolean } = {};
         try { data = JSON.parse(event.content); } catch { return; }
         if (data.bridge === true || String(event.pubkey) === voiceBridgePubkey(this.config)) return;
@@ -324,6 +334,7 @@ export class NostrAdapter implements BridgeAdapter {
     if (this.echo.isZellous(eventId) || tags.some(function(tag) { return tag[0] === "t" && tag[1] === BRIDGE_TAG; })) return this.suppressedEvent(eventId, operation);
     if (await this.textModeration.barred(String(raw.pubkey ?? ""), "message")) return this.suppressedEvent(eventId, operation);
     const discordId = target.discordId;
+    if (!this.mapping.carries(discordId)) return this.suppressedEvent(eventId, operation);
     const bridged = this.links.byZellous(eventId);
     const resolved = bridged ? { name: bridged.name, avatar: "" } : target.live ? await this.names.resolveProfile(String(raw.pubkey ?? "")) : { name: target.username, avatar: "" };
     const username = resolved.name;
@@ -378,7 +389,7 @@ export class NostrAdapter implements BridgeAdapter {
   }
 
   private threadRoots(): Map<string, ZellousThread> {
-    const textParent = (discordId: string): boolean => ["text", "announcement"].includes(String(this.mapping.getRoomByDiscordId(discordId)?.type ?? ""));
+    const textParent = (discordId: string): boolean => ["text", "announcement"].includes(String(this.mapping.carriedByDiscordId(discordId)?.type ?? ""));
     return zellousThreadRoots(this.serverId, (this.ww.channels.channels ?? []) as ThreadCandidate[], textParent, (id) => Boolean(this.mapping.getRoomByZellousId(id)?.discordId));
   }
 

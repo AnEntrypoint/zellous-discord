@@ -204,6 +204,7 @@ export class ForumBridge {
       if (Number(event.created_at) >= Math.floor(this.store.startedAt() / 1000) - 60 && (this.waiting.size < 200 || this.waiting.has(target))) this.waiting.set(target, [...(this.waiting.get(target) ?? []), event]);
       return;
     }
+    if (!this.forumIds().includes(record.forumId)) return;
     this.inflight.add(id);
     if (await this.moderation?.barred(String(event.pubkey), "forum-reply")) return;
     try {

@@ -117,6 +117,13 @@ export class VoiceReflection {
     if (frame.direction === "zellous-to-discord") this.toDiscordMixer.push(frame.voiceId, Buffer.from(frame.opusPayload, "base64"));
   }
 
+  dropUncarried(carries: (channelId: string) => boolean): void {
+    for (const [channelId, humans] of this.discordHumans) {
+      if (carries(channelId)) continue;
+      for (const userId of humans) this.followHuman({ source: "discord", operation: "voice.leave", sourceId: userId, payload: { voice: { userId, channelId: null } } } as unknown as CanonicalEvent);
+    }
+  }
+
   private followHuman(event: CanonicalEvent): void {
     const voice = event.payload.voice as { userId?: string; channelId?: string | null; bot?: boolean; guildId?: string } | undefined;
     const userId = String(voice?.userId ?? event.sourceId);

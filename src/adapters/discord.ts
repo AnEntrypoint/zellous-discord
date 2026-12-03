@@ -107,6 +107,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private handler: ((event: CanonicalEvent) => Promise<void>) | null = null;
   interactionHandler: ((interaction: Interaction) => Promise<void>) | null = null;
   voiceStateHandler: ((state: GuestVoiceState) => void) | null = null;
+  accessChanged: (() => void) | null = null;
   private typingListener: ((typist: DiscordTypist) => void) | null = null;
   private catchUp: DowntimeCatchUp | null = null;
   private readonly directHints = new DirectHints();
@@ -386,6 +387,7 @@ export class DiscordAdapter implements BridgeAdapter {
       await this.publishGatewayMessage(message, "message.create", publish);
     });
     client.on(Events.MessageUpdate, async (_before, after) => { if (!isDirect(after as { guildId?: string | null })) await this.publishGatewayMessage(after as unknown as GatewayMessageLike, "message.correction", publish); });
+    for (const change of [Events.ChannelCreate, Events.ChannelUpdate, Events.ChannelDelete, Events.GuildRoleUpdate] as const) client.on(change, () => { this.accessChanged?.(); });
     client.on(Events.GuildMemberAdd, () => { this.members.invalidate(); });
     client.on(Events.GuildMemberUpdate, async (_old, member) => {
       this.members.invalidate();
@@ -498,7 +500,7 @@ export class DiscordAdapter implements BridgeAdapter {
     const mentioned = new Map(Array.from(message.mentions?.users?.values() ?? []).map((user) => { const named = user as { id?: string; globalName?: string | null; username?: string }; return [String(named.id), String(named.globalName || named.username || "")] as [string, string]; }));
     return renderTokens(text, {
       user: (id) => refs.find((ref) => ref.userId === id)?.name ?? guild?.members.cache.get(id)?.displayName ?? (mentioned.get(id) || null),
-      channel: (id) => guild?.channels.cache.get(id)?.name ?? this.mapping.getRoomByDiscordId(id)?.name ?? null,
+      channel: (id) => { const known = guild?.channels.cache.get(id); const home = known?.isThread() ? String(known.parentId) : id; return this.mapping.carries(home) ? known?.name ?? this.mapping.getRoomByDiscordId(id)?.name ?? null : null; },
       role: (id) => guild?.roles.cache.get(id)?.name ?? null
     });
   }
@@ -525,7 +527,7 @@ export class DiscordAdapter implements BridgeAdapter {
     const channelId = String(message.channelId ?? message.channel?.id ?? "");
     const holder = this.client?.channels.cache.get(channelId) ?? message.channel;
     const scope = isThreadChannel(holder) ? this.scopeOf(channelId, holder) : undefined;
-    if (scope === null) return;
+    if (scope === null || !this.mapping.carries(scope?.parentId ?? channelId)) return;
     let parts = messageParts(message);
     if (type === PIN_MESSAGE_TYPE) parts = { content: "📌 pinned a message to this channel", attachments: [], stickers: [], embeds: [] };
     if (isEmptyParts(parts) || !message.author?.id) {
@@ -553,7 +555,7 @@ export class DiscordAdapter implements BridgeAdapter {
     const key = discordId + "|" + (emoji.id ? emoji.name + ":" + emoji.id : emoji.name);
     if (userId === this.client?.user?.id && this.ownReactions.has(key)) return;
     const linked = this.links.byDiscord(discordId);
-    if (!linked || (!removed && linked.threadId && !await this.openThread(linked.threadId))) return;
+    if (!linked || (!removed && (!this.mapping.carries(linked.channelId) || (linked.threadId && !await this.openThread(linked.threadId))))) return;
     const profile = await this.profiles.resolve(userId, { username: user.username ?? null, globalName: user.globalName ?? null, userAvatar: user.avatar ?? null });
     const payload: DiscordReaction = { discordId, channelId: String(reaction.message.channelId), userId, name: profile.name, avatarUrl: profile.avatarUrl, emoji, removed };
     await publish(createCanonicalEvent({ schemaVersion: 1, source: this.source, sourceId: key + "|" + userId, operation: "message.reaction", version: Date.now(), occurredAt: Date.now(), actor: bridgeActor(), room: null, payload: { reaction: payload }, suppressionKey: null, tracing: [this.source] }));
@@ -561,7 +563,7 @@ export class DiscordAdapter implements BridgeAdapter {
 
   private async publishThreadNotice(thread: AnyThreadChannel, kind: string, text: string, publish: (event: CanonicalEvent) => Promise<void>): Promise<void> {
     const parentId = String(thread.parentId ?? "");
-    const parent = parentId ? this.mapping.getRoomByDiscordId(parentId) : undefined;
+    const parent = parentId ? this.mapping.carriedByDiscordId(parentId) : undefined;
     if (!parent || (parent.type !== "text" && parent.type !== "announcement") || thread.guildId !== this.config.discordGuildId || !isPublicThread(thread as unknown as ThreadShape)) return;
     const now = Date.now();
     const author: ActorRef = { source: this.source, sourceUserId: NOTICE_AUTHOR, bridgePubkey: discordMessagePubkey(this.config, NOTICE_AUTHOR), displayName: "Discord notices", avatarUrl: null };
@@ -665,7 +667,7 @@ export class DiscordAdapter implements BridgeAdapter {
     if (this.aliveTimer) clearInterval(this.aliveTimer);
     const alive = (): void => { if (client.isReady() && this.recoveringSince === null) catchUp.mark(); };
     const settle = (): void => { this.aliveTimer = setInterval(alive, 3000); this.aliveTimer.unref(); alive(); };
-    const places = async (): Promise<string[]> => [...(await this.textChannelIds()).filter((id) => this.mapping.getRoomByDiscordId(id)), ...await this.openThreadIds(client)];
+    const places = async (): Promise<string[]> => [...(await this.textChannelIds()).filter((id) => this.mapping.carriedByDiscordId(id)), ...await this.openThreadIds(client)];
     void catchUp.run(stopped, {
       channels: places,
       after: async (channelId, messageId) => {
@@ -698,7 +700,7 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   private scopeOf(threadId: string, thread: ThreadShape): ThreadScope | null {
-    return mirrorScope(threadId, thread, this.config.discordGuildId, (parentId) => this.mapping.getRoomByDiscordId(parentId)?.type ?? null);
+    return mirrorScope(threadId, thread, this.config.discordGuildId, (parentId) => this.mapping.carriedByDiscordId(parentId)?.type ?? null);
   }
 
   private async openThread(threadId: string): Promise<boolean> {

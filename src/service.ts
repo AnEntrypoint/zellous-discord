@@ -23,6 +23,8 @@ import { Metrics, renderPrometheus, type MetricSample } from "./observability.js
 import { ownerHex, resolveServerId } from "./identity.js";
 import { BridgeEchoStore } from "./sync/echo.js";
 import { ForumBridge, type ForumPool } from "./forum/bridge.js";
+import { CarryGate } from "./live/carry.js";
+import { discordChannelAccess } from "./live/carry-access.js";
 import { ForumStore } from "./forum/store.js";
 import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
@@ -57,6 +59,8 @@ import type { BridgeAdapter } from "./types.js";
 import type { Config } from "./config.js";
 
 const STOP_STEP_CAP_MS = 6000;
+const CARRY_PRIME_MS = 20000;
+const CARRY_REFRESH_MS = 60000;
 
 function sideSubscriptions(zellous: NostrAdapter): ForumPool {
   return {
@@ -100,6 +104,9 @@ export class BridgeService {
   private feedback: VoiceFeedback | null = null;
   private feedbackTimer: NodeJS.Timeout | null = null;
   private typing: TypingRelay | null = null;
+  private carry: CarryGate | null = null;
+  private carryTimer: NodeJS.Timeout | null = null;
+  private refreshTyping: (() => void) | null = null;
   private typingTimer: NodeJS.Timeout | null = null;
   private stopping = false;
   private readonly alerts = new AlertEngine();
@@ -144,14 +151,15 @@ export class BridgeService {
       nostr.metrics = this.metrics;
       this.zellous = nostr;
     }
+    if (this.discord instanceof DiscordAdapter && this.zellous instanceof NostrAdapter) await this.startCarry(resolvedConfig, mapping, this.discord, this.zellous);
     this.engine = new SyncEngine(this.discord, this.zellous, this.ledger, mapping, this.logger, this.voice!);
     if (!config.discordWebhooks) this.logger.warn("degraded prefix mode: DISCORD_WEBHOOKS is off, Zellous messages post as the bot with a [name] prefix");
     await this.engine.start();
     phase("engine started");
     if (this.zellous instanceof NostrAdapter) {
-      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), sideSubscriptions(this.zellous), () => mapping.allRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names, this.zellous.textModeration);
+      this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), sideSubscriptions(this.zellous), () => mapping.carriedRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names, this.zellous.textModeration);
       this.forum.start();
-      const radioRooms = () => new Map(mapping.allRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
+      const radioRooms = () => new Map(mapping.carriedRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
       this.radio = new RadioController(this.zellous.sidePool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, fetchMode: config.radioFetchMode });
       this.radio.start();
       if (this.audio) {
@@ -212,6 +220,7 @@ export class BridgeService {
     if (this.guestReconcileTimer) { clearInterval(this.guestReconcileTimer); this.guestReconcileTimer = null; }
     this.forum?.stop();
     if (this.typingTimer) { clearInterval(this.typingTimer); this.typingTimer = null; }
+    if (this.carryTimer) { clearInterval(this.carryTimer); this.carryTimer = null; }
     this.typing?.stop();
     if (this.feedbackTimer) { clearInterval(this.feedbackTimer); this.feedbackTimer = null; }
     await step("voice feedback", this.feedback ? () => this.feedback!.close() : null);
@@ -244,6 +253,10 @@ export class BridgeService {
     const alertSamples: MetricSample[] = ALERT_RULES.map((rule) => ({ name: "alert." + rule.name, value: this.alerts.firing().includes(rule.name) ? 1 : 0, kind: "gauge" as const }));
     const backup: MetricSample[] = [];
     if (this.config) backup.push(...this.watchdogSamples());
+    if (this.carry) {
+      const carry = this.carry.snapshot();
+      backup.push({ name: "bridge.carry_known", value: carry.known ? 1 : 0, kind: "gauge" }, { name: "bridge.carry_channels", value: carry.carried, kind: "gauge" }, { name: "bridge.carry_not_carried", value: carry.notCarried.length, kind: "gauge" }, { name: "bridge.carry_refresh_failures", value: carry.refreshFailures, kind: "counter" });
+    }
     if (this.config && process.env.ZDBRIDGE_PROBE !== "1") {
       const status = backupStatus(process.env.BACKUP_DIR ?? join(dirname(this.config.bridgeStateDir), "backups"));
       backup.push({ name: "backup.age_seconds", value: status.ageSeconds, kind: "gauge" }, { name: "backup.last_ok", value: status.ok ? 1 : 0, kind: "gauge" });
@@ -338,7 +351,7 @@ export class BridgeService {
     const welcome = new Welcome(join(config.bridgeStateDir, "welcome.json"), { find: (channelId) => discord.findOwnPin(channelId, WELCOME_HEADING), post: (channelId, text) => discord.postNotice(channelId, text), pin: (channelId, messageId) => discord.pinOwn(channelId, messageId), edit: (channelId, messageId, text) => discord.editNotice(channelId, messageId, text) }, (message, channelId) => log.warn("welcome message not pinned or updated", { channelId, message: message.slice(0, 160) }), welcomeText(zellousJoinLink(resolveServerId(config, ownerHex(config)))));
     const round = async (): Promise<void> => {
       const live = new Set(await discord.textChannelIds());
-      const bridged = [...new Set(mapping.allRooms().map((room) => String(room.discordId ?? "")))].filter((id) => live.has(id));
+      const bridged = [...new Set(mapping.carriedRooms().map((room) => String(room.discordId ?? "")))].filter((id) => live.has(id));
       let pinned = 0;
       for (const channelId of bridged) {
         if (this.stopping) return;
@@ -350,6 +363,37 @@ export class BridgeService {
     const guarded = (): void => { if (running || this.stopping) return; running = true; void round().catch((error: unknown) => log.warn("welcome round failed", { message: error instanceof Error ? error.message : String(error) })).finally(() => { running = false; }); };
     setTimeout(guarded, 60000).unref();
     setInterval(guarded, 3600000).unref();
+  }
+
+  private async startCarry(config: Config, mapping: MappingStore, discord: DiscordAdapter, zellous: NostrAdapter): Promise<void> {
+    const log = this.logger!.child("carry");
+    const gate: CarryGate = new CarryGate({
+      discord: () => discordChannelAccess(config),
+      list: () => zellous.listedChannels(),
+      failed: (message) => log.warn("discord channel access not read", { message: message.slice(0, 160) }),
+      changed: (notCarried) => {
+        log.info("channels not carried", { known: gate.known(), notCarried });
+        this.voice?.dropUncarried((id) => gate.carries(id));
+        this.refreshTyping?.();
+      }
+    });
+    this.carry = gate;
+    mapping.restrictTo((id) => gate.carries(id));
+    const deadline = Date.now() + CARRY_PRIME_MS;
+    await gate.refresh();
+    while (!gate.known() && Date.now() < deadline) {
+      await zellous.snapshot();
+      if (gate.known()) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await gate.refresh();
+    }
+    zellous.onChannelList(() => gate.announce());
+    let pending: NodeJS.Timeout | null = null;
+    discord.accessChanged = () => { pending ??= setTimeout(() => { pending = null; void gate.refresh(); }, 500); };
+    this.carryTimer = setInterval(() => { void gate.refresh(); }, CARRY_REFRESH_MS);
+    this.carryTimer.unref();
+    gate.announce();
+    if (!gate.known()) log.warn("channel list or discord access still unknown, nothing is carried until both are read");
   }
 
   private startTyping(config: Config, serverId: string, mapping: MappingStore): void {
@@ -373,9 +417,10 @@ export class BridgeService {
     const refresh = async (): Promise<void> => {
       if (this.stopping) return;
       const live = new Set(await discord.textChannelIds());
-      typing.watch([...new Set(mapping.allRooms().map((room) => String(room.discordId ?? "")))].filter((id) => live.has(id)));
+      typing.watch([...new Set(mapping.carriedRooms().map((room) => String(room.discordId ?? "")))].filter((id) => live.has(id)));
     };
     const guarded = (): void => { void refresh().catch((error: unknown) => log.warn("typing channel list failed", { message: error instanceof Error ? error.message : String(error) })); };
+    this.refreshTyping = guarded;
     setTimeout(guarded, 3000).unref();
     this.typingTimer = setInterval(guarded, 600000);
     this.typingTimer.unref();
@@ -387,7 +432,7 @@ export class BridgeService {
     const secret = bridgeSecretKey(config);
     if (publicKeyHex(secret) !== ownerHex(config)) { this.guestsState = "signer-not-owner"; this.logger?.warn("voice guests disabled: the bridge key is not the server owner, clients would ignore the events"); return; }
     const roomFor = (channelId: string): string | null => {
-      for (const room of mapping.allRooms()) if ((room.type === "voice" || room.type === "stage") && room.discordId === channelId && room.name) return zellousVoiceRoomId(serverId, String(room.name));
+      for (const room of mapping.carriedRooms()) if ((room.type === "voice" || room.type === "stage") && room.discordId === channelId && room.name) return zellousVoiceRoomId(serverId, String(room.name));
       return null;
     };
     this.guestPublisher = new RelayGuestPublisher(this.zellous.pool as never, secret, serverId, this.logger!.child("guests"));
@@ -449,7 +494,7 @@ export class BridgeService {
       try {
         if (!this.audio || !this.voice || !this.discordTierLimit) return;
         const view = this.voice.zellousHub();
-        for (const room of bridgedVoiceRooms(mapping.allRooms())) {
+        for (const room of bridgedVoiceRooms(mapping.carriedRooms())) {
           const here = view.room === room.name;
           const limits = this.limits(here ? view : { ...view, room: null, hub: "idle", otherHubAudio: null, policy: null, forwarding: null });
           if (limits) this.roomLimits?.offer(zellousVoiceRoomId(serverId, room.name), roomLimits(limits, room.discordId, here ? this.voice.moderation() : null));
@@ -517,7 +562,7 @@ export class BridgeService {
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
     const gateway = this.discord instanceof DiscordAdapter && !this.stopping ? this.discord.gatewayState() : null;
     const relays = this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.relayState() : null;
-    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : [])] : ["uninitialized"];
+    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : [])] : ["uninitialized"];
     const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
       status: healthStatus(features, activity, this.stopping),
@@ -555,6 +600,7 @@ export class BridgeService {
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
+      carry: this.carry ? this.carry.snapshot() : null,
       webhooks: this.discord instanceof DiscordAdapter && this.discord.webhooks ? { enabled: true, ...this.discord.webhooks.mode(), sent: this.discord.webhooks.sent, fallbacks: this.discord.webhooks.fallbacks, failures: this.discord.webhooks.failures, lastError: this.discord.webhooks.lastError } : { enabled: false, mode: "degraded-prefix", hint: "DISCORD_WEBHOOKS is off: Zellous names and avatars show as a [name] prefix" },
       guests: { state: this.guestsState, present: this.guests?.count() ?? 0, edgesSent: this.guests?.edgesSent ?? 0, rostersSent: this.guests?.rostersSent ?? 0, publishFailures: this.guestPublisher?.failures ?? 0, rooms: this.guestPublisher?.roomCount() ?? 0, lastRosterAt: this.guestPublisher?.lastRosterAt ? new Date(this.guestPublisher.lastRosterAt).toISOString() : null, lastRosterRoom: this.guestPublisher?.lastRosterRoom || null, lastRosterAgeMs: this.guestPublisher ? this.guestPublisher.rosterAgeMs() : null, heartbeatMs: GUESTS_HEARTBEAT_MS },
       soundboard: this.sb ? { registration: this.sbRegistration, plays: this.sb.plays, refusals: this.sb.refusals, errors: this.sb.errors } : null,
