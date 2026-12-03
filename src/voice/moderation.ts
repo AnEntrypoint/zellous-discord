@@ -3,9 +3,9 @@ import type { Event, Filter } from "nostr-tools";
 export const MODERATION_KIND = 30078;
 export const KICK_HOLD_S = 10;
 export const MODERATION_WAIT_MS = 1500;
-const NAMESPACES = ["vmod", "kick", "ban", "unban", "timeout"] as const;
+export const MODERATION_NAMESPACES = ["vmod", "kick", "ban", "unban", "timeout"] as const;
 
-type Namespace = (typeof NAMESPACES)[number] | "move";
+type Namespace = (typeof MODERATION_NAMESPACES)[number] | "move";
 
 export type MayModerate = (author: string, target: string, action: string) => boolean;
 export type BlockReason = "checking" | "banned" | "timed-out" | "disconnected" | "moved" | "server-muted" | "server-deafened";
@@ -24,7 +24,7 @@ export function staffOf(roles: { admins?: string[]; mods?: string[] } | undefine
   return [...(roles?.admins ?? []), ...(roles?.mods ?? [])];
 }
 
-export function moderationFilters(serverId: string, signers: string[], targets: string[], namespaces: ReadonlyArray<(typeof NAMESPACES)[number]> = NAMESPACES): Filter[] {
+export function moderationFilters(serverId: string, signers: string[], targets: string[], namespaces: ReadonlyArray<(typeof MODERATION_NAMESPACES)[number]> = MODERATION_NAMESPACES): Filter[] {
   const d = targets.flatMap((target) => namespaces.map((ns) => (ns === "kick" ? "zellous-kick:" + target : "zellous-" + ns + ":" + serverId + ":" + target)));
   return [{ kinds: [MODERATION_KIND], authors: [...new Set(signers)].sort(), "#d": d.sort() }];
 }
@@ -52,7 +52,7 @@ export class VoiceModeration {
     const scope = event.tags.find((tag) => tag[0] === "s")?.[1];
     let ns: Namespace | null = null;
     let target = "";
-    for (const name of NAMESPACES) {
+    for (const name of MODERATION_NAMESPACES) {
       const prefix = name === "kick" ? "zellous-kick:" : "zellous-" + name + ":" + this.serverId + ":";
       if (d.startsWith(prefix)) { ns = name; target = d.slice(prefix.length); }
     }
@@ -81,7 +81,8 @@ export class VoiceModeration {
 
   presence(pubkey: string, action: string, at: number): void {
     if (action === "leave") { this.since.delete(pubkey); this.removals.delete(pubkey); return; }
-    if (action === "join" || !this.since.has(pubkey)) this.since.set(pubkey, at);
+    const since = this.since.get(pubkey);
+    if (since === undefined || (action === "join" && at > since)) this.since.set(pubkey, at);
   }
 
   private removal(target: string, channel: string): "disconnected" | "moved" | null {

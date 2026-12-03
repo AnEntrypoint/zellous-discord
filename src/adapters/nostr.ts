@@ -16,7 +16,8 @@ import { createNodeWireweave } from "../wireweave-node.js";
 import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomRecord, Source } from "../types.js";
 import { voiceBridgePubkey } from "../voice/zellous.js";
 import { zellousThreadRoots, type ThreadCandidate, type ZellousThread } from "../live/zellous-threads.js";
-import { VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
+import { PRESENCE_LIVE_MS, VoicePresenceTracker, zellousVoiceRoomId, type PresenceTransition, type VoiceRoomRef } from "../voice/presence.js";
+import { VoiceAdmission } from "../voice/admission.js";
 import { join } from "node:path";
 import { watchAuthors, ZellousNames } from "../live/names.js";
 import { createNameRelays, createSecondLookup, relayRequestState, type DedicatedNamePool, type SecondLookup } from "../live/name-sources.js";
@@ -26,7 +27,7 @@ import { mentionTagsOf } from "../live/mentions.js";
 import { MessageLinks } from "../live/links.js";
 import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
-import { TextModeration } from "../live/text-moderation.js";
+import { TextModeration, type TextModerationPorts } from "../live/text-moderation.js";
 import { staffOf } from "../voice/moderation.js";
 
 export class NostrAdapter implements BridgeAdapter {
@@ -36,6 +37,8 @@ export class NostrAdapter implements BridgeAdapter {
   readonly names: ZellousNames;
   readonly writer: ZellousWriter;
   readonly textModeration: TextModeration;
+  private readonly presenceModeration: TextModeration;
+  private admission: VoiceAdmission | null = null;
   private readonly nameRelays: DedicatedNamePool;
   private readonly moderationRelays: DedicatedNamePool;
   private readonly watchedRelays: DedicatedNamePool;
@@ -66,21 +69,31 @@ export class NostrAdapter implements BridgeAdapter {
     void this.ww.servers.switchTo(this.serverId);
     const wire = this.ww as unknown as { bans: { _mayModerate(serverId: string, author: string, target: string, action: string): boolean }; roles: { store: Map<string, { admins?: string[]; mods?: string[] }>; subscribe(serverId: string): void; addEventListener(name: string, listener: () => void): void } };
     wire.roles.subscribe(this.serverId);
-    this.textModeration = new TextModeration({
+    const moderationPorts = {
       serverId: this.serverId,
       subscribe: (id, filters, onEvent, onEose) => this.moderationRelays.subscribe(id, filters, onEvent, onEose),
       unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id),
       quorum: Math.min(BRIDGE_RELAY_QUORUM, config.nostrRelays.length),
       connected: () => [...(this.moderationRelays.relays?.values() ?? [])].filter((relay) => (relay as { ws?: { readyState?: number } }).ws?.readyState === 1).length,
-      mayModerate: (author, target, action) => wire.bans._mayModerate(this.serverId, author, target, action),
+      mayModerate: (author: string, target: string, action: string) => wire.bans._mayModerate(this.serverId, author, target, action),
       staff: () => staffOf(wire.roles.store.get(this.serverId)),
       rolesKnown: () => wire.roles.store.has(this.serverId),
-      blocked: (pubkey, route, reason) => this.logger.info("zellous content withheld from discord", { author: pubkey.slice(0, 8), route, reason })
-    });
-    wire.roles.addEventListener("updated", () => this.textModeration.refresh());
+      blocked: (pubkey: string, route: string, reason: string) => this.logger.info("zellous content withheld from discord", { author: pubkey.slice(0, 8), route, reason })
+    } satisfies TextModerationPorts;
+    this.textModeration = new TextModeration(moderationPorts);
+    this.presenceModeration = new TextModeration({ ...moderationPorts, subscription: "zdb-presence-moderation", everyAction: true });
+    wire.roles.addEventListener("updated", () => { this.textModeration.refresh(); this.presenceModeration.refresh(); });
   }
 
   metrics: Metrics = new Metrics();
+
+  voiceAdmission() {
+    return { refused: this.admission?.refused ?? 0, held: this.admission?.held() ?? [], unanswered: this.presenceModeration.unanswered };
+  }
+
+  voiceAdmissionSamples() {
+    return this.admission?.samples() ?? [];
+  }
 
   relayState(): RelayState & { requests: Array<Record<string, unknown>>; lookupRequests: Array<Record<string, unknown>>; refusals: RelayBlock[] } {
     const pool = this.ww.pool;
@@ -228,7 +241,10 @@ export class NostrAdapter implements BridgeAdapter {
   private watchVoicePresence(handler: (event: CanonicalEvent) => Promise<void>): () => void {
     const tracker = new VoicePresenceTracker();
     const timers: NodeJS.Timeout[] = [];
-    const emit = (transition: PresenceTransition | null) => { if (transition) void handler(this.voiceEvent(transition)); };
+    const admission = new VoiceAdmission(this.presenceModeration, (transition) => { void handler(this.voiceEvent(transition)); }, (pubkey, channel, reason) => this.logger.info(reason ? "zellous voice presence not served" : "zellous voice presence served again", { author: pubkey.slice(0, 8), channel, reason }));
+    this.admission = admission;
+    const emit = (transition: PresenceTransition | null) => { if (transition) admission.apply(transition); };
+    timers.push(setInterval(() => admission.sweep(), 500));
     const attach = (attempt: number) => {
       const rooms = this.voiceRooms();
       if (rooms.length === 0) {
@@ -243,13 +259,16 @@ export class NostrAdapter implements BridgeAdapter {
         let data: { action?: string; ts?: number; bridge?: boolean } = {};
         try { data = JSON.parse(event.content); } catch { return; }
         if (data.bridge === true || String(event.pubkey) === voiceBridgePubkey(this.config)) return;
-        emit(tracker.observe(room, String(event.pubkey), String(data.action ?? ""), Number(data.ts ?? 0), Date.now()));
+        const action = String(data.action ?? "");
+        const ts = Number(data.ts ?? 0);
+        if (action === "leave" || Date.now() - ts <= PRESENCE_LIVE_MS) this.presenceModeration.presence(String(event.pubkey), action, Number(event.created_at));
+        emit(tracker.observe(room, String(event.pubkey), action, ts, Date.now()));
       });
       this.logger.info("zellous voice presence watched", { rooms: rooms.length });
     };
     attach(0);
     timers.push(setInterval(() => { for (const transition of tracker.sweep(Date.now())) emit(transition); }, 10000));
-    return () => { for (const timer of timers) { clearTimeout(timer); clearInterval(timer); } };
+    return () => { for (const timer of timers) { clearTimeout(timer); clearInterval(timer); } admission.clear(); };
   }
 
   async close(): Promise<void> {
@@ -257,6 +276,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.listeners = [];
     this.names.close();
     this.textModeration.close();
+    this.presenceModeration.close();
     this.secondLookup.close();
     this.nameRelays.disconnect();
     this.moderationRelays.disconnect();

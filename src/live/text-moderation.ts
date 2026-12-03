@@ -1,5 +1,5 @@
 import type { Event, Filter } from "nostr-tools";
-import { moderationFilters, VoiceModeration, type MayModerate } from "../voice/moderation.js";
+import { MODERATION_NAMESPACES, moderationFilters, VoiceModeration, type BlockReason, type MayModerate } from "../voice/moderation.js";
 import type { MetricSample } from "../observability.js";
 
 export const TEXT_MODERATION_WAIT_MS = 3000;
@@ -27,6 +27,8 @@ export interface TextModerationPorts {
   now?: () => number;
   waitMs?: number;
   rolesWaitMs?: number;
+  subscription?: string;
+  everyAction?: boolean;
 }
 
 export interface TextBar {
@@ -52,6 +54,26 @@ export class TextModeration implements TextBar {
     this.rules = new VoiceModeration(ports.serverId, ports.mayModerate, this.now);
   }
 
+  private subscription(): string {
+    return this.ports.subscription ?? SUBSCRIPTION;
+  }
+
+  presence(pubkey: string, action: string, at: number): void {
+    this.rules.presence(pubkey, action, at);
+  }
+
+  voiceBarNow(pubkey: string, channel: string): BlockReason | null {
+    this.watch(pubkey);
+    return this.rules.removedFrom(pubkey, channel);
+  }
+
+  async voiceBar(pubkey: string, channel: string): Promise<BlockReason | null> {
+    if (!PUBKEY.test(pubkey)) return null;
+    this.watch(pubkey);
+    if (!this.ready(pubkey)) await this.answer(pubkey);
+    return this.voiceBarNow(pubkey, channel);
+  }
+
   watch(pubkey: string): void {
     if (!PUBKEY.test(pubkey)) return;
     const answered = this.targets.get(pubkey);
@@ -74,7 +96,7 @@ export class TextModeration implements TextBar {
     if (this.targets.size === 0) return;
     if (this.inflight) { this.again = true; return; }
     const signers = this.signers();
-    const filters = moderationFilters(this.ports.serverId, signers, [...this.targets.keys()], ["ban", "unban", "timeout"]);
+    const filters = moderationFilters(this.ports.serverId, signers, [...this.targets.keys()], this.ports.everyAction ? MODERATION_NAMESPACES : ["ban", "unban", "timeout"]);
     const key = JSON.stringify(filters);
     if (key === this.subscribed) return;
     this.subscribed = key;
@@ -93,7 +115,7 @@ export class TextModeration implements TextBar {
     const guard = setTimeout(() => { settle(false); }, this.waitMs());
     guard.unref?.();
     this.inflight = guard;
-    this.ports.subscribe(SUBSCRIPTION, filters, (event) => { this.rules.ingest(event); }, (url) => {
+    this.ports.subscribe(this.subscription(), filters, (event) => { this.rules.ingest(event); }, (url) => {
       seen.add(String(url ?? seen.size));
       if (seen.size < this.ports.quorum) return;
       if (seen.size >= this.ports.connected()) settle(true);
@@ -157,7 +179,7 @@ export class TextModeration implements TextBar {
     if (this.inflight) clearTimeout(this.inflight);
     this.batch = null;
     this.inflight = null;
-    if (this.subscribed) this.ports.unsubscribe(SUBSCRIPTION);
+    if (this.subscribed) this.ports.unsubscribe(this.subscription());
     this.subscribed = "";
     for (const wake of this.waiters.splice(0)) wake();
   }
