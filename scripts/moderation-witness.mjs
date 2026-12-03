@@ -9,15 +9,15 @@ function judge(r) {
   assert.ok(r.undeafened.listenerKbps > 8, "lifting the deafen did not bring the audio back");
   for (const name of ["disconnected", "moved"]) assert.ok(r[name].discordFrames === 0 && r[name].listenerKbps === 0 && r[name].afterRejoin > 20, "a " + name + " person who stayed was still served, or could not come back by rejoining");
   assert.ok(r.guest.aimed.includes("server-mute") && r.guest.discordFrames > 20 && r.guest.limits === "unsupported", "an action on a Discord guest was not shown as unsupported, or changed the audio");
-  assert.ok(r.bridgeMuted.listenerKbps < 3 && r.bridgeDeafened.discordFrames === 0, "the bridge did not honour a mute or deafen on itself");
+  assert.ok(r.bridgeMuted.beforeKbps > 8 && r.bridgeMuted.listenerKbps === 0 && r.bridgeDeafened.discordFrames === 0, "the bridge did not honour a mute or deafen on itself");
   assert.ok(r.bridgeRemoved.channel === null && r.bridgeRemoved.rejoinRefused && r.bridgeRemoved.backAfterRelease === "mod", "the bridge did not stay out after a disconnect, or could not return once the room emptied");
   assert.ok(r.limits.published === "not-forwarded-to-discord" && r.limits.guests === "unsupported", "the moderation limits were not in the published room limits");
 }
 
 if (process.argv.includes("--self-test")) {
-  const good = { baseline: { discordFrames: 200, listenerKbps: 40, clientIgnores: true }, forged: { discordFrames: 200 }, muted: { discordFrames: 0, relayedKbps: 1, sentKbps: 30 }, unmuted: { discordFrames: 200 }, deafened: { listenerKbps: 0, otherKbps: 60, discordFrames: 200 }, undeafened: { listenerKbps: 60 }, disconnected: { discordFrames: 0, listenerKbps: 0, afterRejoin: 200 }, moved: { discordFrames: 0, listenerKbps: 0, afterRejoin: 200 }, guest: { aimed: ["server-mute"], discordFrames: 200, limits: "unsupported" }, bridgeMuted: { listenerKbps: 1 }, bridgeDeafened: { discordFrames: 0 }, bridgeRemoved: { channel: null, rejoinRefused: true, backAfterRelease: "mod" }, limits: { published: "not-forwarded-to-discord", guests: "unsupported" } };
+  const good = { baseline: { discordFrames: 200, listenerKbps: 40, clientIgnores: true }, forged: { discordFrames: 200 }, muted: { discordFrames: 0, relayedKbps: 1, sentKbps: 30 }, unmuted: { discordFrames: 200 }, deafened: { listenerKbps: 0, otherKbps: 60, discordFrames: 200 }, undeafened: { listenerKbps: 60 }, disconnected: { discordFrames: 0, listenerKbps: 0, afterRejoin: 200 }, moved: { discordFrames: 0, listenerKbps: 0, afterRejoin: 200 }, guest: { aimed: ["server-mute"], discordFrames: 200, limits: "unsupported" }, bridgeMuted: { beforeKbps: 40, listenerKbps: 0 }, bridgeDeafened: { discordFrames: 0 }, bridgeRemoved: { channel: null, rejoinRefused: true, backAfterRelease: "mod" }, limits: { published: "not-forwarded-to-discord", guests: "unsupported" } };
   judge(good);
-  const bad = [{ forged: { discordFrames: 0 } }, { muted: { discordFrames: 90, relayedKbps: 1, sentKbps: 30 } }, { muted: { discordFrames: 0, relayedKbps: 40, sentKbps: 30 } }, { muted: { discordFrames: 0, relayedKbps: 0, sentKbps: 0 } }, { deafened: { listenerKbps: 30, otherKbps: 60, discordFrames: 200 } }, { disconnected: { discordFrames: 50, listenerKbps: 0, afterRejoin: 200 } }, { guest: { aimed: [], discordFrames: 200, limits: "unsupported" } }, { bridgeRemoved: { channel: "mod", rejoinRefused: false, backAfterRelease: "mod" } }];
+  const bad = [{ forged: { discordFrames: 0 } }, { muted: { discordFrames: 90, relayedKbps: 1, sentKbps: 30 } }, { muted: { discordFrames: 0, relayedKbps: 40, sentKbps: 30 } }, { muted: { discordFrames: 0, relayedKbps: 0, sentKbps: 0 } }, { deafened: { listenerKbps: 30, otherKbps: 60, discordFrames: 200 } }, { disconnected: { discordFrames: 50, listenerKbps: 0, afterRejoin: 200 } }, { guest: { aimed: [], discordFrames: 200, limits: "unsupported" } }, { bridgeRemoved: { channel: "mod", rejoinRefused: false, backAfterRelease: "mod" } }, { bridgeMuted: { beforeKbps: 40, listenerKbps: 17 } }, { bridgeMuted: { beforeKbps: 0, listenerKbps: 0 } }];
   for (const item of bad) assert.throws(() => judge({ ...good, ...item }), JSON.stringify(item));
   console.log("MODERATION_WITNESS_SELF_TEST_PASS cases=" + String(bad.length + 1));
   process.exit(0);
@@ -139,12 +139,13 @@ try {
   note("limits", { published: read.zellousUsers.serverMute, guests: read.discordGuests.serverMute });
   const own = voiceBridgePubkey(config);
   playDiscord(true);
+  await vmod(owner, speaker.key, { mute: true });
+  await settle();
+  const beforeKbps = (await measure()).listenerKbps;
   await vmod(owner, own, { mute: true });
   await settle();
-  await speaker.evaluate("rig.voice.setMuted(true); 1");
-  await sleep(2000);
-  note("bridgeMuted", { listenerKbps: (await measure()).listenerKbps });
-  await speaker.evaluate("rig.voice.setMuted(false); 1");
+  note("bridgeMuted", { beforeKbps, listenerKbps: (await measure()).listenerKbps });
+  await vmod(owner, speaker.key, { mute: false });
   playDiscord(false);
   await vmod(owner, own, { deaf: true });
   await settle();
