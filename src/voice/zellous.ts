@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
 import { HubForwarding, type ForwardVoice, type ForwardingState } from "./hub-forward.js";
 import { DeadSessionWatch, type WatchedVoice } from "./dead-session.js";
+import { ModerationGate, type GuestAlias, type ModeratedVoice, type ModerationPool, type ModerationView } from "./moderation-gate.js";
 import { capAudioBandwidth, OPUS_MAX_KBPS } from "./limits.js";
 import type { WireAudioTrack, WireEvent, WireEventTarget, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
 
@@ -133,10 +134,39 @@ export class ZellousVoiceBridge {
   private forwardTimer: NodeJS.Timeout | null = null;
   private forwarding: HubForwarding | null = null;
   private deadSessions: DeadSessionWatch | null = null;
+  private moderation: ModerationGate | null = null;
+  private removedFrom: string | null = null;
+  private guestAliases: (channelName: string) => GuestAlias[] = () => [];
+
+  setGuestAliases(aliases: (channelName: string) => GuestAlias[]): void {
+    this.guestAliases = aliases;
+  }
+
+  moderationView(): ModerationView & { removedFrom: string | null } {
+    const view = this.moderation?.view() ?? { blockedSpeakers: [], deafListeners: [], aimedAtGuests: [], suppressedFromZellous: 0, suppressedToZellous: 0 };
+    return { ...view, removedFrom: this.removedFrom };
+  }
+
+  private moderate(): void {
+    const voice = this.ww?.voice as unknown as ModeratedVoice | undefined;
+    if (!this.moderation || !voice || !this.channel) return;
+    const removed = this.moderation.selfRemoved();
+    if (removed && this.removedFrom !== this.channel) {
+      const channel = this.channel;
+      this.removedFrom = channel;
+      this.logger.warn("zellous voice bridge removed by a moderator, staying out until the room empties", { channel, reason: removed });
+      void this.drop(channel);
+    }
+    if (removed) return;
+    this.moderation.setGuests(this.guestAliases(this.channel));
+    this.moderation.tick(voice);
+  }
 
   forwardingSamples(): Array<{ name: string; value: number; kind: "gauge" | "counter" }> {
     const state = this.forwarding?.state();
     return [
+      ...(this.moderation?.samples() ?? []),
+      { name: "voice.moderation.bridge_removed", value: this.removedFrom ? 1 : 0, kind: "gauge" },
       { name: "voice.dead_peer_rebuilds", value: this.deadSessions?.rebuilds ?? 0, kind: "counter" },
       { name: "voice.hub_is_bridge", value: state?.bridgeIsHub ? 1 : 0, kind: "gauge" },
       { name: "voice.hub_video_sources", value: state?.videoSources ?? 0, kind: "gauge" },
@@ -181,6 +211,10 @@ export class ZellousVoiceBridge {
   writeOpus(opus: Buffer, keepalive: boolean = false): boolean {
     const track = this.ww?.voice?.localStream?.getAudioTracks?.()[0];
     if (!track || typeof track.writeRtp !== "function" || !this.channel) return false;
+    if (this.moderation) {
+      if (!keepalive && this.moderation.selfMuted()) { this.moderation.suppressedToZellous += 1; return false; }
+      this.moderation.gateSenders(this.ww?.voice as unknown as ModeratedVoice);
+    }
     const now = Date.now();
     const gap = this.lastWrite === 0 ? 20 : Math.min(now - this.lastWrite, 1000);
     this.lastWrite = now;
@@ -263,7 +297,6 @@ export class ZellousVoiceBridge {
       info.track.onReceiveRtp.subscribe((packet) => {
         const payload: Buffer | undefined = packet?.payload;
         if (!payload || payload.length === 0) return;
-        this.received += 1;
         const sequence: number | undefined = packet?.header?.sequenceNumber;
         if (typeof sequence === "number") {
           const previous = this.lastSequence.get(info.peerPubkey);
@@ -271,6 +304,11 @@ export class ZellousVoiceBridge {
           if (!this.lastSequence.has(info.peerPubkey) && this.lastSequence.size >= 256) this.lastSequence.clear();
           this.lastSequence.set(info.peerPubkey, sequence);
         }
+        if (this.moderation) {
+          this.moderation.gateSenders(this.ww?.voice as unknown as ModeratedVoice);
+          if (this.moderation.selfDeafened() || this.moderation.speakerBlock(info.peerPubkey) !== null) { this.moderation.suppressedFromZellous += 1; return; }
+        }
+        this.received += 1;
         this.onOpus(info.peerPubkey, Buffer.from(payload));
       });
     };
@@ -282,8 +320,21 @@ export class ZellousVoiceBridge {
     if (roles) {
       voice.roles = roles;
       roles.subscribe(this.serverId);
-      roles.addEventListener("updated", () => { if (voice._qualityPending) voice._onQualityEvent?.(voice._qualityPending); });
+      roles.addEventListener("updated", () => { if (voice._qualityPending) voice._onQualityEvent?.(voice._qualityPending); this.moderation?.refresh(); });
     }
+    const wire = this.ww as unknown as { bans: { _mayModerate(serverId: string, author: string, target: string): boolean }; roles: { store: Map<string, { admins?: string[] }> }; pool: ModerationPool };
+    const moderation = new ModerationGate({
+      serverId: this.serverId,
+      self: voiceBridgePubkey(this.config),
+      pool: wire.pool,
+      mayModerate: (author, target) => wire.bans._mayModerate(this.serverId, author, target),
+      admins: () => wire.roles.store.get(this.serverId)?.admins ?? [],
+      report: (pubkey, speaker, listener) => this.logger.info("zellous voice moderation", { peer: pubkey.slice(0, 8), speaker, listener })
+    });
+    this.moderation = moderation;
+    const observed = voice as unknown as { _onPresence(event: { pubkey: string; created_at: number; content: string }): unknown };
+    const onPresence = observed._onPresence;
+    observed._onPresence = (event) => { moderation.presence(event); return onPresence.call(voice, event); };
     this.listen(voice, "dbg", (event) => {
       const detail = event.detail ?? {};
       if (this.config.voiceDiag) this.diag({ k: "dbg", detail: JSON.parse(JSON.stringify(detail, (_key, value) => typeof value === "string" && value.length > 120 ? value.slice(0, 120) : value)) });
@@ -306,7 +357,7 @@ export class ZellousVoiceBridge {
     this.deadSessions = new DeadSessionWatch(() => this.ww?.voice as unknown as WatchedVoice | null, (peer) => this.logger.warn("zellous voice peer rebuilt", { peer: peer.pubkey.slice(0, 8), why: peer.why, forMs: peer.forMs }));
     if (this.forwardTimer) clearInterval(this.forwardTimer);
     this.forwardTimer = setInterval(() => {
-      try { this.deadSessions?.tick(); this.forwarding?.tick(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
+      try { this.deadSessions?.tick(); this.forwarding?.tick(); this.moderate(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
     }, FORWARD_TICK_MS);
     this.forwardTimer.unref();
     this.startDiagnostics(voice);
@@ -315,9 +366,11 @@ export class ZellousVoiceBridge {
 
   join(channelName: string): Promise<void> {
     this.chain = this.chain.then(async () => {
-      if (this.channel === channelName) return;
+      if (this.channel === channelName || this.removedFrom === channelName) return;
       if (this.channel) { this.logger.warn("zellous voice bridge already serves another channel", { active: this.channel, requested: channelName }); return; }
-      await this.session().connect(channelName, { displayName: "Discord bridge" });
+      const voice = this.session();
+      this.moderation?.enter(channelName);
+      await voice.connect(channelName, { displayName: "Discord bridge" });
       this.channel = channelName;
       this.startKeepalive();
       this.announcePresenceBurst(channelName);
@@ -327,11 +380,17 @@ export class ZellousVoiceBridge {
   }
 
   leave(channelName: string): Promise<void> {
+    if (this.removedFrom === channelName) this.removedFrom = null;
+    return this.drop(channelName);
+  }
+
+  private drop(channelName: string): Promise<void> {
     this.chain = this.chain.then(async () => {
       if (this.channel !== channelName) return;
       this.stopKeepalive();
       await this.ww?.voice?.disconnect();
       this.channel = null;
+      this.moderation?.exit();
       this.lastSequence.clear();
       this.logger.info("zellous voice bridge left", { channel: channelName });
     }).catch((error: unknown) => { this.logger.error("zellous voice bridge leave failed", { channel: channelName, message: error instanceof Error ? error.message : String(error) }); });
@@ -352,6 +411,8 @@ export class ZellousVoiceBridge {
     if (this.diagTimer) { clearInterval(this.diagTimer); this.diagTimer = null; }
     if (this.forwardTimer) { clearInterval(this.forwardTimer); this.forwardTimer = null; }
     this.forwarding = null;
+    this.moderation?.close();
+    this.moderation = null;
     this.unlisten();
     this.lastSequence.clear();
     if (this.ww) this.ww.pool.disconnect();
