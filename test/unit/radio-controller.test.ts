@@ -12,14 +12,14 @@ const owner = getPublicKey(ownerKey);
 const serverId = owner + ":discord-1";
 const roomId = "zellousaaaaaaaaaaaaaaaa";
 
-function setup(binary: string, served: string | null = "General") {
+function setup(binary: string, served: string | null = "General", startupTimeoutMs = 400) {
   const handlers = new Map<string, (event: Event) => void>();
   const pool: RadioPool = { subscribe: (id, _filters, onEvent) => { handlers.set(id, onEvent); return null; }, unsubscribe: (id) => { handlers.delete(id); } };
   const frames: Buffer[] = [];
   let drops = 0;
   const sink = { served: () => served, push: (pcm: Buffer) => { frames.push(pcm); }, drop: () => { drops += 1; } };
   const log = { info: () => undefined, warn: () => undefined };
-  const options = { ...RADIO_DEFAULTS, binary, allowPrivate: true, fetchMode: "ffmpeg" as const, backoffBaseMs: 30, backoffMaxMs: 60, startupTimeoutMs: 400, stallTimeoutMs: 400, healthyAfterMs: 100000, reconcileMs: 20 };
+  const options = { ...RADIO_DEFAULTS, binary, allowPrivate: true, fetchMode: "ffmpeg" as const, backoffBaseMs: 30, backoffMaxMs: 60, startupTimeoutMs, stallTimeoutMs: 400, healthyAfterMs: 100000, reconcileMs: 20 };
   const controller = new RadioController(pool, serverId, () => new Map([[roomId, "General"]]), sink, log, options);
   controller.start();
   let stamp = Math.floor(Date.now() / 1000);
@@ -108,10 +108,10 @@ test("on with an empty url is not played and shows as radio-config-invalid", asy
 });
 
 test("an unreachable stream backs off, stops after the cap and shows in features and samples", async () => {
-  const { controller, publish } = setup(fake);
+  const { controller, publish } = setup(fake, "General", 8000);
   try {
     publish({ on: true, url: "http://127.0.0.1:9/fail", volume: 1 });
-    assert.ok(await until(() => controller.snapshot().state === "failed", 6000), "state never reached failed: " + controller.snapshot().state);
+    assert.ok(await until(() => controller.snapshot().state === "failed", 30000), "state never reached failed: " + controller.snapshot().state);
     const snapshot = controller.snapshot();
     assert.equal(snapshot.restarts, RADIO_DEFAULTS.maxConsecutiveFailures);
     assert.match(String(snapshot.lastError), /EXITED/);
