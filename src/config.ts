@@ -21,7 +21,8 @@ export const BRIDGE_RELAYS = [
   "wss://relay.snort.social",
   "wss://relay.nostr.net",
   "wss://nostr.sathoarder.com",
-  "wss://purplerelay.com"
+  "wss://purplerelay.com",
+  "wss://relay.nostrcheck.me"
 ];
 export const BRIDGE_RELAY_QUORUM = 3;
 export const BRIDGE_RELAY_FLOOR = 4;
