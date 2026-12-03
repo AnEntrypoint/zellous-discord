@@ -597,7 +597,8 @@ Bridge role switch, in order; each step is verified before the next and every st
 1. A live Pages pin contains src/policy. Done: f01407b.
 2. zellous ships the bridge role event and a client that accepts state from role holders beside the owner key. Not shipped.
 3. The bridge gets its own signing key (derived from the state seed, never typed), shows its public key in /health, and signs nothing with it yet.
-4. The owner assigns that key the bridge role (publish-bridge-state, bridge-channels, bridge-delete, bridge-flag). Only the owner can: the engine ignores the bridge role granted by anyone else.
+4. The owner assigns that key the bridge role (since wireweave bc78bd6: publish-bridge-state, bridge-delete, bridge-flag, voice-join, voice-speak; bridge-channels is no longer in the role, so ask zellous
+   who may publish the channel list before the owner key leaves). Only the owner can: the engine ignores the bridge role granted by anyone else.
 5. The bridge switches its signer for guests, limits, channel mirror and moderation echoes once mayPublishBridgeState() is true for its key, and falls back to the owner key if it is not.
 6. A witness window with the owner key removed from .env on a copy of the state proves nothing else needs it (the Discover listing and the owner channel list stay owner-signed; mirrored channels move to the bridge's own list event).
 7. The owner decides whether the owner key leaves the host. Key rotation (section 4) is a separate migration.
