@@ -30,6 +30,8 @@ export interface ZellousSideHandlers {
 }
 
 const CUSTOM_CAP = 60;
+const RETRACTED_CAP = 5000;
+export const DELETION_TARGETS = 100;
 
 export class ZellousWriter {
   retryDelays: number[] = PUBLISH_RETRY_MS;
@@ -38,6 +40,7 @@ export class ZellousWriter {
   edits = 0;
   private statusesSent = 0;
   deletes = 0;
+  private readonly retracted = new Set<string>();
   reactionsSent = 0;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly pool: WirePool, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks, private readonly logger: Logger, private readonly watchPool: Pick<WirePool, "subscribe" | "unsubscribe"> = pool) {}
@@ -51,8 +54,8 @@ export class ZellousWriter {
     this.pool.publish(event);
   }
 
-  private deletion(secretKey: Uint8Array, targetId: string, reason = "deleted"): Event {
-    return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", targetId], ["t", BRIDGE_TAG]], content: reason }, secretKey);
+  private deletion(secretKey: Uint8Array, targets: string | string[], reason = "deleted"): Event {
+    return finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [...[targets].flat().map((target) => ["e", target]), ["t", BRIDGE_TAG]], content: reason }, secretKey);
   }
 
   private readonly customs = new Map<string, { status: string; custom: string }>();
@@ -87,6 +90,7 @@ export class ZellousWriter {
     const channelId = message.roomId.replace("room-", "");
     const existing = discordId ? this.links.byDiscord(discordId) : null;
     if (existing && (existing.origin !== "discord" || !correction || existing.text === message.content)) return;
+    if (this.retracted.has(discordId)) return;
     const username = message.author.displayName || message.author.sourceUserId;
     const userId = message.author.sourceUserId || username;
     const secretKey = this.keyFor(userId);
@@ -118,6 +122,7 @@ export class ZellousWriter {
     if (correction) extra.push(["t", "bridge-correction"]);
     const zellousThread = existing?.zellousThread ?? (message.replyTo ? this.links.byDiscord(message.replyTo)?.zellousThread : undefined);
     const signed = await this.worked(bridgedMessageEvent(secretKey, zellousThread ? channelHash(this.serverId, zellousThread) : channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, existing ? Math.max(originalAt, Math.floor(Date.now() / 1000)) : originalAt), secretKey, channelId);
+    if (this.retracted.has(discordId)) return;
     const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: originalAt * 1000, ...(rootId ? { rootId } : {}), ...(message.threadId ? { threadId: message.threadId } : {}), ...(zellousThread ? { zellousThread } : {}) };
     this.echo.rememberZellous(signed.id);
     if (existing) this.links.replace(existing.zellousId, link);
@@ -135,17 +140,50 @@ export class ZellousWriter {
   }
 
   discordDeleted(discordId: string): void {
-    const link = this.links.byDiscord(discordId);
-    if (!link || link.discordIds[0] !== discordId) return;
-    let secretKey: Uint8Array;
-    if (link.origin === "discord" && link.discordUserId) secretKey = this.keyFor(link.discordUserId);
-    else {
-      secretKey = bridgeSecretKey(this.config);
-      if (publicKeyHex(secretKey) !== ownerHex(this.config)) return;
+    this.discordRemoved([discordId]);
+  }
+
+  discordRemoved(discordIds: string[]): number {
+    const bySigner = new Map<string, { secretKey: Uint8Array; targets: string[] }>();
+    let removed = 0;
+    for (const discordId of discordIds) {
+      this.retracted.add(discordId);
+      if (this.retracted.size > RETRACTED_CAP) this.retracted.delete(this.retracted.values().next().value as string);
+      const link = this.links.byDiscord(discordId);
+      if (!link || link.discordIds[0] !== discordId) continue;
+      let secretKey: Uint8Array;
+      if (link.origin === "discord" && link.discordUserId) secretKey = this.keyFor(link.discordUserId);
+      else {
+        secretKey = bridgeSecretKey(this.config);
+        if (publicKeyHex(secretKey) !== ownerHex(this.config)) continue;
+      }
+      this.links.remove(link.zellousId);
+      this.deletes += 1;
+      removed += 1;
+      const signer = publicKeyHex(secretKey);
+      const batch = bySigner.get(signer) ?? { secretKey, targets: [] };
+      batch.targets.push(link.zellousId);
+      bySigner.set(signer, batch);
     }
-    this.links.remove(link.zellousId);
-    this.deletes += 1;
-    this.send(this.deletion(secretKey, link.zellousId));
+    for (const batch of bySigner.values()) this.sendDeletions(batch.secretKey, batch.targets);
+    return removed;
+  }
+
+  reactionsCleared(discordId: string, emoji: { name: string; id: string | null } | null): number {
+    const label = emoji ? (emoji.id ? emoji.name + ":" + emoji.id : emoji.name) : null;
+    const items = this.links.findReactions((item) => item.origin === "discord" && item.discordId === discordId && (label === null || item.emoji === label));
+    const byUser = new Map<string, string[]>();
+    for (const item of items) {
+      if (!item.discordUserId) continue;
+      this.links.removeReaction(item.eventId);
+      byUser.set(item.discordUserId, [...(byUser.get(item.discordUserId) ?? []), item.eventId]);
+    }
+    for (const [userId, targets] of byUser) this.sendDeletions(this.keyFor(userId), targets);
+    return items.length;
+  }
+
+  private sendDeletions(secretKey: Uint8Array, targets: string[]): void {
+    for (let start = 0; start < targets.length; start += DELETION_TARGETS) this.send(this.deletion(secretKey, targets.slice(start, start + DELETION_TARGETS)));
   }
 
   async reaction(reaction: DiscordReaction): Promise<void> {
