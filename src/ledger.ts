@@ -72,13 +72,19 @@ function bridgeActor(source: Source) {
   return { source, sourceUserId: "bridge", bridgePubkey: null, displayName: "bridge", avatarUrl: null };
 }
 
+export function ownsState(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.ZDBRIDGE_PROBE !== "1";
+}
+
 export class Ledger {
   private readonly stateValue: LedgerState;
 
   unscrubbed = 0;
   rewritten = 0;
+  private readonly repair: boolean;
 
-  constructor(private readonly path: string, options: { rewrite?: boolean } = {}) {
+  constructor(private readonly path: string, options: { rewrite?: boolean; repair?: boolean } = {}) {
+    this.repair = options.repair !== false;
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.stateValue = emptyState();
     if (existsSync(this.path)) chmodSync(this.path, 0o600);
@@ -132,7 +138,7 @@ export class Ledger {
     } finally {
       closeSync(fd);
     }
-    if (torn) {
+    if (torn && this.repair) {
       writeFileSync(this.path + ".torn", (torn as { line: string }).line + nl, { mode: 0o600 });
       truncateSync(this.path, goodBytes);
     }

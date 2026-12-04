@@ -42,6 +42,7 @@ assert.equal(health.privilegedIntentsEnabled, expectedConfig.privilegedIntentsEn
 assert.equal(health.gatewayIntents.includes("32768"), expectedConfig.privilegedIntentsEnabled, "gateway intent mismatch");
 for (const feature of ["message-content", "presence", "member-list"]) assert.ok(health.degradedFeatures.includes(feature), "hidden privileged-intent failure");
 assert.equal(health.voiceTokenCount, 2);
+assert.equal(health.ledgerHygiene.rewrittenAtStart, 0, "a probe serve rewrote the ledger it only reads");
 assert.equal(health.startup.channelListReads, 1, "startup read the Discord channel list " + String(health.startup.channelListReads) + " times");
 const proofPath = join(expectedConfig.bridgeStateDir, "voice-proof.json");
 const carried = loadEvidence(expectedConfig.bridgeStateDir);
