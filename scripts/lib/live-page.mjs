@@ -30,7 +30,16 @@ export function recordRun(outcome, cause, path = RUN_FILE) {
   save(path, { outcome, cause, at: Date.now() });
 }
 
-export function harnessCause(since, path = RUN_FILE) {
+export function readRun(since, path = RUN_FILE) {
   const run = read(path);
-  return run && run.at >= since && run.outcome === "harness" ? run.cause : null;
+  return run && run.at >= since ? run : null;
+}
+
+export function judgeWitness(name, failed, since, pinned, paths = {}) {
+  const run = readRun(since, paths.run);
+  if (!run) return "";
+  if (!failed) { clearFailure(name, paths.failure); return ""; }
+  if (run.outcome === "harness") return "not recorded against the live page: " + run.cause;
+  recordFailure(name, run.cause, pinned, paths.failure);
+  return "recorded as a live-page failure: " + run.cause;
 }

@@ -275,6 +275,16 @@ Why: seven pins in five hours on 2026-12-03/04 could not be absorbed by a window
 
 npm run graph:check (offline window) loads the built bridge with a resolve hook and fails if wireweave loads a file the import graph lacks, if a file loaded at runtime is in none of the three lists of scripts/lib/wireweave-wire.mjs (wire, quiet, barrel only), if a file in the bridge's graph is only listed as barrel only, or if the built bridge imports a wireweave specifier src does not show. When it names a new file, read it, decide whether the bridge must do its half of it, and list it in the same commit as the follow.
 
+### Browser witness failures (cause work of 2026-12-04)
+
+The driver (scripts/playwriter.mjs) names a cause for every failed browser run (BROWSER_CAUSE, scripts/lib/browser-cause.mjs, npm run browser:cause).
+
+- "Inspected target navigated or closed" during warmup: zellous docs/js/page/boot.js reloads the page once when boot takes over 25 s or anything throws before the app is ready. Warmup writes nothing, so the whole run is retried once. The same error after warmup is not retried, because earlier steps may have sent messages.
+- "[zellous boot]" console error other than the 25 s watchdog: the live page threw on load. Not retried; recorded as a live-page failure.
+- "fetch failed", connection refused on the debug port: the browser itself exited. Measured with npm run browser:probe on 2026-12-04: on the browser root shared with the hyperagent project it exited about 5 and a half minutes after launch (05:13Z run: 415 s, the 04:08Z and 04:22Z witness runs: about 340 s), with Chromium reporting a clean exit; on the bridge's own root it answered for 536 s to the end of the probe. Which process closes the shared browser is not established. The bridge now always uses its own root (GM_BROWSER_CWD overrides). Not retried.
+
+When a window witness that drove the browser fails for a cause that is not the harness's, scripts/final-window.mjs records it in data/live-page-failure.json, which turns pin-drift red if the bridge lags and allows an early follow; the same witness passing clears it.
+
 ### What hosted CI may check
 
 Hosted CI builds the runtime image with its npm cache and runs the pin monitor. Checks run on this host through the gate. One exception, decided by the owner on 2026-12-03: the two image inspection steps in .github/workflows/ci.yml stay in CI, because they need a docker daemon this host lacks. They assert that the image runs unprivileged and holds no secrets or state (no .env, ledger, tests or docs), and that it declares the /ready health check. Nothing else that this host can run is added to CI.
