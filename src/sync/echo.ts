@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PacingMemory, PacingSlots } from "../live/room-rules.js";
 
 interface EchoState {
   discordIds: string[];
   zellousIds: string[];
   nonces: string[];
   discordSeen: string[];
+  pacing?: Record<string, PacingSlots>;
 }
 
 export class BridgeEchoStore {
@@ -14,6 +16,7 @@ export class BridgeEchoStore {
   private zellousIds: Set<string>;
   private nonces: Set<string>;
   private discordSeen: Set<string>;
+  private readonly paced: Record<string, PacingSlots>;
 
   constructor(stateDir: string) {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -23,10 +26,15 @@ export class BridgeEchoStore {
     this.zellousIds = new Set(state.zellousIds ?? []);
     this.nonces = new Set(state.nonces ?? []);
     this.discordSeen = new Set(state.discordSeen ?? []);
+    this.paced = state.pacing ?? {};
+  }
+
+  pacing(side: "discord" | "zellous"): PacingMemory {
+    return { read: () => this.paced[side] ?? {}, write: (slots) => { this.paced[side] = slots; this.persist(); } };
   }
 
   private persist(): void {
-    const state: EchoState = { discordIds: [...this.discordIds], zellousIds: [...this.zellousIds], nonces: [...this.nonces], discordSeen: [...this.discordSeen] };
+    const state: EchoState = { discordIds: [...this.discordIds], zellousIds: [...this.zellousIds], nonces: [...this.nonces], discordSeen: [...this.discordSeen], pacing: this.paced };
     writeFileSync(this.path, JSON.stringify(state), { mode: 0o600 });
   }
 

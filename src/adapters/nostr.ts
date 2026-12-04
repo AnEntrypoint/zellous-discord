@@ -86,12 +86,14 @@ export class NostrAdapter implements BridgeAdapter {
     });
     this.zellousRules = new ZellousRules({
       serverId,
+      memory: echo.pacing("zellous"),
       state: () => this.staffDeletions.policyStore().state(serverId),
       read: () => this.staffDeletions.reads.hasRead(),
       blocked: (pubkey, route, reason) => this.logger.info("zellous content withheld from discord", { author: pubkey.slice(0, 8), route, reason })
     });
     this.discordAuthors = new DiscordAuthors({
       serverId,
+      memory: echo.pacing("discord"),
       store: this.staffDeletions.policyStore(),
       read: () => this.staffDeletions.reads.hasRead(),
       admission: this.discordAdmission,

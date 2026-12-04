@@ -1,6 +1,6 @@
 import { policy, type PolicyStoreLike } from "wireweave";
 import type { MetricSample } from "../observability.js";
-import { AuthorHistory, RULES_FIRST_READ_WAIT_MS, type Said } from "./room-rules.js";
+import { AuthorHistory, RULES_FIRST_READ_WAIT_MS, type PacingMemory, type Said } from "./room-rules.js";
 
 export type AuthorRoute = "message" | "edit" | "reaction" | "typing" | "forum-post" | "forum-reply";
 
@@ -19,16 +19,19 @@ export interface DiscordAuthorPorts {
   blocked(pubkey: string, route: AuthorRoute, reason: string): void;
   admission?: { needed(pubkey: string): boolean; admit(pubkey: string): Promise<boolean> };
   waitMs?: number;
+  memory?: PacingMemory;
 }
 
 export class DiscordAuthors implements DiscordAuthorBar {
   private readonly startedAt = Date.now();
   private readonly counts = new Map<string, number>();
-  private readonly history = new AuthorHistory();
+  private readonly history: AuthorHistory;
   withheld = 0;
   judgedUnread = 0;
 
-  constructor(private readonly ports: DiscordAuthorPorts) {}
+  constructor(private readonly ports: DiscordAuthorPorts) {
+    this.history = new AuthorHistory(ports.memory);
+  }
 
   async settled(): Promise<void> {
     const deadline = this.startedAt + (this.ports.waitMs ?? RULES_FIRST_READ_WAIT_MS);
