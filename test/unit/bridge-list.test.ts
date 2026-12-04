@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
 import { bytesToHex } from "nostr-tools/utils";
 import { loadConfig } from "../../src/config.js";
@@ -12,6 +10,7 @@ import { buildOwnerBundle } from "../../src/live/discover.js";
 import { mapZellousChannelToRoom, type ZellousChannelLike } from "../../src/mappers.js";
 import { channelStateContent, dtag, parseChannelState } from "../../src/nostr.js";
 import type { RoomRecord } from "../../src/types.js";
+import { tempDir } from "../tmp.js";
 
 const id = "1".repeat(18);
 const category = "9".repeat(18);
@@ -38,7 +37,7 @@ test("the owner channel list no longer carries mirrored channels", () => {
 });
 
 test("the owner key signs the bridge list until the bridge key holds the role", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-list-"));
+  const dir = tempDir("zdb-list-");
   const secret = generateSecretKey();
   const owner = publicKeyHex(secret);
   const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", ZELLOUS_SERVER_OWNER_HEX: owner, BRIDGE_PRIVATE_KEY_HEX: bytesToHex(secret), BRIDGE_STATE_DIR: dir });

@@ -1,4 +1,3 @@
-import { tmpdir } from "node:os";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -7,8 +6,9 @@ import { join } from "node:path";
 import { Ledger } from "../../src/ledger.js";
 import { MappingStore } from "../../src/mapping.js";
 import type { MessageRecord, RoomRecord } from "../../src/types.js";
+import { tempDir } from "../tmp.js";
 
-const scratchRoot = join(tmpdir(), "zellous-discord-tests");
+const scratchRoot = tempDir("zellous-discord-tests-");
 
 function makeRoom(id: string): RoomRecord {
   const now = Date.now();

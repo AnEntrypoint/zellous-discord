@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Event, Filter } from "nostr-tools";
@@ -17,6 +16,7 @@ import { ZellousWriter } from "../../src/live/zellous-writer.js";
 import { publicKeyHex } from "../../src/identity.js";
 import type { Config } from "../../src/config.js";
 import type { MessageRecord } from "../../src/types.js";
+import { tempDir } from "../tmp.js";
 
 const owner = generateSecretKey();
 const server = getPublicKey(owner) + ":test";
@@ -30,7 +30,7 @@ function moderation(ns: string, target: string, body: Record<string, unknown> = 
   return finalizeEvent({ kind: 30078, created_at: clock, tags: [["d", "zellous-" + ns + ":" + server + ":" + target], ["s", server]], content: JSON.stringify(body) }, owner);
 }
 
-function rig(bridgeKey: Uint8Array | null = null, dir = mkdtempSync(join(tmpdir(), "zdb-authors-"))) {
+function rig(bridgeKey: Uint8Array | null = null, dir = tempDir("zdb-authors-")) {
   let deliver: (event: Event) => void = () => undefined;
   const policyPool = { subscribe: (id: string, _filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string) => void) => { if (id.startsWith("zdb-policy-read")) queueMicrotask(() => { for (const url of ["a", "b", "c"]) onEose?.(url); }); else deliver = onEvent; }, unsubscribe: () => undefined };
   const staff = new StaffDeletions({ serverId: server, relays: 3, pool: policyPool });

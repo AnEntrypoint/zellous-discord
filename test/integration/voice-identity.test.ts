@@ -1,12 +1,12 @@
-import { tmpdir } from "node:os";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { VoiceIdentityLedger } from "../../src/voice/identity.js";
+import { tempDir } from "../tmp.js";
 
-const scratchRoot = join(tmpdir(), "zellous-discord-tests");
+const scratchRoot = tempDir("zellous-discord-tests-");
 
 test("per-user voice identities are distinct and stable across restart", () => {
   const dir = join(scratchRoot, randomUUID());

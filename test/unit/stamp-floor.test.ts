@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { continueStamps, type StampedTemplate } from "../../src/voice/stamp-floor.js";
+import { tempDir } from "../tmp.js";
 
 const NOW = 1000000;
 
@@ -14,7 +14,7 @@ function signer(path: string) {
 }
 
 test("voice events signed after a restart are dated after everything signed before it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-stamp-"));
+  const dir = tempDir("zdb-stamp-");
   const path = join(dir, "voice-stamp");
   const before = signer(path);
   assert.equal(before("zellous-voice:room", NOW + 35), NOW + 35);

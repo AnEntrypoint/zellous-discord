@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { chimePcm, FAILURE_NOTICE, RECOVERY_NOTICE, VoiceFeedback, type ChannelVoiceState } from "../../src/voice/feedback.js";
 import { Welcome, WELCOME_HEADING, WELCOME_TEXT } from "../../src/live/welcome.js";
 import { quietPin } from "../../src/live/render.js";
 import { customStatusHolders, customStatusText } from "../../src/mappers.js";
 import { AudioSettings } from "../../src/voice/audio-settings.js";
+import { tempDir } from "../tmp.js";
 
 const state = (extra: Partial<ChannelVoiceState> = {}): ChannelVoiceState => ({ channelId: "c", discordHumans: 1, zellousListeners: 0, joined: true, healthy: true, ...extra });
 
@@ -66,7 +66,7 @@ test("the join and leave chime is off by default and quiet when on", async () =>
 });
 
 test("the welcome message is posted and pinned once per channel, and a failed pin retries without reposting", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-welcome-"));
+  const dir = tempDir("zdb-welcome-");
   try {
     const calls: string[] = [];
     let pinFails = true;

@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../../src/config.js";
 import { publicKeyHex } from "../../src/identity.js";
 import { voiceBridgeKey } from "../../src/voice/zellous.js";
+import { tempDir } from "../tmp.js";
 
 const base = { DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: "" };
 
 test("the bridge voice key sorts above peers so the bridge is the offerer, and it is cached at mode 600", () => {
-  const dir = mkdtempSync(join(tmpdir(), "vbk-"));
+  const dir = tempDir("vbk-");
   const config = loadConfig({ ...base, BRIDGE_STATE_DIR: dir, VOICE_BRIDGE_OFFERER_PREFIX: "ff" });
   const key = voiceBridgeKey(config);
   const pubkey = publicKeyHex(key);
@@ -21,7 +21,7 @@ test("the bridge voice key sorts above peers so the bridge is the offerer, and i
 });
 
 test("an empty prefix keeps the plain derived key", () => {
-  const dir = mkdtempSync(join(tmpdir(), "vbk-"));
+  const dir = tempDir("vbk-");
   const plain = publicKeyHex(voiceBridgeKey(loadConfig({ ...base, BRIDGE_STATE_DIR: dir, VOICE_BRIDGE_OFFERER_PREFIX: "" })));
   const vanity = publicKeyHex(voiceBridgeKey(loadConfig({ ...base, BRIDGE_STATE_DIR: dir, VOICE_BRIDGE_OFFERER_PREFIX: "f" })));
   assert.notEqual(plain, vanity);

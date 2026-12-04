@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { CATCHUP_MAX_MS, CATCHUP_OVERLAP_MS, DowntimeCatchUp, snowflakeAt } from "../../src/live/catchup.js";
+import { tempDir } from "../tmp.js";
 
 function rig(stored: Record<string, string[]>) {
   const clock = { at: 1_800_000_000_000 };
-  const catchUp = new DowntimeCatchUp(join(mkdtempSync(join(tmpdir(), "zdb-catch-")), "alive.json"), () => clock.at);
+  const catchUp = new DowntimeCatchUp(join(tempDir("zdb-catch-"), "alive.json"), () => clock.at);
   const asked: string[] = [];
   const delivered: string[] = [];
   const ports = (known: string[]) => ({

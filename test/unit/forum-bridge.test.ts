@@ -1,8 +1,6 @@
 import type { Event } from "nostr-tools";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateSecretKey } from "nostr-tools/pure";
 import { pathToFileURL } from "node:url";
@@ -14,17 +12,18 @@ import { buildForumPost, buildForumReply, snowflakeMs } from "../../src/forum/ev
 import { ForumStore } from "../../src/forum/store.js";
 import { Logger } from "../../src/logger.js";
 import { discordMessageKey, liveClientAuthor } from "../../src/live/source.js";
+import { tempDir } from "../tmp.js";
 
 const serverId = "ownerhex:discord-367741339393327104";
 const forumId = "1046993089752993792";
-const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: "", BRIDGE_STATE_DIR: mkdtempSync(join(tmpdir(), "zdb-forum-seed-")) });
+const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: "", BRIDGE_STATE_DIR: tempDir("zdb-forum-seed-") });
 const logger = new Logger("error", function() {});
 
 function harness(startedAt = Date.now(), authors: DiscordAuthorBar | null = null) {
   const published: Event[] = [];
   const calls: Array<{ method: string; path: string; body?: Body }> = [];
   const pool = { publish: (event: Event) => { published.push(event); }, subscribe: () => {}, unsubscribe: () => {} };
-  const dir = mkdtempSync(join(tmpdir(), "zdb-forum-"));
+  const dir = tempDir("zdb-forum-");
   const store = new ForumStore(dir, startedAt);
   const threads: Array<{ id: string; name?: string; parent_id: string }> = [];
   const messages: Record<string, DiscordMsg[]> = {};

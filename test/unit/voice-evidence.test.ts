@@ -1,23 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { statSync, writeFileSync } from "node:fs";
 import { EVIDENCE_MAX_AGE_MS, evidencePath, loadEvidence, saveEvidence } from "../../src/voice/evidence.js";
 import { emptyVoiceProof, mergeVoiceProof, voiceReadiness } from "../../src/voice/readiness.js";
 import { loadConfig } from "../../src/config.js";
+import { tempDir } from "../tmp.js";
 
 const complete = { identityCount: 1, frameCount: 40, discordToZellousFrames: 20, zellousToDiscordFrames: 20, discordToZellousAudible: 9, zellousToDiscordAudible: 11, mixedAudio: true };
 
 test("evidence is saved at mode 600 and reloaded", () => {
-  const dir = mkdtempSync(join(tmpdir(), "evidence-"));
+  const dir = tempDir("evidence-");
   saveEvidence(dir, { proof: complete, evidenceAt: Date.now() });
   assert.equal(statSync(evidencePath(dir)).mode & 0o777, 0o600);
   assert.deepEqual(loadEvidence(dir)?.proof, { ...complete, identityCount: 0 });
 });
 
 test("evidence older than the maximum age, from the future or corrupt is ignored", () => {
-  const dir = mkdtempSync(join(tmpdir(), "evidence-"));
+  const dir = tempDir("evidence-");
   const now = Date.now();
   saveEvidence(dir, { proof: complete, evidenceAt: now - EVIDENCE_MAX_AGE_MS - 1000 });
   assert.equal(loadEvidence(dir, now), null);
@@ -44,7 +43,7 @@ test("carried evidence never supplies identities or mixing and expires after thi
   assert.equal(merged.identityCount, 0);
   assert.equal(merged.mixedAudio, false);
   assert.equal(EVIDENCE_MAX_AGE_MS, 30 * 60 * 1000);
-  const dir = mkdtempSync(join(tmpdir(), "evidence-"));
+  const dir = tempDir("evidence-");
   const now = Date.now();
   saveEvidence(dir, { proof: complete, evidenceAt: now - 29 * 60 * 1000 });
   assert.notEqual(loadEvidence(dir, now), null);

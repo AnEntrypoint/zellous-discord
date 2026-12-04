@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backupNames, backupStatus, createBackup, readBackup, restoreBackup, runBackupCycle, verifyBackup } from "../../src/backup.js";
 import { Ledger } from "../../src/ledger.js";
+import { tempDir } from "../tmp.js";
 
 function state(): string {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-state-"));
+  const dir = tempDir("zdb-state-");
   writeFileSync(join(dir, "bridge-seed.json"), JSON.stringify({ seedHex: "ab".repeat(32) }), { mode: 0o600 });
   const ledger = new Ledger(join(dir, "bridge-ledger.jsonl"));
   ledger.createCheckpoint("discord", 1);
@@ -23,7 +23,7 @@ function state(): string {
 
 test("a backup holds the identity, ledger and peer state, never logs, compaction leftovers or .env, at mode 600", () => {
   const dir = state();
-  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  const out = tempDir("zdb-backups-");
   const result = createBackup(dir, out, { now: new Date("2026-11-29T22:00:00Z") });
   assert.equal(backupNames(out)[0], "20261129T220000Z");
   const names = readdirSync(result.dir);
@@ -38,14 +38,14 @@ test("a backup holds the identity, ledger and peer state, never logs, compaction
 
 test("verify restores into a scratch ledger, compares the seed with the live one and restore refuses a non-empty target", () => {
   const dir = state();
-  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  const out = tempDir("zdb-backups-");
   const made = createBackup(dir, out);
   const verified = verifyBackup(made.dir, { liveStateDir: dir });
   assert.equal(verified.ledgerRecords, 2);
   assert.equal(verified.seedMatchesLive, true);
   writeFileSync(join(dir, "bridge-seed.json"), JSON.stringify({ seedHex: "cd".repeat(32) }));
   assert.equal(verifyBackup(made.dir, { liveStateDir: dir }).seedMatchesLive, false);
-  const target = join(mkdtempSync(join(tmpdir(), "zdb-restore-")), "data");
+  const target = join(tempDir("zdb-restore-"), "data");
   assert.equal(restoreBackup(made.dir, target), 4);
   assert.equal(JSON.parse(readFileSync(join(target, "bridge-seed.json"), "utf8")).seedHex, "ab".repeat(32));
   assert.equal(new Ledger(join(target, "bridge-ledger.jsonl")).getState().checkpoints.get("discord"), 2);
@@ -55,21 +55,21 @@ test("verify restores into a scratch ledger, compares the seed with the live one
 
 test("a flipped byte or a missing seed fails loudly", () => {
   const dir = state();
-  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  const out = tempDir("zdb-backups-");
   const made = createBackup(dir, out);
   const stored = join(made.dir, readdirSync(made.dir).find((name) => name.startsWith("forum-map")) ?? "");
   const bytes = readFileSync(stored);
   bytes[bytes.length - 12] ^= 0xff;
   writeFileSync(stored, bytes);
   assert.throws(() => readBackup(made.dir));
-  const empty = mkdtempSync(join(tmpdir(), "zdb-state-"));
+  const empty = tempDir("zdb-state-");
   writeFileSync(join(empty, "forum-map.json"), "{}");
   assert.throws(() => createBackup(empty, out), /bridge-seed\.json is missing/);
 });
 
 test("an encrypted backup needs the passphrase, a wrong one fails and the seed is not readable in the files", () => {
   const dir = state();
-  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  const out = tempDir("zdb-backups-");
   const made = createBackup(dir, out, { passphrase: "correct horse battery staple" });
   assert.equal(made.encrypted, true);
   assert.throws(() => readBackup(made.dir), /encrypted/);
@@ -82,7 +82,7 @@ test("an encrypted backup needs the passphrase, a wrong one fails and the seed i
 
 test("pruning keeps the newest N backups and never the partial directory", () => {
   const dir = state();
-  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  const out = tempDir("zdb-backups-");
   for (let day = 1; day <= 4; day += 1) createBackup(dir, out, { keep: 2, now: new Date("2026-11-0" + String(day) + "T10:00:00Z") });
   assert.deepEqual(backupNames(out), ["20261104T100000Z", "20261103T100000Z"]);
   assert.ok(!readdirSync(out).some((name) => name.endsWith(".partial")));
@@ -90,7 +90,7 @@ test("pruning keeps the newest N backups and never the partial directory", () =>
 
 test("a backup cycle restores into scratch, compares the seed, records last-run.json and keeps 14 by default", () => {
   const dir = state();
-  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  const out = tempDir("zdb-backups-");
   for (let day = 10; day <= 26; day += 1) createBackup(dir, out, { keep: 99, now: new Date("2026-11-" + String(day) + "T10:00:00Z") });
   const now = new Date("2026-11-29T04:15:00Z");
   const cycle = runBackupCycle(dir, out, { now });
@@ -105,9 +105,9 @@ test("a backup cycle restores into scratch, compares the seed, records last-run.
 });
 
 test("a failed cycle records the failure and rethrows; no status file means age -1", () => {
-  const out = mkdtempSync(join(tmpdir(), "zdb-backups-"));
+  const out = tempDir("zdb-backups-");
   assert.equal(backupStatus(out).ageSeconds, -1);
-  const empty = mkdtempSync(join(tmpdir(), "zdb-state-"));
+  const empty = tempDir("zdb-state-");
   assert.throws(() => runBackupCycle(empty, out, { now: new Date("2026-11-29T04:15:00Z") }), /bridge-seed\.json is missing/);
   const status = backupStatus(out, Date.parse("2026-11-29T05:15:00Z"));
   assert.equal(status.ok, false);

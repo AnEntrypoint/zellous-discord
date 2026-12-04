@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ledger } from "../../src/ledger.js";
+import { tempDir } from "../tmp.js";
 
 test("a ledger larger than the read chunk loads every record and survives multibyte text across chunk edges", () => {
-  const dir = mkdtempSync(join(tmpdir(), "stream-"));
+  const dir = tempDir("stream-");
   const path = join(dir, "ledger.jsonl");
   const ledger = new Ledger(path);
   const big = "é".repeat(5000);
@@ -18,7 +18,7 @@ test("a ledger larger than the read chunk loads every record and survives multib
 });
 
 test("a ledger whose last line has no newline and a torn tail loads and truncates exactly", () => {
-  const dir = mkdtempSync(join(tmpdir(), "stream-"));
+  const dir = tempDir("stream-");
   const path = join(dir, "ledger.jsonl");
   const ledger = new Ledger(path);
   ledger.createCheckpoint("discord", 1);
