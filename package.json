@@ -128,7 +128,8 @@
     "limiter:vectors": "node scripts/limiter-vectors.mjs",
     "voice:rail-witness": "node scripts/voice-rail-witness.mjs",
     "restart:resume": "node scripts/restart-resume-check.mjs",
-    "hub:relay-check": "node scripts/hub-relay-check.mjs"
+    "hub:relay-check": "node scripts/hub-relay-check.mjs",
+    "browser:probe": "node scripts/browser-life-probe.mjs"
   },
   "dependencies": {
     "@discordjs/voice": "0.19.2",
