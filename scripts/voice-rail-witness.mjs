@@ -13,6 +13,11 @@ export function judgeRail(probe) {
   assert.equal(probe.joinedVoice, false, "the visitor joined voice, so this is not a before-join read");
   assert.equal(probe.bridgeConnected, true, "the bridge peer is not in any Zellous voice room (health zellousVoiceBridge.connected=" + String(probe.bridgeConnected) + "), so the rail cannot show it: " + JSON.stringify(probe.occupantNames));
   assert.ok(probe.voiceChannelNames.length > 0, "no voice channel in the rail");
+  if (probe.guestsPresent > 0) {
+    assert.ok((probe.guestRows ?? []).length > 0, "people are in a bridged Discord voice channel and the rail lists none of them via Discord: " + JSON.stringify(probe.occupantNames));
+    assert.ok((probe.guestsUnderVoiceChannel ?? []).length >= probe.guestRows.length, "a Discord guest is listed outside every voice channel");
+    return;
+  }
   assert.ok((probe.occupantUnderVoiceChannel ?? []).length > 0, "Discord bridge is not listed under a voice channel in the rail: " + JSON.stringify(probe.occupantUnderVoiceChannel));
   assert.ok(probe.occupantNames.some(function(name) { return /Discord bridge$/.test(name); }), "the rail does not show Discord bridge as a voice room occupant before join: " + JSON.stringify(probe.occupantNames));
 }
@@ -25,14 +30,19 @@ function selfTest() {
     try { judgeRail(value); } catch { threw = true; }
     assert.ok(threw, label + " did not fail");
   }
-  console.log("VOICE_RAIL_WITNESS_SELF_TEST_PASS cases=8");
+  const guests = { ...good, guestsPresent: 1, guestRows: ["Ann"], guestsUnderVoiceChannel: ["a"], occupantNames: [], occupantUnderVoiceChannel: [] };
+  judgeRail(guests);
+  assert.throws(() => judgeRail({ ...guests, guestRows: [], guestsUnderVoiceChannel: [] }), "a missing guest did not fail");
+  assert.throws(() => judgeRail({ ...guests, guestsUnderVoiceChannel: [] }), "a guest outside every channel did not fail");
+  assert.throws(() => judgeRail({ ...guests, guestsPresent: 0 }), "no guests and no bridge occupant did not fail");
+  console.log("VOICE_RAIL_WITNESS_SELF_TEST_PASS cases=12");
 }
 
 async function main() {
   const config = loadConfigFromEnvFile();
   const serverId = resolveServerId(config, ownerHex(config));
   const joinStep = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";localStorage.removeItem('zn_servers');localStorage.removeItem('zn_lastServer');await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
-  const probe = "eval=(function(){var z=window.__zellous;var body=String(document.body.innerText||'');var voice=[];var occupants=[];try{var rooms=(z.wireweave.channels.channels||[]).filter(function(c){return c.type==='voice'||c.type==='audio'});voice=rooms.map(function(c){return String(c.name)})}catch(e){}var els=Array.from(document.querySelectorAll('*')).filter(function(e){return String(e.textContent||'').indexOf('Discord bridge')>=0&&!Array.from(e.children).some(function(c){return String(c.textContent||'').indexOf('Discord bridge')>=0})});occupants=els.map(function(e){return String(e.textContent).trim().slice(0,80)});var links=Array.from(document.querySelectorAll('a[title]')).filter(function(l){return voice.indexOf(String(l.getAttribute('title')).split(': published by the bridge')[0])>=0});var under=els.map(function(e){var prev=null;links.forEach(function(l){if(l.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)prev=l});return prev?String(prev.getAttribute('title')).split(': published by the bridge')[0]:''}).filter(Boolean);var joined=false;try{joined=Boolean(z.wireweave.voice&&z.wireweave.voice.roomId)}catch(e){}return JSON.stringify({railLoaded:body.length>200,joinedVoice:joined,voiceChannelNames:voice,occupantNames:occupants,occupantUnderVoiceChannel:under,bodyHasName:body.indexOf('Discord bridge')>=0})})()";
+  const probe = "eval=(function(){var z=window.__zellous;var body=String(document.body.innerText||'');var voice=[];var occupants=[];try{var rooms=(z.wireweave.channels.channels||[]).filter(function(c){return c.type==='voice'||c.type==='audio'});voice=rooms.map(function(c){return String(c.name)})}catch(e){}var els=Array.from(document.querySelectorAll('*')).filter(function(e){return String(e.textContent||'').indexOf('Discord bridge')>=0&&!Array.from(e.children).some(function(c){return String(c.textContent||'').indexOf('Discord bridge')>=0})});occupants=els.map(function(e){return String(e.textContent).trim().slice(0,80)});var links=Array.from(document.querySelectorAll('a[title]')).filter(function(l){return voice.indexOf(String(l.getAttribute('title')).split(': published by the bridge')[0])>=0});var under=els.map(function(e){var prev=null;links.forEach(function(l){if(l.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)prev=l});return prev?String(prev.getAttribute('title')).split(': published by the bridge')[0]:''}).filter(Boolean);var rows=Array.from(document.querySelectorAll('.vu[data-via=discord]'));var guestRows=rows.map(function(e){var n=e.querySelector('.ds-g3-vu-nm');return String(n?n.textContent:e.textContent).trim().slice(0,80)});var guestUnder=rows.map(function(e){var prev=null;links.forEach(function(l){if(l.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)prev=l});return prev?String(prev.getAttribute('title')).split(': published by the bridge')[0]:''}).filter(Boolean);var joined=false;try{joined=Boolean(z.wireweave.voice&&z.wireweave.voice.roomId)}catch(e){}return JSON.stringify({railLoaded:body.length>200,joinedVoice:joined,voiceChannelNames:voice,occupantNames:occupants,occupantUnderVoiceChannel:under,guestRows:guestRows,guestsUnderVoiceChannel:guestUnder,bodyHasName:body.indexOf('Discord bridge')>=0})})()";
   const scratch = join(scratchRoot(), "zellous-discord");
   mkdirSync(scratch, { recursive: true });
   const shot = join(scratch, "voice-rail.png");
@@ -43,9 +53,10 @@ async function main() {
   const health = await (await fetch("http://127.0.0.1:" + String(config.healthPort) + "/health", { signal: AbortSignal.timeout(10000) })).json();
   value.bridgeConnected = health.zellousVoiceBridge?.connected === true;
   value.bridgeChannel = health.zellousVoiceBridge?.channel ?? null;
+  value.guestsPresent = Number(health.guests?.present ?? 0);
   writeFileSync(join(scratch, "voice-rail-result.json"), JSON.stringify(value), { mode: 0o600 });
   judgeRail(value);
-  console.log("VOICE_RAIL_WITNESS_PASS occupants=" + JSON.stringify(value.occupantNames) + " voiceChannels=" + String(value.voiceChannelNames.length));
+  console.log("VOICE_RAIL_WITNESS_PASS occupants=" + JSON.stringify(value.occupantNames) + " discordGuestsListed=" + String(value.guestRows.length) + " discordGuestsPresent=" + String(value.guestsPresent) + " voiceChannels=" + String(value.voiceChannelNames.length));
 }
 
 if (process.argv.includes("--self-test")) selfTest();
