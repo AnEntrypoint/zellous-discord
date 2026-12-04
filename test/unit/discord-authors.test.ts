@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Event, Filter } from "nostr-tools";
+import { policy } from "wireweave";
 import { BridgeEchoStore } from "../../src/sync/echo.js";
 import { DiscordAuthors } from "../../src/live/discord-authors.js";
 import { MessageLinks } from "../../src/live/links.js";
@@ -38,7 +39,8 @@ function rig() {
   const config = { bridgeStateDir: dir, mentionMap: new Map<string, string>() } as Config;
   const writer = new ZellousWriter(config, server, pool as never, new BridgeEchoStore(dir), new MessageLinks(null), { info: () => undefined, warn: () => undefined } as never);
   const blocked: string[] = [];
-  const authors = new DiscordAuthors({ serverId: server, store: staff.policyStore(), read: () => staff.reads.hasRead(), blocked: (_pubkey, route, reason) => blocked.push(route + ":" + reason), waitMs: 2000 });
+  const pace = (pubkey: string, name: string) => { const state = staff.policyStore().state(server); const seconds = policy.slowmodeFor(state, pubkey, name); return seconds > 0 ? { seconds, since: policy.slowmodeOf(state, name)?.since ?? 0 } : null; };
+  const authors = new DiscordAuthors({ serverId: server, store: staff.policyStore(), read: () => staff.reads.hasRead(), blocked: (_pubkey, route, reason) => blocked.push(route + ":" + reason), pace, waitMs: 2000 });
   writer.authors = authors;
   const send = (userId: string, id: string, content: string, correction = false) => writer.message({ messageId: "message-" + id, discordId: id, zellousEventId: null, roomId: "room-" + channel, author: { source: "discord", sourceUserId: userId, bridgePubkey: null, displayName: userId, avatarUrl: null }, content, createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 } as MessageRecord, correction);
   const carried = () => published.filter((event) => event.kind === 42).map((event) => event.content);
@@ -67,6 +69,22 @@ test("a banned or timed out Discord author is not carried into Zellous, and is a
   assert.deepEqual(r.carried(), ["before", "bystander", "after unban"]);
   assert.deepEqual(r.blocked, ["message:banned", "edit:banned", "reaction:banned", "message:timed-out"]);
   assert.deepEqual(r.authors.report().byReason, { banned: 3, "timed-out": 1 });
+  r.close();
+});
+
+test("slowmode set by the owner holds a too-soon Discord message back, and its edit too", async () => {
+  const r = rig();
+  await r.authors.settled();
+  clock += 1;
+  r.deliver(finalizeEvent({ kind: 30078, created_at: clock, tags: [["d", "zellous-rules:" + server], ["s", server]], content: JSON.stringify({ slowmode: { ["room-" + channel]: 600 }, slowmodeSince: { ["room-" + channel]: clock - 10 } }) }, owner));
+  await r.settle();
+  await r.send(author, "1000000000000000021", "first");
+  await r.send(author, "1000000000000000022", "too soon");
+  await r.send(author, "1000000000000000022", "too soon, edited", true);
+  await r.send(author, "1000000000000000021", "first, edited", true);
+  await r.send(bystander, "1000000000000000023", "someone else");
+  assert.deepEqual(r.carried(), ["first", "first, edited", "someone else"]);
+  assert.deepEqual(r.authors.report().byReason, { slowmode: 1 });
   r.close();
 });
 

@@ -33,6 +33,8 @@ declare module "wireweave" {
     isPublic(channels: ReadonlyArray<{ id?: unknown; restricted?: unknown; parentChannelId?: unknown }>, channelId: string): boolean;
     POLICY_KIND: number;
     mayPublishBridgeState(state: PolicyStateLike, pubkey: string): boolean;
+    slowmodeOf(state: PolicyStateLike, channel: string): { seconds: number; since: number } | null;
+    slowmodeFor(state: PolicyStateLike, subject: string, channel: string): number;
   };
   export const createWireweave: (options: Record<string, unknown>) => unknown;
   export const RelayPool: unknown;
