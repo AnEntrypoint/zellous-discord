@@ -62,6 +62,10 @@ export class PolicyHealth {
     return this.lastGoodRead !== null;
   }
 
+  goodAsOf(): number | null {
+    return this.state() === "full" ? null : Math.floor((this.lastGoodRead ?? 0) / 1000);
+  }
+
   needed(): number {
     return policy.quorum(this.ports.relays);
   }

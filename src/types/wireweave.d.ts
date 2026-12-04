@@ -24,6 +24,7 @@ declare module "wireweave" {
     banned: Set<string>;
     members: Map<string, string[]>;
     admitted: Map<string, unknown>;
+    bots: Map<string, unknown>;
     rules: { screening?: { since: number }; automod?: { action: string; burst?: { count: number; seconds: number } | null }; verification?: number; slowmode?: Map<string, { seconds: number; since: number }> };
   }
   export const policy: {
@@ -36,6 +37,11 @@ declare module "wireweave" {
     POLICY_KIND: number;
     mayPublishBridgeState(state: PolicyStateLike, pubkey: string): boolean;
     mayPublishBridgeChannels(state: PolicyStateLike, pubkey: string): boolean;
+    botBridged(state: PolicyStateLike, key: string, channel: string, atSec: number): boolean;
+    botAllows(state: PolicyStateLike, key: string, channel: string, atSec: number, options: { goodAsOf: number | null }): boolean;
+    botHidden(state: PolicyStateLike, channel: string, messages: Array<{ id: string; userId: string; timestamp: number }>, options: { goodAsOf: number | null }): Set<string>;
+    botGrantTemplate(options: Record<string, unknown>): { kind: number; created_at: number; tags: string[][]; content: string };
+    botDeclaration(options: { server: string; bot: string; now: number }): { kind: number; created_at: number; tags: string[][]; content: string };
     resolve(options: { events: unknown[]; server: string; verify: (event: never) => boolean }): PolicyStateLike;
     slowmodeOf(state: PolicyStateLike, channel: string): { seconds: number; since: number } | null;
     slowmodeFor(state: PolicyStateLike, subject: string, channel: string): number;

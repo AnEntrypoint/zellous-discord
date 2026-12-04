@@ -49,8 +49,19 @@ export class AuthorHistory {
     return reason;
   }
 
+  botOverRate(state: PolicyStateLike, spoken: Spoken, goodAsOf: number | null): boolean {
+    const slot = "bot|" + spoken.pubkey + "|" + spoken.channel;
+    const posted = [...(this.slots.get(slot) ?? []).filter((item) => item.id !== spoken.id), { id: spoken.id, at: spoken.at }].slice(-PER_AUTHOR);
+    const hidden = policy.botHidden(state, spoken.channel, posted.map((item) => ({ id: item.id, userId: spoken.pubkey, timestamp: item.at * 1000 })), { goodAsOf });
+    this.slots.delete(slot);
+    this.slots.set(slot, posted);
+    if (this.slots.size > AUTHORS) this.slots.delete(this.slots.keys().next().value as string);
+    this.keep(state, spoken.at);
+    return hidden.has(spoken.id);
+  }
+
   private keep(state: PolicyStateLike, at: number): void {
-    if (!this.memory || !(state.rules.slowmode?.size || state.rules.automod?.burst)) return;
+    if (!this.memory || !(state.rules.slowmode?.size || state.rules.automod?.burst || state.bots?.size)) return;
     const kept: PacingSlots = {};
     for (const [slot, items] of this.slots) {
       const recent = items.filter((item) => item.at > at - policy.SLOWMODE_MAX_S);
@@ -93,6 +104,7 @@ export interface ZellousRulesPorts {
   serverId: string;
   state(): PolicyStateLike;
   read(): boolean;
+  goodAsOf?(): number | null;
   blocked(pubkey: string, route: ZellousRoute, reason: string): void;
   now?: () => number;
   waitMs?: number;
@@ -123,7 +135,8 @@ export class ZellousRules {
     const tags = Array.isArray(event.tags) ? event.tags as string[][] : [];
     const state = this.ports.state();
     if (!this.ports.read()) this.judgedUnread += 1;
-    let reason = this.barred(state, pubkey, channel, PERMISSION[route], at);
+    let reason = state.bots?.has(pubkey) ? this.bot(state, { pubkey, channel, id: String(event.id ?? ""), at, content: String(event.content ?? "") }, route, tags.some((tag) => tag[0] === "edit")) : null;
+    reason ??= this.barred(state, pubkey, channel, PERMISSION[route], at);
     if (reason === null && tags.some((tag) => tag[0] === "imeta")) reason = this.barred(state, pubkey, channel, "upload", at);
     if (reason === null && route === "message" && policy.workMissing(state, pubkey, channel, String(event.id ?? ""), at)) reason = "proof-of-work";
     if (reason === null && route !== "reaction" && route !== "typing") {
@@ -136,6 +149,15 @@ export class ZellousRules {
       this.ports.blocked(pubkey, route, reason);
     }
     return reason;
+  }
+
+  private bot(state: PolicyStateLike, spoken: Spoken, route: ZellousRoute, edit: boolean): string | null {
+    if (route === "reaction" || route === "typing") return "bot-post-only";
+    const goodAsOf = this.ports.goodAsOf?.() ?? null;
+    const overRate = !edit && this.history.botOverRate(state, spoken, goodAsOf);
+    if (!policy.botBridged(state, spoken.pubkey, spoken.channel, spoken.at)) return "bot-not-bridged";
+    if (!policy.botAllows(state, spoken.pubkey, spoken.channel, spoken.at, { goodAsOf })) return "bot-not-granted";
+    return overRate ? "bot-rate" : null;
   }
 
   private barred(state: PolicyStateLike, subject: string, channel: string, permission: string, at: number): string | null {
