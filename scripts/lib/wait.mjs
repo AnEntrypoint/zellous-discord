@@ -68,5 +68,5 @@ export function bodyBudgetMs(body, factor = loadFactor()) {
 export const APP_READY = "!!(window.__zellous&&window.__zellous.servers&&window.__zellous.wireweave&&document.querySelector('a[title]'))";
 
 export function anchorExists(title) {
-  return "Array.from(document.querySelectorAll('a[title]')).some(function(a){return a.getAttribute('title')===" + JSON.stringify(title) + "})";
+  return "Array.from(document.querySelectorAll('a[title]')).some(function(a){return String(a.getAttribute('title')).split(': published by the bridge')[0]===" + JSON.stringify(title) + "})";
 }

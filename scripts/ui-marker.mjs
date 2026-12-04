@@ -63,7 +63,7 @@ function shownMarker(marker) {
 }
 
 function channelClick(name) {
-  return "eval=(function(){var n=" + JSON.stringify(name) + ";var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')===n});if(!a)return 'missing channel';a.click();return 'clicked'})()";
+  return "eval=(function(){var n=" + JSON.stringify(name) + ";var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return String(x.getAttribute('title')).split(': published by the bridge')[0]===n});if(!a)return 'missing channel';a.click();return 'clicked'})()";
 }
 
 function focusInput() {
