@@ -154,8 +154,7 @@ export class ZellousWriter {
       if (existing) this.links.add(existing);
       throw new Error("no relay accepted the bridged message");
     }
-    const thread = threadOf(message) ?? zellousThread;
-    if (thread) this.copies.add({ discordId: discordId || message.messageId, zellousId: signed.id, userId, place: thread, at: Date.now() });
+    this.copies.add({ discordId: discordId || message.messageId, zellousId: signed.id, userId, place: threadOf(message) ?? zellousThread ?? channelId, at: Date.now() });
     if (existing) {
       this.edits += 1;
       this.send(this.deletion(secretKey, existing.zellousId, EDIT_RETIRE));

@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { Event } from "nostr-tools";
+import { COPY_CAP, COPY_TTL_MS, RemovalIndex } from "../../src/live/removal-index.js";
+import { MessageLinks } from "../../src/live/links.js";
+import { ZellousWriter } from "../../src/live/zellous-writer.js";
+import { BridgeEchoStore } from "../../src/sync/echo.js";
+import { BACKUP_FILES } from "../../src/backup.js";
+import { loadConfig } from "../../src/config.js";
+import { Logger } from "../../src/logger.js";
+import type { MessageRecord } from "../../src/types.js";
+import type { WirePool } from "../../src/wireweave-types.js";
+import { tempDir } from "../tmp.js";
+
+test("a message whose pairing has aged out of the newest pairs can still be removed, after a restart too", async () => {
+  const dir = tempDir("zdb-old-copy-");
+  const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: "", BRIDGE_STATE_DIR: dir });
+  const published: Event[] = [];
+  const listeners = new Set<(status: { detail?: unknown }) => void>();
+  const pool = { publish: (event: Event) => { published.push(event); queueMicrotask(() => { for (const listener of listeners) listener({ detail: { id: event.id, state: "sent" } }); }); }, addEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.add(listener); }, removeEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.delete(listener); } } as unknown as WirePool;
+  const links = new MessageLinks(join(dir, "message-links.json"));
+  const make = () => new ZellousWriter(config, "server", pool, new BridgeEchoStore(dir), links, new Logger("error", () => undefined));
+  const message: MessageRecord = { messageId: "message-1000000000000000001", discordId: "1000000000000000001", zellousEventId: null, roomId: "room-805320534370943016", author: { source: "discord", sourceUserId: "123456789012345678", bridgePubkey: null, displayName: "ann", avatarUrl: null }, content: "a leaked address", createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 };
+  await make().message(message, false);
+  const sent = published.find((event) => event.kind === 42)!;
+  links.remove(sent.id);
+  make().discordDeleted("1000000000000000001");
+  const deletion = published.find((event) => event.kind === 5)!;
+  assert.deepEqual(deletion.tags.filter((tag) => tag[0] === "e").map((tag) => tag[1]), [sent.id]);
+  assert.equal(deletion.pubkey, sent.pubkey);
+  const stored = readFileSync(join(dir, "removal-index.jsonl"), "utf8");
+  assert.ok(!stored.includes("leaked") && !stored.includes("ann"));
+  assert.equal(statSync(join(dir, "removal-index.jsonl")).mode & 0o777, 0o600);
+  assert.ok(BACKUP_FILES.includes("removal-index.jsonl"));
+});
+
+test("the index keeps at most its cap and ninety days, and compacts its file", () => {
+  const path = join(tempDir("zdb-index-"), "removal-index.jsonl");
+  let now = 1_800_000_000_000;
+  const index = new RemovalIndex(path, () => now, 100);
+  for (let item = 0; item < 1500; item += 1) index.add({ discordId: "d" + String(item), zellousId: "z", userId: "u", place: "p", at: now });
+  assert.equal(index.size(), 100);
+  assert.equal(index.get("d1399"), null);
+  assert.ok(index.get("d1499"));
+  assert.ok(readFileSync(path, "utf8").split("\n").length < 1300);
+  index.delete("d1499");
+  assert.equal(new RemovalIndex(path, () => now, 100).get("d1499"), null);
+  assert.equal(new RemovalIndex(path, () => now + COPY_TTL_MS + 1, 100).size(), 0);
+  assert.equal(COPY_CAP, 50000);
+  assert.equal(COPY_TTL_MS, 90 * 86400000);
+});
