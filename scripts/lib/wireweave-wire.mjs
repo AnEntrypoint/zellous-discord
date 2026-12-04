@@ -33,6 +33,7 @@ export const WIRE = new Set([
   "src/policy/listing.js",
   "src/policy/resolve.js",
   "src/policy/slowmode.js",
+  "src/policy/verification.js",
   "src/policy/store.js",
   "src/presence.js",
   "src/reactions.js",
@@ -59,6 +60,7 @@ export const WIRE = new Set([
 
 export const QUIET = new Set([
   "src/account.js",
+  "src/audit.js",
   "src/clip-bus.js",
   "src/debug.js",
   "src/dm-file.js",
