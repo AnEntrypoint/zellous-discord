@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { extractPin, fetchText, PAGES_INDEX, runStartPin } from "./lib/live-pin.mjs";
+import { describeMove, judgeMove } from "./pin-drift.mjs";
 
 const nl = String.fromCharCode(10);
 const livePin = "728c18096641d80b95befda68aed76339cae4113";
@@ -69,7 +70,7 @@ function assertLiveRelays(bridgeText) {
   assert(JSON.stringify(extractRelays(bridgeText)) === JSON.stringify(liveRelays), "live Pages relay default mismatch");
 }
 
-async function checkLive({ read, startPin, settle }) {
+async function checkLive({ read, startPin, settle, lag }) {
   const attempt = async function() {
     const page = await read();
     try { assertLiveArtifacts(page.index, page.bridge); } catch (error) { return { page, error }; }
@@ -80,9 +81,12 @@ async function checkLive({ read, startPin, settle }) {
   const second = await attempt();
   if (!second.error) return { verdict: "aligned-after-retry", pin: livePin };
   const pin = extractPin(second.page.index);
-  if (pin === livePin || startPin !== livePin) throw second.error;
+  if (!pin || pin === livePin) throw second.error;
   assertLiveRelays(second.page.bridge);
-  return { verdict: "moved-during-run", pin };
+  if (startPin === livePin) return { verdict: "moved-during-run", pin };
+  const move = await lag(pin);
+  if (!move || move.alert) throw second.error;
+  return { verdict: "lagging", pin, move };
 }
 
 function assertNoStaleDevPin(files) {
@@ -152,10 +156,10 @@ function expectThrow(operation, label) {
 
 async function selfTestRun(bridge) {
   const page = function(pin, relays = bridge) { return { index: "wireweave@" + pin, bridge: relays }; };
-  const run = async function(pages, startPin) {
+  const run = async function(pages, startPin, allowed = false) {
     let reads = 0;
     let waits = 0;
-    const result = await checkLive({ read: async function() { reads += 1; return pages[Math.min(reads, pages.length) - 1]; }, startPin, settle: async function() { waits += 1; } });
+    const result = await checkLive({ read: async function() { reads += 1; return pages[Math.min(reads, pages.length) - 1]; }, startPin, settle: async function() { waits += 1; }, lag: async function() { return { alert: !allowed }; } });
     return { ...result, waits };
   };
   const refused = async function(pages, startPin, label) {
@@ -168,6 +172,7 @@ async function selfTestRun(bridge) {
   assert((await run([page(livePin)], livePin)).waits === 0, "an aligned page waited");
   assert((await run([page(next), page(livePin)], null)).verdict === "aligned-after-retry", "a page that settled did not pass");
   assert((await run([page(next)], livePin)).verdict === "moved-during-run", "a push during the run failed the run");
+  assert((await run([page(next)], next, true)).verdict === "lagging", "a lag the follow rule allows failed the run");
   await refused([page(next)], null, "a pin mismatch with no pin read at the start");
   await refused([page(next)], next, "a pin mismatch present when the run started");
   await refused([page(next, wrongRelays)], livePin, "a relay mismatch behind a push during the run");
@@ -218,8 +223,10 @@ async function main() {
     const result = await checkLive({
       read: async function() { return { index: await fetchText(PAGES_INDEX), bridge: await fetchText(pagesBridge) }; },
       startPin: process.env.ZDB_LIVE_PIN_AT_START || null,
-      settle: function() { return new Promise(function(resolve) { setTimeout(resolve, SETTLE_MS); }); }
+      settle: function() { return new Promise(function(resolve) { setTimeout(resolve, SETTLE_MS); }); },
+      lag: function(pin) { return judgeMove(pin, livePin); }
     });
+    if (result.verdict === "lagging") console.log("LIVE_ALIGNMENT_LAGGING the bridge pins " + livePin + " and the live page serves " + result.pin + ", within the follow rule: " + describeMove(result.move));
     if (result.verdict === "moved-during-run") console.log("LIVE_ALIGNMENT_MOVED the live page moved to " + result.pin + " while this run was going; it matched " + livePin + " at the start. Follow with npm run pin:follow -- " + result.pin);
   }
   assertNoStaleDevPin(files);

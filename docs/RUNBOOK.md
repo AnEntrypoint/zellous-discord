@@ -273,6 +273,8 @@ Alerting (pin-drift, every 30 minutes): at once when the diff changes an event f
 
 An event format change is: any change to dtag.js (d tag namespaces), to the channel list shapes (channels-normalize.js, bridge-channels.js) or to a *-schema.js file; a wire file outside policy/ that changes a line holding an event kind, a tag, a d tag or a JSON content body; a policy export that disappears; or a compare that cannot be read, is too large or is not ahead. Changes inside policy/ that the bridge consumes through the same exported functions are not format changes.
 
+The gate keeps the same rule: live:alignment passes with LIVE_ALIGNMENT_LAGGING when the bridge lags in a way pin-drift would not alert on, passes with LIVE_ALIGNMENT_MOVED when the page moved while the window ran, and fails otherwise.
+
 Window: which check a follow needs is separate from when it happens. scripts/lib/wireweave-wire.mjs lists every wireweave file the bridge loads at runtime as wire (events, policy, chat, forum, reactions, deletions, channels, roles, bans, presence, voice, soundboard, signing, relay pool and outbox), quiet (loaded and instantiated, but features the bridge neither reads nor writes) or barrel only (loaded only because index.js re-exports them). A follow needs the full window and a restart when a wire file changes, a quiet file changes a line that publishes, subscribes, signs, fetches or imports, a file in the bridge's graph is unlisted, index.js drops a statement, package.json changes dependencies or an export, the lock file changes another package, or the graph meets an import it cannot follow. Otherwise it takes npm run window:pin through the gate, a push and no restart.
 
 | Move | When to follow | pin-drift alerts | Check | Restart |
