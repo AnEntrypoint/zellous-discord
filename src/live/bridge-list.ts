@@ -13,6 +13,7 @@ export const BRIDGE_POSITION = 10000;
 const TYPES = new Set(["text", "voice", "announcement", "forum", "threaded"]);
 const CHANNELS_MAX = 200;
 const CATEGORIES_MAX = 50;
+export const BRIDGE_CONTENT_MAX = 48000;
 
 type Entry = Record<string, unknown>;
 
@@ -34,15 +35,28 @@ function movable(entry: Entry): boolean {
   return discordIdOf(entry.id) !== null && String(entry.name ?? "").trim() !== "" && TYPES.has(String(entry.type)) && !markedRestricted(entry);
 }
 
+export function listedTopic(topic: unknown): string {
+  const probe = library.parseBridgeChannels(JSON.stringify({ channels: [{ id: "probe", name: "probe", type: "text", topic }], categories: [] }));
+  return String((probe?.channels[0] as Entry | undefined)?.topic ?? "");
+}
+
+function withinSize(channels: Entry[], categories: Entry[]): Entry[] {
+  if (Buffer.byteLength(channelStateContent(channels, categories)) <= BRIDGE_CONTENT_MAX) return channels;
+  return channels.map((entry) => Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "topic")));
+}
+
 function bridged(entry: Entry): Entry {
   const position = Number(entry.position);
+  const topic = listedTopic(entry.topic);
   return {
     id: String(entry.id),
     name: String(entry.name),
     type: entry.type,
     ...(entry.categoryId ? { categoryId: String(entry.categoryId) } : {}),
     ...(entry.parentChannelId ? { parentChannelId: String(entry.parentChannelId) } : {}),
-    ...(Number.isFinite(position) ? { position } : {})
+    ...(Number.isFinite(position) ? { position } : {}),
+    ...(topic ? { topic } : {}),
+    ...(entry.nsfw === true ? { nsfw: true } : {})
   };
 }
 
@@ -54,9 +68,10 @@ export function splitList(list: ChannelListState): { owner: ChannelListState; br
   }
   const channels = list.channels.filter((entry) => movable(entry) && (voices.get(voiceName(entry) ?? "") ?? 0) < 2).slice(0, CHANNELS_MAX);
   const categories = list.categories.filter((entry) => discordIdOf(entry.id) !== null && String(entry.name ?? "").trim() !== "").slice(0, CATEGORIES_MAX);
+  const listedCategories = categories.map((entry) => ({ id: String(entry.id), name: String(entry.name), ...(Number.isFinite(Number(entry.position)) ? { position: Number(entry.position) } : {}) }));
   return {
     owner: { channels: list.channels.filter((entry) => !channels.includes(entry)), categories: list.categories.filter((entry) => !categories.includes(entry)) },
-    bridge: { channels: channels.map(bridged), categories: categories.map((entry) => ({ id: String(entry.id), name: String(entry.name), ...(Number.isFinite(Number(entry.position)) ? { position: Number(entry.position) } : {}) })) }
+    bridge: { channels: withinSize(channels.map(bridged), listedCategories), categories: listedCategories }
   };
 }
 

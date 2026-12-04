@@ -1,7 +1,7 @@
 import { discordRequestWithToken } from "../discord-rest.js";
 import type { Config } from "../config.js";
 import { discordViewAccess } from "./carry-access.js";
-import { readListedState, type ListedState } from "./bridge-list.js";
+import { listedTopic, readListedState, type ListedState } from "./bridge-list.js";
 import { mapDiscordChannelToRoom, mapZellousChannelToRoom, type DiscordChannelLike, type ZellousChannelLike } from "../mappers.js";
 import type { RoomRecord } from "../types.js";
 
@@ -61,7 +61,7 @@ export async function liveInventory(config: Config, serverId: string): Promise<I
   const view = await discordViewAccess(config);
   const discordRooms = (await discordInventory(config)).filter((room) => !room.discordId || view.get(room.discordId) === true);
   const state = await readListedState(config, serverId);
-  const topicless = new Set([...state.bridgedIds].map((id) => id.replace(/^room-/, "")));
-  const comparable = discordRooms.map((room) => topicless.has(String(room.discordId)) ? { ...room, topic: null } : room);
+  const bridged = new Set([...state.bridgedIds].map((id) => id.replace(/^room-/, "")));
+  const comparable = discordRooms.map((room) => bridged.has(String(room.discordId)) ? { ...room, topic: listedTopic(room.topic) || null } : room);
   return compareInventories(comparable, listedRooms(config, serverId, state));
 }

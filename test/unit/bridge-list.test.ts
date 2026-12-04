@@ -5,7 +5,7 @@ import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
 import { bytesToHex } from "nostr-tools/utils";
 import { loadConfig } from "../../src/config.js";
 import { bridgeStateKey, publicKeyHex, resolveServerId } from "../../src/identity.js";
-import { listSigner, mergeLists, splitList } from "../../src/live/bridge-list.js";
+import { BRIDGE_CONTENT_MAX, listSigner, mergeLists, splitList } from "../../src/live/bridge-list.js";
 import { publicList } from "../../src/live/carry.js";
 import { buildOwnerBundle } from "../../src/live/discover.js";
 import { mapZellousChannelToRoom, type ZellousChannelLike } from "../../src/mappers.js";
@@ -28,6 +28,18 @@ test("a bridged entry reads back with its Discord position", () => {
   assert.equal(read.position, 7);
   assert.equal(read.discordId, id);
   assert.equal(read.categoryId, category);
+});
+
+test("a mirrored channel keeps its topic as plain words and its age mark, and an oversized list drops topics only", () => {
+  const entry = (digit: number, extra: Record<string, unknown>) => ({ id: "room-" + String(100000000000000000n + BigInt(digit)), name: "c" + String(digit), type: "text", position: digit, ...extra });
+  const split = splitList({ channels: [entry(1, { topic: "hello <@123456789012345678>\n  world\u202e", nsfw: true }), entry(2, { topic: "", nsfw: false })], categories: [] });
+  assert.deepEqual(split.bridge.channels.map((item) => [(item as { topic?: string }).topic, (item as { nsfw?: boolean }).nsfw]), [["hello world", true], [undefined, undefined]]);
+  const merged = mergeLists(null, [channelStateContent(split.bridge.channels, [])]);
+  assert.deepEqual([(merged.channels[0] as { topic?: string }).topic, (merged.channels[0] as { nsfw?: boolean }).nsfw], ["hello world", true]);
+  const many = splitList({ channels: Array.from({ length: 200 }, (_, index) => entry(index + 10, { topic: "w".repeat(1000), nsfw: true })), categories: [] }).bridge.channels as Array<{ topic?: string; nsfw?: boolean }>;
+  assert.equal(many.length, 200);
+  assert.ok(many.every((item) => item.topic === undefined && item.nsfw === true));
+  assert.ok(Buffer.byteLength(channelStateContent(many, [])) <= BRIDGE_CONTENT_MAX);
 });
 
 test("the owner channel list no longer carries mirrored channels", () => {
