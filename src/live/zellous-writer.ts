@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { DiscordAuthors } from "./discord-authors.js";
 import { withWork } from "./work.js";
 import type { StaffDeletions } from "./staff-deletions.js";
@@ -10,6 +11,7 @@ import type { BridgeEchoStore } from "../sync/echo.js";
 import type { DiscordReaction, MessageRecord, ZellousReaction } from "../types.js";
 import type { WirePool } from "../wireweave-types.js";
 import type { MessageLinks, MessageLink } from "./links.js";
+import { RemovalIndex, type Copy } from "./removal-index.js";
 import { linkedPubkeys, mentionTag } from "./mentions.js";
 import { failureText, NoticeLimit } from "./failure.js";
 import { confirmedPublish, publishWithRetry } from "./publish-confirm.js";
@@ -31,6 +33,12 @@ export interface ZellousSideHandlers {
 
 const CUSTOM_CAP = 60;
 const RETRACTED_CAP = 5000;
+const HOUR_MS = 60 * 60 * 1000;
+const NOTICE_ID = /^notice-([0-9]{17,20})-/;
+
+function threadOf(message: MessageRecord): string | undefined {
+  return message.threadId ?? (message.discordId ? undefined : NOTICE_ID.exec(message.messageId)?.[1]);
+}
 export const DELETION_TARGETS = 100;
 
 export class ZellousWriter {
@@ -42,6 +50,13 @@ export class ZellousWriter {
   deletes = 0;
   private readonly retracted = new Set<string>();
   private readonly inFlight = new Map<string, () => void>();
+  private readonly removedThreads = new Set<string>();
+  private threadRemovals: Array<{ at: number; count: number }> = [];
+  private copyIndex: RemovalIndex | null = null;
+
+  get copies(): RemovalIndex {
+    return this.copyIndex ??= new RemovalIndex(this.config.bridgeStateDir ? join(this.config.bridgeStateDir, "removal-index.jsonl") : null);
+  }
   reactionsSent = 0;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly pool: WirePool, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks, private readonly logger: Logger, private readonly watchPool: Pick<WirePool, "subscribe" | "unsubscribe"> = pool) {}
@@ -139,6 +154,8 @@ export class ZellousWriter {
       if (existing) this.links.add(existing);
       throw new Error("no relay accepted the bridged message");
     }
+    const thread = threadOf(message) ?? zellousThread;
+    if (thread) this.copies.add({ discordId: discordId || message.messageId, zellousId: signed.id, userId, place: thread, at: Date.now() });
     if (existing) {
       this.edits += 1;
       this.send(this.deletion(secretKey, existing.zellousId, EDIT_RETIRE));
@@ -162,24 +179,45 @@ export class ZellousWriter {
       this.retracted.add(discordId);
       if (this.retracted.size > RETRACTED_CAP) this.retracted.delete(this.retracted.values().next().value as string);
       this.inFlight.get(discordId)?.();
-      const link = this.links.byDiscord(discordId);
-      if (!link || link.discordIds[0] !== discordId) continue;
+      const paired = this.links.byDiscord(discordId);
+      const link = paired && paired.discordIds[0] === discordId ? paired : null;
+      const copy = this.copies.get(discordId);
+      if (!link && !copy) continue;
       let secretKey: Uint8Array;
-      if (link.origin === "discord" && link.discordUserId) secretKey = this.keyFor(link.discordUserId);
+      if (!link) secretKey = this.keyFor((copy as Copy).userId);
+      else if (link.origin === "discord" && link.discordUserId) secretKey = this.keyFor(link.discordUserId);
       else {
         secretKey = bridgeSecretKey(this.config);
         if (publicKeyHex(secretKey) !== ownerHex(this.config)) continue;
       }
-      this.links.remove(link.zellousId);
+      if (link) this.links.remove(link.zellousId);
+      this.copies.delete(discordId);
       this.deletes += 1;
       removed += 1;
       const signer = publicKeyHex(secretKey);
       const batch = bySigner.get(signer) ?? { secretKey, targets: [] };
-      batch.targets.push(link.zellousId);
+      batch.targets.push(link ? link.zellousId : (copy as Copy).zellousId);
       bySigner.set(signer, batch);
     }
     for (const batch of bySigner.values()) this.sendDeletions(batch.secretKey, batch.targets);
     return removed;
+  }
+
+  threadRemoved(threadId: string): number {
+    this.removedThreads.add(threadId);
+    if (this.removedThreads.size > RETRACTED_CAP) this.removedThreads.delete(this.removedThreads.values().next().value as string);
+    const removed = this.discordRemoved([...new Set([...this.copies.inPlace(threadId), ...this.links.fromDiscordIn(threadId)])]);
+    if (removed > 0) this.threadRemovals.push({ at: Date.now(), count: removed });
+    return removed;
+  }
+
+  isRemoved(discordId: string, threadId: string): boolean {
+    return this.retracted.has(discordId) || this.removedThreads.has(threadId);
+  }
+
+  copied(copy: Copy): void {
+    this.copies.add(copy);
+    if (this.isRemoved(copy.discordId, copy.place)) this.discordRemoved([copy.discordId]);
   }
 
   reactionsCleared(discordId: string, emoji: { name: string; id: string | null } | null): number {
@@ -287,7 +325,11 @@ export class ZellousWriter {
 
   samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
     const counts = this.links.counts();
+    const since = Date.now() - HOUR_MS;
+    this.threadRemovals = this.threadRemovals.filter((item) => item.at >= since);
     return [
+      { name: "bridge.removal_index_size", value: this.copies.size(), kind: "gauge" },
+      { name: "bridge.thread_removal_copies_last_hour", value: this.threadRemovals.reduce((sum, item) => sum + item.count, 0), kind: "gauge" },
       { name: "bridge.custom_statuses_to_zellous", value: this.statusesSent, kind: "counter" },
       { name: "bridge.edits", value: this.edits, kind: "counter" },
       { name: "bridge.deletes", value: this.deletes, kind: "counter" },

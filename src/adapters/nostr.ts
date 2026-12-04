@@ -26,9 +26,10 @@ import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap, editTarget } from ".
 import { InboundLanes } from "../live/lanes.js";
 import { mentionTagsOf } from "../live/mentions.js";
 import { MessageLinks } from "../live/links.js";
+import type { ForumCopies } from "../forum/bridge.js";
 import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
-import type { BulkRemoval, ReactionClear } from "../live/removals.js";
+import type { BulkRemoval, ReactionClear, ThreadRemoval } from "../live/removals.js";
 import { confirmedPublish, publishWithRetry } from "../live/publish-confirm.js";
 import { TextModeration, type TextModerationPorts } from "../live/text-moderation.js";
 import { ModeratorNicks } from "../live/moderator-nicks.js";
@@ -224,6 +225,10 @@ export class NostrAdapter implements BridgeAdapter {
     return { source: this.source, version: Date.now(), rooms, messages: [], presence: [], profiles: [], voice: [], voiceWorkers: [] };
   }
 
+  forumCopies(): ForumCopies {
+    return { record: (discordId, zellousId, userId, threadId) => { this.writer.copied({ discordId, zellousId, userId, place: threadId, at: Date.now() }); }, removed: (discordId, threadId) => this.writer.isRemoved(discordId, threadId) };
+  }
+
   async apply(event: CanonicalEvent): Promise<ApplyResult> {
     const room = event.payload.room as RoomRecord | undefined;
     if (room?.type === "category" && event.operation.startsWith("room.")) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
@@ -246,7 +251,9 @@ export class NostrAdapter implements BridgeAdapter {
     } else if (event.operation === "message.delete") {
       const message = event.payload.message as MessageRecord | undefined;
       const bulk = event.payload.bulk as BulkRemoval | undefined;
-      if (bulk) this.logger.info("discord bulk deletion mirrored", { channelId: bulk.channelId, asked: bulk.ids.length, removed: this.writer.discordRemoved(bulk.ids) });
+      const thread = event.payload.thread as ThreadRemoval | undefined;
+      if (thread) this.logger.info("discord thread deletion mirrored", { threadId: thread.threadId, removed: this.writer.threadRemoved(thread.threadId) });
+      else if (bulk) this.logger.info("discord bulk deletion mirrored", { channelId: bulk.channelId, asked: bulk.ids.length, removed: this.writer.discordRemoved(bulk.ids) });
       else if (message?.discordId) this.writer.discordDeleted(message.discordId);
     } else if (event.operation === "message.reaction") {
       const reaction = event.payload.reaction as DiscordReaction | undefined;

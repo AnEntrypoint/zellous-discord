@@ -8,6 +8,10 @@ export interface BulkRemoval {
   ids: string[];
 }
 
+export interface ThreadRemoval {
+  threadId: string;
+}
+
 export interface ReactionClear {
   discordId: string;
   emoji: { name: string; id: string | null } | null;
@@ -31,6 +35,11 @@ export function bulkRemovalEvent(channelId: string, ids: string[]): CanonicalEve
   return removalEvent("bulk:" + removed[0] + ":" + removed[removed.length - 1] + ":" + String(removed.length), "message.delete", stableDiscordVersion(removed[0]), { bulk });
 }
 
+export function threadRemovalEvent(threadId: string): CanonicalEvent {
+  const thread: ThreadRemoval = { threadId };
+  return removalEvent("thread:" + threadId, "message.delete", stableDiscordVersion(threadId), { thread });
+}
+
 export function reactionClearEvent(discordId: string, emoji: ReactionClear["emoji"]): CanonicalEvent {
   const cleared: ReactionClear = { discordId, emoji };
   return removalEvent("clear:" + discordId + ":" + (emoji ? emoji.id ?? emoji.name : "*"), "message.reaction", Date.now(), { cleared });
@@ -46,7 +55,22 @@ interface ClearedEmoji {
   emoji: { name?: string | null; id?: string | null };
 }
 
-export function watchRemovals(client: RemovalSource, guildId: string, publish: (event: CanonicalEvent) => Promise<void>): void {
+interface Packet {
+  t?: string | null;
+  d?: { id?: string; ids?: string[]; guild_id?: string; channel_id?: string };
+}
+
+export function watchRemovals(client: RemovalSource, guildId: string, publish: (event: CanonicalEvent) => Promise<void>, cached: (channelId: string) => boolean = () => true): void {
+  client.on("raw", async (packet: Packet) => {
+    const data = packet.d;
+    if (!data || data.guild_id !== guildId) return;
+    if (packet.t === "THREAD_DELETE" && SNOWFLAKE.test(String(data.id))) await publish(threadRemovalEvent(String(data.id)));
+    if (packet.t !== "MESSAGE_DELETE" && packet.t !== "MESSAGE_DELETE_BULK") return;
+    const channelId = String(data.channel_id ?? "");
+    if (cached(channelId)) return;
+    const event = bulkRemovalEvent(channelId, data.ids ?? [String(data.id ?? "")]);
+    if (event) await publish(event);
+  });
   client.on(Events.MessageBulkDelete, async (messages: { keys(): Iterable<string> }, channel: Placed) => {
     if (channel.guildId !== guildId) return;
     const event = bulkRemovalEvent(channel.id, [...messages.keys()]);
