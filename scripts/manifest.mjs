@@ -67,6 +67,7 @@ const entries = [
   { name: "av:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "av:witness", windows: ["a"] },
   { name: "bridge-role:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "room-rules:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "hidden-list:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "bridge-role:witness", windows: ["a"] },
   { name: "moderation:witness", args: ["--self-test"], windows: ["offline"] },
