@@ -16,7 +16,7 @@ export interface TypingPorts {
   unsubscribe(id: string): void;
   post(channelId: string): Promise<void>;
   failed(message: string): void;
-  allowed?(pubkey: string): boolean;
+  allowed?(pubkey: string, channelId: string): boolean;
   silenced?(pubkey: string, channelId: string): boolean;
 }
 
@@ -68,7 +68,7 @@ export class TypingRelay {
     if (event.kind !== TYPING_KIND || this.own.has(event.pubkey)) return false;
     const channelId = this.channels.get(event.tags.find((tag) => tag[0] === "e")?.[1] ?? "");
     const at = this.now();
-    if (!channelId || Math.abs(at / 1000 - event.created_at) > FRESH_S || at - (this.posted.get(channelId) ?? 0) < DISCORD_TYPING_REPEAT_MS || !verifyEvent({ ...event }) || this.ports.allowed?.(event.pubkey) === false) return false;
+    if (!channelId || Math.abs(at / 1000 - event.created_at) > FRESH_S || at - (this.posted.get(channelId) ?? 0) < DISCORD_TYPING_REPEAT_MS || !verifyEvent({ ...event }) || this.ports.allowed?.(event.pubkey, channelId) === false) return false;
     this.posted.set(channelId, at);
     this.toDiscord += 1;
     void this.ports.post(channelId).catch((error: unknown) => this.ports.failed(error instanceof Error ? error.message : String(error)));

@@ -9,6 +9,9 @@ import { policy } from "wireweave";
 import { BridgeEchoStore } from "../../src/sync/echo.js";
 import { DiscordAuthors } from "../../src/live/discord-authors.js";
 import { MessageLinks } from "../../src/live/links.js";
+import { DiscordAdmission } from "../../src/live/discord-admission.js";
+import { ZellousRules } from "../../src/live/room-rules.js";
+import { withWork } from "../../src/live/work.js";
 import { StaffDeletions } from "../../src/live/staff-deletions.js";
 import { ZellousWriter } from "../../src/live/zellous-writer.js";
 import { publicKeyHex } from "../../src/identity.js";
@@ -27,7 +30,7 @@ function moderation(ns: string, target: string, body: Record<string, unknown> = 
   return finalizeEvent({ kind: 30078, created_at: clock, tags: [["d", "zellous-" + ns + ":" + server + ":" + target], ["s", server]], content: JSON.stringify(body) }, owner);
 }
 
-function rig() {
+function rig(bridgeKey: Uint8Array | null = null) {
   const dir = mkdtempSync(join(tmpdir(), "zdb-authors-"));
   let deliver: (event: Event) => void = () => undefined;
   const policyPool = { subscribe: (id: string, _filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string) => void) => { if (id.startsWith("zdb-policy-read")) queueMicrotask(() => { for (const url of ["a", "b", "c"]) onEose?.(url); }); else deliver = onEvent; }, unsubscribe: () => undefined };
@@ -39,13 +42,14 @@ function rig() {
   const config = { bridgeStateDir: dir, mentionMap: new Map<string, string>() } as Config;
   const writer = new ZellousWriter(config, server, pool as never, new BridgeEchoStore(dir), new MessageLinks(null), { info: () => undefined, warn: () => undefined } as never);
   const blocked: string[] = [];
-  const pace = (pubkey: string, name: string) => { const state = staff.policyStore().state(server); const seconds = policy.slowmodeFor(state, pubkey, name); return seconds > 0 ? { seconds, since: policy.slowmodeOf(state, name)?.since ?? 0 } : null; };
-  const authors = new DiscordAuthors({ serverId: server, store: staff.policyStore(), read: () => staff.reads.hasRead(), blocked: (_pubkey, route, reason) => blocked.push(route + ":" + reason), pace, waitMs: 2000 });
+  const admission = new DiscordAdmission({ serverId: server, store: staff.policyStore(), signer: () => bridgeKey, publish: async (event) => { published.push(event); return true; }, log: () => undefined });
+  const authors = new DiscordAuthors({ serverId: server, store: staff.policyStore(), read: () => staff.reads.hasRead(), blocked: (_pubkey, route, reason) => blocked.push(route + ":" + reason), admission, waitMs: 2000 });
+  const zellous = new ZellousRules({ serverId: server, state: () => staff.policyStore().state(server), read: () => staff.reads.hasRead(), blocked: () => undefined, waitMs: 2000 });
   writer.authors = authors;
   const send = (userId: string, id: string, content: string, correction = false) => writer.message({ messageId: "message-" + id, discordId: id, zellousEventId: null, roomId: "room-" + channel, author: { source: "discord", sourceUserId: userId, bridgePubkey: null, displayName: userId, avatarUrl: null }, content, createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 } as MessageRecord, correction);
   const carried = () => published.filter((event) => event.kind === 42).map((event) => event.content);
   const derived = (userId: string) => publicKeyHex(writer.keyFor(userId));
-  return { staff, writer, authors, published, blocked, send, carried, derived, deliver: (event: Event) => deliver(event), settle: () => new Promise((resolve) => setTimeout(resolve, 60)), close: () => { staff.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { staff, writer, authors, admission, zellous, published, blocked, send, carried, derived, deliver: (event: Event) => deliver(event), settle: () => new Promise((resolve) => setTimeout(resolve, 60)), close: () => { staff.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test("a banned or timed out Discord author is not carried into Zellous, and is again once lifted", async () => {
@@ -99,15 +103,140 @@ test("a refused author still has a Discord deletion carried", async () => {
   r.close();
 });
 
+const allowing = { decide: () => ({ allow: true, reason: "ok", until: null }), state: () => policy.createState(server) };
+
 test("messages wait for the first policy read, and not for ever", async () => {
   let read = false;
-  const quick = new DiscordAuthors({ serverId: server, store: { decide: () => ({ allow: true, reason: "ok", until: null }) }, read: () => read, blocked: () => undefined, waitMs: 5000 });
+  const quick = new DiscordAuthors({ serverId: server, store: allowing, read: () => read, blocked: () => undefined, waitMs: 5000 });
   const began = Date.now();
   setTimeout(() => { read = true; }, 150);
   await quick.settled();
   assert.ok(Date.now() - began >= 140 && Date.now() - began < 2000);
-  const never = new DiscordAuthors({ serverId: server, store: { decide: () => ({ allow: true, reason: "ok", until: null }) }, read: () => false, blocked: () => undefined, waitMs: 200 });
+  const never = new DiscordAuthors({ serverId: server, store: allowing, read: () => false, blocked: () => undefined, waitMs: 200 });
   await never.settled();
   assert.equal(never.refused("a".repeat(64), channel, "message"), null);
   assert.equal(never.report().judgedUnread, 1);
+});
+
+function rules(body: Record<string, unknown>): Event {
+  clock += 1;
+  return finalizeEvent({ kind: 30078, created_at: clock, tags: [["d", "zellous-rules:" + server], ["s", server]], content: JSON.stringify(body) }, owner);
+}
+
+function bridgeMember(pubkey: string): Event {
+  clock += 1;
+  return finalizeEvent({ kind: 30078, created_at: clock, tags: [["d", "zellous-member:" + server + ":" + pubkey], ["s", server]], content: JSON.stringify({ roles: ["bridge"] }) }, owner);
+}
+
+function said(key: Uint8Array, content: string, tags: string[][] = [], at = Math.floor(Date.now() / 1000)): Event {
+  return finalizeEvent({ kind: 42, created_at: at, tags: [["e", "f".repeat(64), "", "root"], ...tags], content }, key);
+}
+
+const admitted = (state: ReturnType<typeof policy.createState>, pubkey: string) => state.admitted.has(pubkey);
+
+test("under join screening the Bridge role admits a Discord author before carrying them, and unadmitted Zellous people stay out of Discord", async () => {
+  const bridge = generateSecretKey();
+  const r = rig(bridge);
+  await r.authors.settled();
+  r.deliver(bridgeMember(getPublicKey(bridge)));
+  r.deliver(rules({ screening: { since: clock - 5 } }));
+  await r.settle();
+  const stranger = generateSecretKey();
+  assert.equal(r.zellous.refused(said(stranger, "let me in"), channel, "message"), "not-admitted");
+  assert.equal(r.zellous.refused(said(stranger, "from before screening", [], clock - 600), channel, "message"), null);
+  await r.send(author, "1000000000000000031", "hello");
+  const record = r.published.find((event) => event.kind === 30078 && event.pubkey === getPublicKey(bridge));
+  assert.ok(record, "the bridge key signed an admission");
+  assert.deepEqual(r.carried(), ["hello"]);
+  assert.ok(admitted(r.staff.policyStore().state(server), r.derived(author)), "the pinned engine accepts the bridge's admission");
+  assert.equal(r.admission.admitted, 1);
+  r.writer.reaction({ discordId: "1000000000000000031", userId: bystander, name: "b", avatarUrl: null, emoji: { id: null, name: "👍" }, removed: false } as never);
+  await r.settle();
+  assert.equal(r.published.filter((event) => event.kind === 7).length, 1);
+  assert.equal(r.admission.admitted, 2);
+  r.close();
+});
+
+test("a Discord author staff refused is not admitted again, and without a key that may admit nothing is carried", async () => {
+  const bridge = generateSecretKey();
+  const r = rig(bridge);
+  await r.authors.settled();
+  r.deliver(bridgeMember(getPublicKey(bridge)));
+  r.deliver(rules({ screening: { since: clock - 5 } }));
+  r.deliver(moderation("admit", r.derived(author), { admitted: false }));
+  await r.settle();
+  await r.send(author, "1000000000000000041", "let me back");
+  assert.deepEqual(r.carried(), []);
+  assert.equal(r.published.filter((event) => event.pubkey === getPublicKey(bridge)).length, 0);
+  assert.deepEqual(r.blocked, ["message:not-admitted"]);
+  r.close();
+  const unable = rig(generateSecretKey());
+  await unable.authors.settled();
+  unable.deliver(rules({ screening: { since: clock - 5 } }));
+  await unable.settle();
+  await unable.send(author, "1000000000000000042", "no key");
+  assert.deepEqual(unable.carried(), []);
+  assert.equal(unable.admission.failed, 1);
+  unable.close();
+});
+
+test("a verification level is met by work on Discord messages and demanded of Zellous ones", async () => {
+  const r = rig();
+  await r.authors.settled();
+  r.deliver(rules({ verification: 2, verificationSince: clock - 5 }));
+  await r.settle();
+  await r.send(author, "1000000000000000051", "worked for");
+  const event = r.published.find((item) => item.kind === 42) as Event;
+  const state = r.staff.policyStore().state(server);
+  assert.ok(event.tags.some((tag) => tag[0] === "nonce" && tag[2] === "14"));
+  assert.equal(policy.workMissing(state, event.pubkey, "room-" + channel, event.id, event.created_at), false);
+  const person = generateSecretKey();
+  let plain = said(person, "no work");
+  for (let n = 0; policy.workDone(plain.id, 14); n += 1) plain = said(person, "no work " + n);
+  assert.equal(r.zellous.refused(plain, channel, "message"), "proof-of-work");
+  assert.equal(r.zellous.refused(await withWork(said(person, "did the work"), person, 14), channel, "message"), null);
+  assert.equal(r.zellous.refused(said(owner, "owner owes none"), channel, "message"), null);
+  r.close();
+});
+
+test("slowmode holds a Zellous person's too-soon message back from Discord", async () => {
+  const r = rig();
+  await r.authors.settled();
+  r.deliver(rules({ slowmode: { ["room-" + channel]: 60 }, slowmodeSince: { ["room-" + channel]: clock - 500 } }));
+  await r.settle();
+  const person = generateSecretKey();
+  const now = Math.floor(Date.now() / 1000);
+  const judge = (event: Event) => r.zellous.refused(event, channel, "message");
+  const first = said(person, "one", [], now - 200);
+  const quick = said(person, "two", [], now - 180);
+  assert.equal(judge(first), null);
+  assert.equal(judge(quick), "slowmode");
+  assert.equal(judge(said(person, "three, too soon after the refused one", [], now - 130)), "slowmode");
+  assert.equal(judge(first), null);
+  assert.equal(judge(said(person, "an edit is not a post", [["edit", first.id, String(first.created_at)]], now - 129)), null);
+  assert.equal(judge(said(person, "four", [], now - 10)), null);
+  assert.equal(judge(said(generateSecretKey(), "someone else", [], now - 10)), null);
+  r.close();
+});
+
+test("auto moderation that deletes is not carried either way, and one that only flags is", async () => {
+  const r = rig();
+  await r.authors.settled();
+  r.deliver(rules({ automod: { words: ["badword"], action: "delete", burst: { count: 2, seconds: 60 }, since: clock - 500 } }));
+  await r.settle();
+  const person = generateSecretKey();
+  const judge = (content: string) => r.zellous.refused(said(person, content), channel, "message");
+  assert.equal(judge("a BadWord here"), "automod-word");
+  assert.equal(judge("fine"), null);
+  assert.equal(judge("third inside the minute"), "automod-burst");
+  assert.equal(r.zellous.refused(said(generateSecretKey(), "badword in a forum"), channel, "forum-post"), "automod-word");
+  await r.send(author, "1000000000000000061", "badword from discord");
+  await r.send(author, "1000000000000000062", "clean from discord");
+  await r.send(author, "1000000000000000062", "edited to badword", true);
+  assert.deepEqual(r.carried(), ["clean from discord"]);
+  assert.deepEqual(r.authors.report().byReason, { "automod-word": 2 });
+  r.deliver(rules({ automod: { words: ["badword"], action: "flag", since: clock - 500 } }));
+  await r.settle();
+  assert.equal(judge("badword, only flagged"), null);
+  r.close();
 });

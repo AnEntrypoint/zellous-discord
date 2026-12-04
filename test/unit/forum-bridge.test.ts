@@ -210,7 +210,7 @@ test("a refused discord author's forum posts and replies stay out of zellous, an
   const refusedKey = publicKeyHex(discordMessageKey(config, "222"));
   const bannedStarter = publicKeyHex(discordMessageKey(config, "444"));
   let lifted = false;
-  const h = harness(Date.now(), { settled: async () => {}, refused: (pubkey) => !lifted && (pubkey === refusedKey || pubkey === bannedStarter) ? "banned" : null });
+  const h = harness(Date.now(), { settled: async () => {}, prepare: async () => {}, refused: (pubkey) => !lifted && (pubkey === refusedKey || pubkey === bannedStarter) ? "banned" : null });
   const open = "1500000000000000000";
   const barred = "1600000000000000000";
   h.threads.push({ id: open, name: "Open", parent_id: forumId }, { id: barred, name: "Barred", parent_id: forumId });
