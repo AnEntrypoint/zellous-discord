@@ -170,3 +170,43 @@ export function classifyCompare(compare, manifests) {
   }
   return [...new Set(reasons)];
 }
+
+const SCHEMA = /^src\/(dtag|channels-normalize|bridge-channels)\.js$|-schema\.js$/;
+const EVENT_SHAPE = /\bkinds?\s*:|\btags\s*:|\[\s*['"][A-Za-z]['"]\s*,|\bdtag\(|content\s*:\s*JSON\.stringify|\b[A-Z_]*KINDS?\b\s*=/;
+
+function shapeLines(text) {
+  return text.split("\n").map((line) => line.trim()).filter((line) => EVENT_SHAPE.test(line)).sort().join("\n");
+}
+
+function exportedNames(text) {
+  return new Set([...text.matchAll(/export\s*\{([^}]*)\}/g)].flatMap((match) => match[1].split(",").map((name) => name.trim().split(/\s+as\s+/).pop()).filter(Boolean)));
+}
+
+export function formatReason(name, before, after) {
+  if (SCHEMA.test(name)) return "event format file " + name;
+  if (name === "src/policy/index.js") {
+    const kept = exportedNames(after);
+    const gone = [...exportedNames(before)].filter((item) => !kept.has(item));
+    return gone.length > 0 ? "the policy engine drops the export " + gone.join(", ") : "";
+  }
+  if (!WIRE.has(name) || name.startsWith("src/policy/")) return "";
+  return shapeLines(before) !== shapeLines(after) ? name + " changes how an event is written or read" : "";
+}
+
+export function formatCompare(compare) {
+  if (!compare || !Array.isArray(compare.files)) return ["the compare of the two pins could not be read"];
+  if (compare.status !== "ahead") return ["the new pin is not ahead of the old one (" + String(compare.status) + ")"];
+  if (compare.files.length >= 300 || (compare.total_commits ?? 0) > (compare.commits?.length ?? 0)) return ["the compare is too large to read whole"];
+  const reasons = [];
+  for (const file of compare.files) {
+    for (const name of [file.filename, file.previous_filename].filter(Boolean)) {
+      if (!WIRE.has(name) && !SCHEMA.test(name)) continue;
+      if (typeof file.patch !== "string") { reasons.push("the change to " + name + " could not be read"); continue; }
+      const lines = file.patch.split("\n");
+      const side = (sign) => lines.filter((line) => line.startsWith(sign)).map((line) => line.slice(1)).join("\n");
+      const why = formatReason(name, side("-"), side("+"));
+      if (why) reasons.push(why);
+    }
+  }
+  return [...new Set(reasons)];
+}
