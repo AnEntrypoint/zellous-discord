@@ -25,6 +25,7 @@ export const WIRE = new Set([
   "src/modules/voice-rooms.js",
   "src/modules/voice-thread.js",
   "src/pins.js",
+  "src/policy/admission.js",
   "src/policy/bits.js",
   "src/policy/decide.js",
   "src/policy/index.js",
