@@ -283,7 +283,7 @@ export class BridgeService {
       ...(this.sb ? this.sb.samples() : []),
       ...(this.feedback ? this.feedback.samples() : []),
       ...(this.typing ? this.typing.samples() : []),
-      ...(this.zellous instanceof NostrAdapter ? [...this.zellous.textModeration.samples(), ...this.zellous.voiceAdmissionSamples()] : []),
+      ...(this.zellous instanceof NostrAdapter ? [...this.zellous.textModeration.samples(), ...this.zellous.budgetSamples(), ...this.zellous.voiceAdmissionSamples()] : []),
       ...(this.discord instanceof DiscordAdapter ? this.discord.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),

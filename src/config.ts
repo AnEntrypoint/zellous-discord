@@ -1,3 +1,4 @@
+import type { BudgetOptions } from "./live/author-budget.js";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { LogLevel } from "./logger.js";
@@ -65,6 +66,7 @@ export interface Config {
   voiceGuests: boolean;
   discordWebhooks: boolean;
   mentionMap: Map<string, string>;
+  zellousBudget: BudgetOptions;
   voiceAgcTargetRms: number;
   voiceAgcMaxGain: number;
   radioFfmpeg: string;
@@ -137,6 +139,10 @@ const schema = z.object({
   HEALTH_HOST: z.string().min(1).default("127.0.0.1"),
   RELAY_PUBLISH_BURST: z.coerce.number().int().min(1).max(120).default(30),
   RELAY_PUBLISH_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(84),
+  BRIDGE_ZELLOUS_AUTHOR_BURST: z.coerce.number().int().min(1).max(1000).default(15),
+  BRIDGE_ZELLOUS_AUTHOR_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(30),
+  BRIDGE_ZELLOUS_TOTAL_BURST: z.coerce.number().int().min(1).max(5000).default(60),
+  BRIDGE_ZELLOUS_TOTAL_PER_MINUTE: z.coerce.number().int().min(1).max(5000).default(120),
   RELAY_DAILY_CAPS: z.string().default("wss://purplerelay.com=2000"),
   RELAY_IP_BUDGET_PER_MINUTE: z.coerce.number().int().min(10).max(120).default(100),
   HEALTH_AUTH_TOKEN: z.string().default(""),
@@ -239,6 +245,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     healthHost: parsed.HEALTH_HOST,
     relayPublishBurst: parsed.RELAY_PUBLISH_BURST,
     relayPublishPerMinute: parsed.RELAY_PUBLISH_PER_MINUTE,
+    zellousBudget: { authorBurst: parsed.BRIDGE_ZELLOUS_AUTHOR_BURST, authorPerMinute: parsed.BRIDGE_ZELLOUS_AUTHOR_PER_MINUTE, totalBurst: parsed.BRIDGE_ZELLOUS_TOTAL_BURST, totalPerMinute: parsed.BRIDGE_ZELLOUS_TOTAL_PER_MINUTE },
     relayDailyCaps: parsed.RELAY_DAILY_CAPS,
     relayIpBudgetPerMinute: parsed.RELAY_IP_BUDGET_PER_MINUTE,
     healthAuthToken: parsed.HEALTH_AUTH_TOKEN ? new SecretString(parsed.HEALTH_AUTH_TOKEN) : null,

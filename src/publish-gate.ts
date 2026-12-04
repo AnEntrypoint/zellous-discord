@@ -37,6 +37,11 @@ export interface GateStats {
 
 const DELETION_KIND = 5;
 const RETRACTED_CAP = 10000;
+const SERVED_CAP = 5000;
+
+function shared(entry: Entry): boolean {
+  return !isEphemeral(entry.event.kind) && !isVoiceSignal(entry.event);
+}
 
 export interface PublishablePool {
   publish(event: Event): unknown;
@@ -73,6 +78,8 @@ export class PublishGate {
   private readonly deletions: Entry[] = [];
   private readonly retracted = new Set<string>();
   private deletionWentLast = false;
+  private readonly served = new Map<string, number>();
+  private turn = 0;
   private deletionsSent = 0;
   private cancelled = 0;
   private maxDeletionWaitMs = 0;
@@ -122,9 +129,28 @@ export class PublishGate {
     this.last = now;
   }
 
+  private fairIndex(): number {
+    if (this.queue.length === 0 || !shared(this.queue[0])) return 0;
+    let best = 0;
+    let oldest = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < this.queue.length; index += 1) {
+      if (!shared(this.queue[index])) continue;
+      const turn = this.served.get(this.queue[index].event.pubkey) ?? 0;
+      if (turn < oldest) { best = index; oldest = turn; }
+    }
+    return best;
+  }
+
+  private busiestIndex(): number {
+    const counts = new Map<string, number>();
+    for (const entry of this.queue) if (shared(entry)) counts.set(entry.event.pubkey, (counts.get(entry.event.pubkey) ?? 0) + 1);
+    const most = Math.max(0, ...counts.values());
+    return this.queue.findIndex((entry) => shared(entry) && counts.get(entry.event.pubkey) === most);
+  }
+
   private dropOldest(): void {
     let index = this.queue.findIndex((entry) => isEphemeral(entry.event.kind));
-    if (index < 0) index = this.queue.findIndex((entry) => !isVoiceSignal(entry.event));
+    if (index < 0) index = this.busiestIndex();
     if (index < 0 && this.queue.length > 0) index = 0;
     const [dropped] = index < 0 ? this.deletions.splice(0, 1) : this.queue.splice(index, 1);
     this.droppedOverflow += 1;
@@ -150,8 +176,13 @@ export class PublishGate {
     return this.queue.length === 0 || !this.deletionWentLast ? this.deletions : this.queue;
   }
 
-  private release(from: Entry[], now: number): void {
-    const entry = from.shift() as Entry;
+  private release(from: Entry[], at: number, now: number): void {
+    const entry = from.splice(at, 1)[0];
+    if (shared(entry)) {
+      this.served.delete(entry.event.pubkey);
+      this.served.set(entry.event.pubkey, ++this.turn);
+      if (this.served.size > SERVED_CAP) this.served.delete(this.served.keys().next().value as string);
+    }
     this.took();
     this.sent += 1;
     if (from === this.deletions) {
@@ -189,6 +220,7 @@ export class PublishGate {
     if (clear && this.canSend(event.kind)) {
       this.took();
       this.sent += 1;
+      if (shared({ event, send, queuedAt: 0, key: null })) this.served.set(event.pubkey, ++this.turn);
       send(event);
       return true;
     }
@@ -233,7 +265,11 @@ export class PublishGate {
         this.onDrop("stale", entry.event);
       }
     }
-    for (let from = this.nextQueue(); from.length > 0 && this.canSend(from[0].event.kind); from = this.nextQueue()) this.release(from, now);
+    for (let from = this.nextQueue(); from.length > 0; from = this.nextQueue()) {
+      const at = from === this.queue ? this.fairIndex() : 0;
+      if (!this.canSend(from[at].event.kind)) break;
+      this.release(from, at, now);
+    }
     this.schedule();
   }
 
