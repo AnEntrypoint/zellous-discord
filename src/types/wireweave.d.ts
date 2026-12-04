@@ -24,7 +24,7 @@ declare module "wireweave" {
     banned: Set<string>;
     members: Map<string, string[]>;
     admitted: Map<string, unknown>;
-    rules: { screening?: { since: number }; automod?: { action: string }; verification?: number };
+    rules: { screening?: { since: number }; automod?: { action: string; burst?: { count: number; seconds: number } | null }; verification?: number; slowmode?: Map<string, { seconds: number; since: number }> };
   }
   export const policy: {
     PolicyStore: new (options: { relayPool: unknown }) => PolicyStoreLike;
@@ -45,6 +45,7 @@ declare module "wireweave" {
     automodRule(state: PolicyStateLike, message: { pubkey: string; content: string; at: number; channel?: string | null; recent?: number[] }): string;
     admissionTag(server: string): string;
     createState(server: string): PolicyStateLike;
+    SLOWMODE_MAX_S: number;
   };
   export const createWireweave: (options: Record<string, unknown>) => unknown;
   export const RelayPool: unknown;

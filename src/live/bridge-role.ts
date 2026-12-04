@@ -24,12 +24,19 @@ export interface KeyReport extends Standing {
 
 export interface RoleReport {
   statePublishing: KeyReport;
-  voice: KeyReport & { refusedRooms: Array<{ name: string; permission: string; reason: string }> };
+  voice: KeyReport & { refusedRooms: Array<{ name: string; permission: string; reason: string }>; screening: VoiceScreening };
   signingWith: SignerKind;
   signerPublicKey: string | null;
   changedAt: string | null;
   switches: number;
   policyEvents: number;
+}
+
+export type VoiceScreening = "off" | "admitted" | "voice-key-not-admitted";
+
+export function screeningOf(state: PolicyStateLike, pubkey: string): VoiceScreening {
+  if (!state.rules.screening) return "off";
+  return state.admitted.has(pubkey) ? "admitted" : "voice-key-not-admitted";
 }
 
 interface Claim {
@@ -164,7 +171,7 @@ export class BridgeRole {
     }
     return {
       statePublishing: this.key(state, this.statePubkey),
-      voice: { ...this.key(state, this.ports.voicePubkey), refusedRooms },
+      voice: { ...this.key(state, this.ports.voicePubkey), refusedRooms, screening: screeningOf(state, this.ports.voicePubkey) },
       signingWith: this.kind,
       signerPublicKey: key ? getPublicKey(key) : null,
       changedAt: this.changedAt,
@@ -178,6 +185,7 @@ export class BridgeRole {
     const features: string[] = [];
     if (report.statePublishing.standing === "refused" || report.voice.standing === "refused") features.push("bridge-role-refused");
     if (report.voice.refusedRooms.length) features.push("bridge-voice-refused");
+    if (report.voice.screening === "voice-key-not-admitted") features.push("bridge-voice-not-admitted");
     if (report.signingWith === "none") features.push("bridge-state-unsigned");
     return features;
   }
@@ -188,6 +196,7 @@ export class BridgeRole {
       { name: "bridge.role_blocked", value: this.features().length ? 1 : 0, kind: "gauge" },
       { name: "bridge.role_signing", value: report.signingWith === "role" ? 1 : 0, kind: "gauge" },
       { name: "bridge.role_refused", value: [report.statePublishing, report.voice].filter((item) => item.standing === "refused").length, kind: "gauge" },
+      { name: "bridge.role_voice_unadmitted", value: report.voice.screening === "voice-key-not-admitted" ? 1 : 0, kind: "gauge" },
       { name: "bridge.role_voice_refused_rooms", value: report.voice.refusedRooms.length, kind: "gauge" },
       { name: "bridge.role_signer_switches", value: report.switches, kind: "counter" }
     ];

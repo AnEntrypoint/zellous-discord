@@ -99,3 +99,16 @@ test("publishers move to the new signer at once and stay silent without one", ()
   assert.ok(sent.every((event) => verifyEvent(event)));
   guests.stop();
 });
+
+test("screening on with the voice key not admitted is said out loud until the owner admits it", async () => {
+  const { role, deliver } = harness(owner);
+  assert.equal(role.report().voice.screening, "off");
+  await deliver(record(owner, "zellous-rules:" + serverId, { screening: { since: clock - 10 } }));
+  assert.equal(role.report().voice.screening, "voice-key-not-admitted");
+  assert.ok(role.features().includes("bridge-voice-not-admitted"));
+  assert.equal(role.samples().find((sample) => sample.name === "bridge.role_voice_unadmitted")?.value, 1);
+  await deliver(record(owner, "zellous-admit:" + serverId + ":" + voicePubkey, { admitted: true }));
+  assert.equal(role.report().voice.screening, "admitted");
+  assert.ok(!role.features().includes("bridge-voice-not-admitted"));
+  role.close();
+});
