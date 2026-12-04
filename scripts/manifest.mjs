@@ -1,5 +1,6 @@
 const entries = [
   { name: "typecheck",windows: ["offline"] },
+  { name: "tmp:check",windows: ["offline"] },
   { name: "lint",windows: ["offline"] },
   { name: "build",windows: ["offline"] },
   { name: "unit",windows: ["offline"] },

@@ -2,7 +2,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readFileSync, renameSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const DEFAULT_BUDGET_FILE = join(tmpdir(), "zdb-relay-publish-window.log");
+export const DEFAULT_BUDGET_FILE = join(process.env.ZDB_SHARED_TMP || tmpdir(), "zdb-relay-publish-window.log");
 
 export class SharedBudget {
   constructor(readonly path: string = process.env.RELAY_BUDGET_FILE ?? DEFAULT_BUDGET_FILE, readonly limit = 100, private readonly windowMs = 60000, private readonly now: () => number = () => Date.now()) {}
