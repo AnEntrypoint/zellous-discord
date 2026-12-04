@@ -59,7 +59,7 @@ function browserCode(bodies, warm, owners) {
 }
 
 async function dispatch(code, budget) {
-  const child = spawn(process.execPath, [gmServer], { stdio: ["pipe", "pipe", "ignore"], cwd: browserCwd, env: { ...process.env, GM_MCP_POLL_TIMEOUT_CEILING_MS: String(budget + 60000) } });
+  const child = spawn(process.execPath, [gmServer], { stdio: ["pipe", "pipe", "ignore"], cwd: browserCwd, env: { ...process.env, ...(process.env.ZDB_SHARED_TMP ? { TMPDIR: process.env.ZDB_SHARED_TMP } : {}), GM_MCP_POLL_TIMEOUT_CEILING_MS: String(budget + 60000) } });
   const rl = createInterface({ input: child.stdout });
   const pending = new Map();
   let gone = null;

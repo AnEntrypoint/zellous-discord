@@ -328,6 +328,8 @@ With the 12 voice presence beats and about 2 other lasting events a minute, two 
 
 Before these cuts the idle bridge sent about 17,280 presence and 1,920 per empty room a day. The client drops a voice participant silent for 15 s and a stored presence older than 30 s, which bounds the alone interval. /health publishing shows the real numbers per relay and per purpose; a daily-capped relay gets lasting events only (section 7).
 
+Temporary files (2026-12-04): npm run unit, npm run integration and every window entry run with their own TMPDIR (scripts/tmp-run.mjs, scripts/lib/run-tmp.mjs), which is removed afterwards; anything left in it apart from the tsx and Node compile caches fails the run with TMP_LEFTOVER. ZDB_TMP_REPORT_ONLY=1 makes a window print leftovers without failing. Tests make directories through test/tmp.ts. The host wide publish budget file and the shared browser keep the original temp directory (ZDB_SHARED_TMP).
+
 ## 11. Connectivity truth, self-healing and the chaos pass
 
 What health says. /health carries gateway and relays, and two more degraded features: discord-gateway (the gateway is recovering or not ready) and relays-below-quorum (fewer open relay sockets than the quorum of 3 out of the configured set), both of which make the status degraded (not degraded-idle). One relay down is reported in relays.down but keeps the status, because the quorum holds. A voice human whose bot has not joined reads idle JOINING for 20 seconds and then broken DISCORD_JOIN_STALLED.

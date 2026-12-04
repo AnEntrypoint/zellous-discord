@@ -3,6 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratchRoot } from "./lib/env.mjs";
 import { readLivePin, runStartPin } from "./lib/live-pin.mjs";
+import { leftoverMessage, runInTmp } from "./lib/run-tmp.mjs";
 import { judgeWitness } from "./lib/live-page.mjs";
 import { windowEntries } from "./manifest.mjs";
 
@@ -51,7 +52,12 @@ try {
   for (const entry of commands) {
     console.log("WITNESS " + entry.command + " " + entry.commandArgs.join(" "));
     running = { name: entry.name, since: Date.now() };
-    execFileSync(entry.command, entry.commandArgs, { stdio: "inherit", timeout: 1200000 });
+    const result = runInTmp(entry.command, entry.commandArgs, { timeout: 1200000 });
+    if (result.status !== 0 || result.error) throw Object.assign(new Error("Command failed: " + entry.command + " " + entry.commandArgs.join(" ") + (result.error ? " " + result.error.message : "")), { status: result.status || 1 });
+    if (result.left.length > 0) {
+      console.log(leftoverMessage(entry.name, result.left));
+      if (process.env.ZDB_TMP_REPORT_ONLY !== "1") throw new Error("temporary entries left behind by " + entry.name);
+    }
     if (entry.browserEvidence) checkEvidence();
     judge(false);
   }
