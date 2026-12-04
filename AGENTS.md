@@ -10,6 +10,8 @@ The control-plane bridge connects today with non-privileged intents GUILDS, GUIL
 
 The zellous side imports the live GitHub Pages wireweave pin 0c9387536695cf4740925badc321280ea0b3026d with injected nostrTools, xstate, storage, ws and a Node WebRTC polyfill. It uses the live four-relay default with optional ZELLOUS_RELAYS override. Development pin 4508d66ff4cd3fde31959cc8b998810f367be321 is development context reconciled in docs/LIVE_PIN_DIFF.md. Room hashes, Nostr kinds, tags, voice room IDs and relay defaults are recorded in docs/PROTOCOL.md and docs/RESEARCH.md.
 
+The ledger and message links never store message text, names or avatars (docs/RUNBOOK.md section 22, npm run ledger:text-check); keep it so.
+
 Code has no comments. Put operating facts here and design rationale in docs.
 
 npm install emits gitignore-fallback and skipped-integrity warnings for the pinned wireweave git dependency. These are packaging notices, not a bridge failure. npm ci --ignore-scripts avoids the esbuild postinstall notice. The discord.js transitive @sapphire/shapeshift deprecation notice is also external and not a bridge failure.

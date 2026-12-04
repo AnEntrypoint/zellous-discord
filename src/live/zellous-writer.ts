@@ -105,7 +105,7 @@ export class ZellousWriter {
     const discordId = String(message.discordId ?? "");
     const channelId = message.roomId.replace("room-", "");
     const existing = discordId ? this.links.byDiscord(discordId) : null;
-    if (existing && (existing.origin !== "discord" || !correction || existing.text === message.content)) return;
+    if (existing && (existing.origin !== "discord" || !correction || this.links.sameText(existing, message.content))) return;
     if (this.retracted.has(discordId)) return;
     const username = message.author.displayName || message.author.sourceUserId;
     const userId = message.author.sourceUserId || username;

@@ -1,4 +1,5 @@
 import { trafficMeter } from "./traffic.js";
+import { createHmac } from "node:crypto";
 import { voiceLimits } from "./voice/limits.js";
 import { bridgedVoiceRooms, RoomLimitsPublisher, roomLimits } from "./voice/room-limits.js";
 import { readFileSync } from "node:fs";
@@ -130,10 +131,11 @@ export class BridgeService {
     const owner = ownerHex(config);
     const serverId = resolveServerId(config, owner);
     const resolvedConfig = { ...config, zellousServerId: serverId };
-    this.ledger = new Ledger(join(config.bridgeStateDir, "bridge-ledger.jsonl"));
+    this.ledger = new Ledger(join(config.bridgeStateDir, "bridge-ledger.jsonl"), { rewrite: true });
+    if (this.ledger.rewritten > 0) this.logger.info("ledger rewritten without text", { records: this.ledger.rewritten });
     const mapping = new MappingStore(this.ledger);
     this.echo = new BridgeEchoStore(config.bridgeStateDir);
-    const links = new MessageLinks(join(config.bridgeStateDir, "message-links.json"));
+    const links = new MessageLinks(join(config.bridgeStateDir, "message-links.json"), createHmac("sha256", bridgeStateKey(config)).update("message-links").digest());
     const startedAt = Date.now();
     onDiscordRateLimit((wait) => { this.metrics.increment("discord.rest_rate_limit_waits"); this.logger?.warn("discord rest rate limited, waiting", { ...wait, sinceStartMs: Date.now() - startedAt }); });
     const phase = (step: string) => this.logger?.info("bridge service start step", { step, sinceStartMs: Date.now() - startedAt });
@@ -642,6 +644,7 @@ export class BridgeService {
       voiceModeration: this.voice ? this.voice.moderation() : null,
       voicePresenceModeration: this.zellous instanceof NostrAdapter ? this.zellous.voiceAdmission() : null,
       traffic: trafficMeter.view(),
+      ledgerHygiene: { unscrubbedAtLoad: this.ledger?.unscrubbed ?? 0, rewrittenAtStart: this.ledger?.rewritten ?? 0, unchangedPresenceNotWritten: this.engine?.unchangedPresence ?? 0 },
       linkedAccounts: this.zellous instanceof NostrAdapter ? this.zellous.linkedBars.view() : null,
       reports: this.reports ? { reads: this.reports.reads, refused: this.reports.refused } : null,
       textModeration: this.zellous instanceof NostrAdapter ? { withheld: this.zellous.textModeration.withheld, unanswered: this.zellous.textModeration.unanswered } : null,

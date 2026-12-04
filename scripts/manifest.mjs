@@ -26,6 +26,7 @@ const entries = [
   { name: "voice:proof",args: ["--self-test"],windows: ["offline"] },
   { name: "voice:rail-witness",args: ["--self-test"],windows: ["offline"] },
   { name: "removal:witness",args: ["--self-test"],windows: ["offline"] },
+  { name: "ledger:text-check",args: ["--self-test"],windows: ["offline"] },
   { name: "restart:resume",args: ["--self-test"],windows: ["offline"] },
   { name: "voice:proof-red-check",args: ["--self-test"],windows: ["offline"] },
   { name: "attribution:witness",args: ["--self-test"],windows: ["offline"] },
@@ -122,6 +123,7 @@ const entries = [
   { name: "ui:marker",windows: ["b"],live: true },
   { name: "removal:witness",windows: ["b"],live: true },
   { name: "ui:marker-red-check",windows: ["b"],live: true },
+  { name: "ledger:text-check",args: ["--clean"],windows: ["b"],live: true },
   { name: "serve:check",windows: ["b"],live: true }
 ];
 

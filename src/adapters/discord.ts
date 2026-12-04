@@ -30,6 +30,19 @@ import { MemberDirectory, MENTION_LIMIT, resolveMentions } from "../live/mention
 import { isEmptyParts, messageParts, type MessageBody } from "../live/discord-parts.js";
 import { chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, quietPin, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
 
+export function quoteOfCopy(author: string, content: string, origin: string): { name: string; text: string } {
+  const lines = content.split("\n");
+  while (lines.length > 1 && lines[0].startsWith("-# ")) lines.shift();
+  let text = lines.join("\n");
+  let name = author;
+  const prefixed = origin === "zellous" ? /^\*{0,2}\[([^\]\n]{1,80})\]\*{0,2} /.exec(text) : null;
+  if (prefixed) {
+    name = prefixed[1];
+    text = text.slice(prefixed[0].length);
+  }
+  return { name, text };
+}
+
 export const BASE_INTENTS = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessageTyping, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.DirectMessages, GatewayIntentBits.GuildModeration];
 export const PRIVILEGED_INTENTS = [GatewayIntentBits.MessageContent, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildMembers];
 
@@ -195,7 +208,8 @@ export class DiscordAdapter implements BridgeAdapter {
     const place = threadId ?? channelId;
     if (message.replyTo) {
       const jump = parent ? " <https://discord.com/channels/" + this.config.discordGuildId + "/" + (parent.threadId ?? parent.channelId) + "/" + parent.discordIds[0] + ">" : "";
-      text = "-# " + replyPrefix(parent?.name ?? "an earlier message", parent?.text ?? "") + jump + "\n" + text;
+      const quoted = parent ? await this.parentQuote(parent) : null;
+      text = "-# " + replyPrefix(quoted?.name || "an earlier message", quoted?.text ?? "") + jump + "\n" + text;
     }
     const name = message.author.displayName || message.author.sourceUserId;
     const original = message.editOf ? this.links.byRoot(message.editOf) : null;
@@ -231,6 +245,19 @@ export class DiscordAdapter implements BridgeAdapter {
       if (index === 0 && parent && (parent.threadId ?? parent.channelId) === place) body.message_reference = { message_id: parent.discordIds[0], fail_if_not_exists: false };
       const created = await discordRequest(this.config, "POST", "/channels/" + place + "/messages", body) as { id?: string } | null;
       remember(String(created?.id ?? ""));
+    }
+  }
+
+  private async parentQuote(link: MessageLink): Promise<{ name: string; text: string } | null> {
+    if (link.name && link.text) return { name: link.name, text: link.text };
+    const messageId = link.discordIds[0];
+    if (!messageId) return null;
+    try {
+      const body = await discordRequest(this.config, "GET", "/channels/" + (link.threadId ?? link.channelId) + "/messages/" + messageId) as MessageBody & { author?: { username?: string; global_name?: string | null } };
+      return quoteOfCopy(String(body.author?.global_name || body.author?.username || ""), composeText(messageParts(body)).content, link.origin);
+    } catch (error) {
+      this.logger.warn("reply parent not read from discord", { message: error instanceof Error ? error.message.slice(0, 160) : "unknown" });
+      return null;
     }
   }
 
@@ -522,7 +549,7 @@ export class DiscordAdapter implements BridgeAdapter {
 
   private async replyContext(channelId: string, messageId: string, source: GatewayMessageLike): Promise<ReplyContext | null> {
     const link = this.links.byDiscord(messageId);
-    if (link) return { name: link.name, text: excerpt(link.text) };
+    if (link?.name && link.text) return { name: link.name, text: excerpt(link.text) };
     try {
       const body = await discordRequest(this.config, "GET", "/channels/" + channelId + "/messages/" + messageId) as MessageBody & { author?: { username?: string; global_name?: string | null } };
       return { name: String(body.author?.global_name || body.author?.username || ""), text: excerpt(this.render(composeText(messageParts(body)).content, source)) };

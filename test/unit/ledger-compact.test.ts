@@ -16,7 +16,7 @@ test("compaction keeps the state, keeps every idempotency key and shrinks supers
   const dir = tempDir("compact-");
   const path = join(dir, "ledger.jsonl");
   const ledger = new Ledger(path);
-  for (let version = 1; version <= 5; version += 1) ledger.appendEvent(ledger.basicEvent("discord", "m1", "message.correction", version, { message: message("1", "x".repeat(2000) + String(version)) }));
+  for (let version = 1; version <= 5; version += 1) ledger.appendEvent(ledger.basicEvent("discord", "m1", "message.correction", version, { message: { ...message("1", "edit " + String(version)), padding: "x".repeat(2000) } }));
   ledger.appendEvent(ledger.basicEvent("discord", "m2", "message.create", 1, { message: message("2", "second") }));
   ledger.createCheckpoint("discord", 1);
   ledger.createCheckpoint("discord", 7);
@@ -30,7 +30,8 @@ test("compaction keeps the state, keeps every idempotency key and shrinks supers
   assert.deepEqual([...after.seen.keys()].sort(), [...before.seen.keys()].sort());
   assert.deepEqual([...after.messages.entries()], [...before.messages.entries()]);
   assert.deepEqual([...after.checkpoints.entries()], [...before.checkpoints.entries()]);
-  assert.equal(after.messages.get("message-1")?.content.endsWith("5"), true);
+  assert.equal(after.messages.get("message-1")?.zellousEventId, "z-1");
+  assert.equal(after.messages.get("message-1")?.content, "", "the ledger holds no message text");
 });
 
 test("createIdentity reuses a legacy suppression-keyed identity record and writes the new operation otherwise", () => {

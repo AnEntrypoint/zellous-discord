@@ -53,6 +53,7 @@
     "backup:check": "node dist/cli.js backup-check",
     "alerts:check": "node dist/cli.js alerts",
     "ledger:compact": "node dist/cli.js ledger-compact",
+    "ledger:text-check": "node scripts/ledger-text-check.mjs",
     "snapshot:rollback": "node dist/cli.js snapshot-rollback",
     "snapshot:red-check": "node scripts/snapshot-red-check.mjs",
     "cleanup": "node --import tsx src/cli.ts cleanup",

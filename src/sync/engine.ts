@@ -1,4 +1,4 @@
-import { createCanonicalEvent } from "../canonical.js";
+import { canonicalize, createCanonicalEvent } from "../canonical.js";
 import type { Ledger } from "../ledger.js";
 import type { MappingStore } from "../mapping.js";
 import type { Logger } from "../logger.js";
@@ -21,8 +21,23 @@ export function withinCarriedChannels(event: CanonicalEvent, mapping: { carries(
   return { ...event, operation: "voice.leave", payload: { ...event.payload, voice: { ...voice, channelId: null } } };
 }
 
+export function presenceMarkOf(event: CanonicalEvent): { key: string; mark: string } {
+  const payload = { ...event.payload };
+  const presence = payload.presence as Record<string, unknown> | undefined;
+  if (presence) {
+    const steady = { ...presence };
+    delete steady.lastSeen;
+    delete steady.until;
+    delete steady.version;
+    payload.presence = steady;
+  }
+  return { key: event.source + "|" + event.sourceId, mark: canonicalize(payload) };
+}
+
 export class SyncEngine {
   private readonly suppression: SuppressionStore;
+  private readonly presenceMarks = new Map<string, string>();
+  unchangedPresence = 0;
   private unsubscribers: Array<() => Promise<void>> = [];
 
   constructor(private readonly discord: BridgeAdapter, private readonly zellous: BridgeAdapter, private readonly ledger: Ledger, private readonly mapping: MappingStore, private readonly logger: Logger, private readonly voice: VoiceReflection | null = null) {
@@ -72,7 +87,11 @@ export class SyncEngine {
     if (this.ledger.hasIdempotencyKey(event.idempotencyKey) || this.suppression.isSuppressed(event.eventId)) {
       return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
     }
-    const appended = this.ledger.appendEvent(event, event.operation);
+    const presence = event.operation === "presence.update" ? presenceMarkOf(event) : null;
+    const quiet = presence !== null && this.presenceMarks.get(presence.key) === presence.mark;
+    if (quiet) this.unchangedPresence += 1;
+    const appended = quiet ? { duplicate: false } : this.ledger.appendEvent(event, event.operation);
+    if (presence) this.presenceMarks.set(presence.key, presence.mark);
     if (appended.duplicate) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
     if (this.voice && event.operation.startsWith("voice.")) await this.voice.ingest(withinCarriedChannels(event, this.mapping));
     if (event.payload.suppressed === true) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
@@ -96,7 +115,7 @@ export class SyncEngine {
       const source = origin === "discord" ? this.discord : this.zellous;
       try { await source.reportFailure?.(event); } catch (error) { this.logger.warn("author failure notice failed", { operation: event.operation, message: error instanceof Error ? error.message : String(error) }); }
     }
-    this.suppression.suppress(event.eventId, target.source, translated.sourceId);
+    if (!quiet) this.suppression.suppress(event.eventId, target.source, translated.sourceId);
     const room = translated.payload.room as RoomRecord | undefined;
     if (room) this.mapping.upsertRoom(room, "bridge");
     const message = translated.payload.message as MessageRecord | undefined;
