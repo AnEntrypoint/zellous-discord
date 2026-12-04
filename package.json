@@ -130,6 +130,7 @@
     "sound:witness": "node scripts/sound-witness.mjs",
     "limiter:vectors": "node scripts/limiter-vectors.mjs",
     "voice:rail-witness": "node scripts/voice-rail-witness.mjs",
+    "removal:witness": "node scripts/removal-witness.mjs",
     "restart:resume": "node scripts/restart-resume-check.mjs",
     "hub:relay-check": "node scripts/hub-relay-check.mjs",
     "browser:probe": "node scripts/browser-life-probe.mjs",
