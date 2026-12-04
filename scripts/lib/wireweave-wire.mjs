@@ -39,6 +39,7 @@ export const WIRE = new Set([
   "src/policy/listing.js",
   "src/policy/resolve.js",
   "src/policy/slowmode.js",
+  "src/policy/stores.js",
   "src/policy/verification.js",
   "src/policy/store.js",
   "src/presence.js",
@@ -124,6 +125,8 @@ export const BARREL_ONLY = new Set([
   "src/feedback-tools.js",
   "src/profile.js",
   "src/reports.js",
+  "src/store-guest.js",
+  "src/store-pairing.js",
   "src/terminal-filter.js",
   "src/terminal-guest.js"
 ]);
