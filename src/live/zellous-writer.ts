@@ -1,4 +1,5 @@
-import type { DiscordAuthorBar } from "./discord-authors.js";
+import type { DiscordAuthors } from "./discord-authors.js";
+import { withWork } from "./work.js";
 import type { StaffDeletions } from "./staff-deletions.js";
 import { finalizeEvent, verifyEvent, type Event } from "nostr-tools/pure";
 import { channelHash, dtag } from "../nostr.js";
@@ -90,7 +91,8 @@ export class ZellousWriter {
     const userId = message.author.sourceUserId || username;
     const secretKey = this.keyFor(userId);
     if (!existing && correction && this.heldBack.has(discordId)) return;
-    if (this.authors?.refused(publicKeyHex(secretKey), channelId, existing ? "edit" : "message", Math.floor(Date.now() / 1000))) {
+    await this.authors?.prepare(publicKeyHex(secretKey));
+    if (this.authors?.refused(publicKeyHex(secretKey), channelId, existing ? "edit" : "message", { id: discordId || message.messageId, at: Math.floor(Date.now() / 1000), content: message.content })) {
       if (!existing && discordId) this.holdBack(discordId);
       return;
     }
@@ -115,7 +117,7 @@ export class ZellousWriter {
     if (media?.url && /^(image|video|audio)\//.test(media.mime)) extra.push(["imeta", "url " + media.url, "m " + media.mime, ...(media.size ? ["size " + String(media.size)] : [])]);
     if (correction) extra.push(["t", "bridge-correction"]);
     const zellousThread = existing?.zellousThread ?? (message.replyTo ? this.links.byDiscord(message.replyTo)?.zellousThread : undefined);
-    const signed = bridgedMessageEvent(secretKey, zellousThread ? channelHash(this.serverId, zellousThread) : channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, existing ? Math.max(originalAt, Math.floor(Date.now() / 1000)) : originalAt);
+    const signed = await this.worked(bridgedMessageEvent(secretKey, zellousThread ? channelHash(this.serverId, zellousThread) : channelRoot(this.serverId, channelId), content, username, message.author.avatarUrl, extra, existing ? Math.max(originalAt, Math.floor(Date.now() / 1000)) : originalAt), secretKey, channelId);
     const link: MessageLink = { zellousId: signed.id, discordIds: discordId ? [discordId] : [], channelId, origin: "discord", authorPubkey: signed.pubkey, discordUserId: userId, name: username, text: message.content, createdAt: originalAt * 1000, ...(rootId ? { rootId } : {}), ...(message.threadId ? { threadId: message.threadId } : {}), ...(zellousThread ? { zellousThread } : {}) };
     this.echo.rememberZellous(signed.id);
     if (existing) this.links.replace(existing.zellousId, link);
@@ -146,7 +148,7 @@ export class ZellousWriter {
     this.send(this.deletion(secretKey, link.zellousId));
   }
 
-  reaction(reaction: DiscordReaction): void {
+  async reaction(reaction: DiscordReaction): Promise<void> {
     const link = this.links.byDiscord(reaction.discordId);
     if (!link) return;
     const mapped = reactionForZellous(reaction.emoji);
@@ -159,6 +161,7 @@ export class ZellousWriter {
       return;
     }
     if (previous.length > 0) return;
+    if (this.authors?.unadmitted(publicKeyHex(secretKey))) await this.authors.prepare(publicKeyHex(secretKey));
     if (this.authors?.refused(publicKeyHex(secretKey), link.channelId, "reaction")) return;
     const signed = finalizeEvent({ kind: 7, created_at: Math.floor(Date.now() / 1000), tags: [["e", link.zellousId], ["k", "42"], ["p", link.authorPubkey], ["t", BRIDGE_TAG], ...mapped.tags], content: mapped.content }, secretKey);
     this.links.addReaction({ eventId: signed.id, zellousId: link.zellousId, discordId: reaction.discordId, channelId: link.channelId, emoji, origin: "discord", pubkey: signed.pubkey, discordUserId: reaction.userId });
@@ -172,13 +175,18 @@ export class ZellousWriter {
     if (!channelId || !this.failureLimit.claim(channelId + ":" + authorPubkey)) return;
     const key = this.keyFor(NOTICE_AUTHOR);
     this.publishProfile(NOTICE_AUTHOR, "Discord notices", null);
-    this.send(bridgedMessageEvent(key, channelRoot(this.serverId, channelId), failureText("zellous", operation), "Discord notices", null, [["e", zellousId, "", "reply"], ["p", authorPubkey]], Math.floor(Date.now() / 1000)));
+    const notice = bridgedMessageEvent(key, channelRoot(this.serverId, channelId), failureText("zellous", operation), "Discord notices", null, [["e", zellousId, "", "reply"], ["p", authorPubkey]], Math.floor(Date.now() / 1000));
+    void (async () => { await this.authors?.prepare(notice.pubkey); this.send(await this.worked(notice, key, channelId)); })().catch((error: unknown) => this.logger.warn("zellous failure notice not sent", { message: error instanceof Error ? error.message : String(error) }));
   }
 
   staff: Pick<StaffDeletions, "deletion"> | null = null;
 
-  authors: Pick<DiscordAuthorBar, "refused"> | null = null;
+  authors: Pick<DiscordAuthors, "refused" | "prepare" | "unadmitted" | "work"> | null = null;
   private readonly heldBack = new Set<string>();
+
+  private worked(signed: Event, secretKey: Uint8Array, channelId: string): Promise<Event> {
+    return withWork(signed, secretKey, this.authors?.work(signed.pubkey, channelId) ?? 0);
+  }
 
   private holdBack(discordId: string): void {
     this.heldBack.add(discordId);

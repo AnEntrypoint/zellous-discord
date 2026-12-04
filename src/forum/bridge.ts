@@ -9,6 +9,7 @@ import { ProfileResolver, type DiscordMemberBody, type DiscordProfile } from "..
 import { buildForumPost, buildForumReply, forumRoots, isBridgeEvent, postRootOf, replyTargetOf, snowflakeMs, threadName } from "./events.js";
 import type { ForumStore } from "./store.js";
 import type { TextBar } from "../live/text-moderation.js";
+import type { ZellousRules } from "../live/room-rules.js";
 
 export interface ForumPool {
   publish(event: Event): unknown;
@@ -45,6 +46,8 @@ export class ForumBridge {
   private readonly waiting = new Map<string, Event[]>();
   private readonly subscriptions: string[] = [];
   private readonly profiles: ProfileResolver;
+
+  rules: Pick<ZellousRules, "settled" | "refused"> | null = null;
 
   constructor(
     private readonly config: Config,
@@ -110,6 +113,7 @@ export class ForumBridge {
     let newReplies = 0;
     try {
       await this.authors?.settled();
+      await this.rules?.settled();
       const all: Array<{ thread: DiscordThread; forumId: string }> = [];
       for (const forumId of this.forumIds()) for (const thread of await this.threadsOf(forumId)) all.push({ thread, forumId });
       all.sort((a, b) => (BigInt(b.thread.id) > BigInt(a.thread.id) ? 1 : -1));
@@ -132,7 +136,8 @@ export class ForumBridge {
     const profile = await this.identity(starter.author);
     const username = profile.name;
     const key = discordMessageKey(this.config, starter.author.id);
-    if (this.authors?.refused(publicKeyHex(key), forumId, "forum-post")) { this.store.refuseThread(thread.id); return null; }
+    await this.authors?.prepare(publicKeyHex(key));
+    if (this.authors?.refused(publicKeyHex(key), forumId, "forum-post", { id: starter.id, at: Math.floor(Date.now() / 1000), content: thread.name + "\n" + messageBody(starter) })) { this.store.refuseThread(thread.id); return null; }
     const event = buildForumPost(key, this.serverId, forumId, thread.name, messageBody(starter) || thread.name, username, Math.floor(snowflakeMs(thread.id) / 1000), profile.avatarUrl);
     await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
     const record = { threadId: thread.id, forumId, postId: String(event.id), postPubkey: String(event.pubkey), origin: "discord" as const, lastMessageId: starter.id };
@@ -155,7 +160,8 @@ export class ForumBridge {
         const username = profile.name;
         const key = discordMessageKey(this.config, message.author.id);
         const body = messageBody(message);
-        if (body && !this.authors?.refused(publicKeyHex(key), record.forumId, "forum-reply")) {
+        if (body) await this.authors?.prepare(publicKeyHex(key));
+        if (body && !this.authors?.refused(publicKeyHex(key), record.forumId, "forum-reply", { id: message.id, at: Math.floor(Date.now() / 1000), content: body })) {
           const event = buildForumReply(key, record.postId, record.postPubkey, body, username, Math.floor(snowflakeMs(message.id) / 1000), profile.avatarUrl);
           await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
           this.store.rememberReply(message.id, String(event.id));
@@ -181,7 +187,8 @@ export class ForumBridge {
     const forumId = forumRoots(this.serverId, this.forumIds()).get(postRootOf(event));
     if (!forumId) return;
     this.inflight.add(id);
-    if (await this.moderation?.barred(String(event.pubkey), "forum-post")) { this.waiting.delete(id); return; }
+    await this.rules?.settled();
+    if (await this.moderation?.barred(String(event.pubkey), "forum-post") || this.rules?.refused(event, forumId, "forum-post")) { this.waiting.delete(id); return; }
     try {
       const title = String((event.tags ?? []).find((tag: string[]) => tag[0] === "title")?.[1] ?? "untitled");
       const username = await this.authorOf(event);
@@ -210,7 +217,8 @@ export class ForumBridge {
     }
     if (!this.forumIds().includes(record.forumId)) return;
     this.inflight.add(id);
-    if (await this.moderation?.barred(String(event.pubkey), "forum-reply")) return;
+    await this.rules?.settled();
+    if (await this.moderation?.barred(String(event.pubkey), "forum-reply") || this.rules?.refused(event, record.forumId, "forum-reply")) return;
     try {
       const username = await this.authorOf(event);
       const created = await this.call(this.config, "POST", "/channels/" + record.threadId + "/messages", { content: visibleDiscordContent(username, String(event.content)), allowed_mentions: { parse: [] } }) as { id: string };
