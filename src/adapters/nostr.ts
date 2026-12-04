@@ -89,6 +89,7 @@ export class NostrAdapter implements BridgeAdapter {
       memory: echo.pacing("zellous"),
       state: () => this.staffDeletions.policyStore().state(serverId),
       read: () => this.staffDeletions.reads.hasRead(),
+      goodAsOf: () => this.staffDeletions.reads.goodAsOf(),
       blocked: (pubkey, route, reason) => this.logger.info("zellous content withheld from discord", { author: pubkey.slice(0, 8), route, reason })
     });
     this.discordAuthors = new DiscordAuthors({
