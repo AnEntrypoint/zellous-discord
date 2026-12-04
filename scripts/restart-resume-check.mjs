@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import OpusScript from "opusscript";
@@ -55,6 +55,12 @@ export function judgeResume(result, limitMs) {
   assert.ok(result.heardBeforeKill, "the client never heard the bridge before the restart");
   assert.ok(result.resumeMs !== null, "audio never resumed after the restart");
   assert.ok(result.resumeMs <= limitMs, "audio resumed after " + String(result.resumeMs) + " ms, limit " + String(limitMs) + " ms");
+}
+
+function runRoot(prefix) {
+  const root = mkdtempSync(join(process.env.HRC_ROOT ?? tmpdir(), prefix));
+  if (!process.env.HRC_ROOT) process.on("exit", function() { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
+  return root;
 }
 
 function selfTest() {
@@ -123,7 +129,7 @@ function launch(role, channel, dir, lifeMs, sink) {
 
 async function runOnce(mode, clientCount) {
   const channel = "zdbridge-restart-resume-" + String(Date.now());
-  const root = mkdtempSync(join(process.env.HRC_ROOT ?? tmpdir(), "rrc-"));
+  const root = runRoot("rrc-");
   const hubDir = join(root, "hub");
   let hubPubkey = null;
   const clients = [];
@@ -183,7 +189,7 @@ async function runOnce(mode, clientCount) {
 
 async function liveRestart() {
   const channel = process.env.RESUME_LIVE_CHANNEL;
-  const root = mkdtempSync(join(process.env.HRC_ROOT ?? tmpdir(), "rrc-live-"));
+  const root = runRoot("rrc-live-");
   const entry = { samples: [], ready: null };
   const proc = launch("C", channel, join(root, "client"), 150000, function(line) {
     if (line.startsWith("HRC_READY ")) entry.ready = JSON.parse(line.slice(10));
