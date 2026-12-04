@@ -4,6 +4,8 @@ import { policy } from "wireweave";
 export type PolicyHealthState = "full" | "reduced" | "closed";
 
 const PROBE_WAIT_MS = 8000;
+const FIRST_READ_WAIT_MS = 3000;
+const FIRST_READ_RETRY_MS = 1000;
 
 export interface PolicyHealthPorts {
   serverId: string;
@@ -16,6 +18,7 @@ export interface PolicyHealthPorts {
   good(): void;
   now?: () => number;
   waitMs?: number;
+  retryMs?: number;
 }
 
 export class PolicyHealth {
@@ -23,6 +26,7 @@ export class PolicyHealth {
   private answered = 0;
   private serial = 0;
   private timer: NodeJS.Timeout | null = null;
+  private retry: NodeJS.Timeout | null = null;
   private finish: (() => void) | null = null;
   private readonly now: () => number;
   reads = 0;
@@ -42,6 +46,7 @@ export class PolicyHealth {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.finish?.();
+    if (this.retry) clearTimeout(this.retry);
   }
 
   state(): PolicyHealthState {
@@ -58,6 +63,7 @@ export class PolicyHealth {
 
   probe(): void {
     this.finish?.();
+    if (this.retry) clearTimeout(this.retry);
     this.serial += 1;
     const id = "zdb-policy-read-" + String(this.serial);
     const began = this.now();
@@ -70,12 +76,16 @@ export class PolicyHealth {
       this.finish = null;
       this.ports.pool.unsubscribe(id);
       this.answered = seen.size;
-      if (seen.size < this.needed()) { this.failedReads += 1; return; }
+      if (seen.size < this.needed()) {
+        this.failedReads += 1;
+        if (this.lastGoodRead === null && this.timer) { this.retry = setTimeout(() => { this.probe(); }, this.ports.retryMs ?? FIRST_READ_RETRY_MS); this.retry.unref(); }
+        return;
+      }
       this.reads += 1;
       this.lastGoodRead = began;
       this.ports.good();
     };
-    const deadline = setTimeout(settle, this.ports.waitMs ?? PROBE_WAIT_MS);
+    const deadline = setTimeout(settle, this.ports.waitMs ?? (this.lastGoodRead === null ? FIRST_READ_WAIT_MS : PROBE_WAIT_MS));
     deadline.unref();
     this.finish = settle;
     this.ports.pool.subscribe(id, policy.filters({ server: this.ports.serverId }) as Filter[], (event) => { this.ports.read(event); }, (url) => {
