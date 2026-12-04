@@ -527,7 +527,7 @@ export class NostrAdapter implements BridgeAdapter {
     const parent = message.replyTo ? this.links.byZellous(message.replyTo) : null;
     message.mentionTags = mentionTagsOf(tags);
     message.mentions = [...new Set(message.mentionTags.map((tag) => tag.pubkey))];
-    if (parent) message.replyContext = { name: parent.name, text: excerpt(parent.text) };
+    if (parent?.name && parent.text) message.replyContext = { name: parent.name, text: excerpt(parent.text) };
     const revision = editTarget(tags, Math.floor(createdAt / 1000));
     if (revision) message.editOf = revision.rootId;
     return createCanonicalEvent({

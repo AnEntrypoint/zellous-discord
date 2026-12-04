@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Source } from "../types.js";
@@ -11,6 +12,7 @@ export interface MessageLink {
   discordUserId: string | null;
   name: string;
   text: string;
+  mark?: string;
   createdAt: number;
   rootId?: string;
   threadId?: string;
@@ -38,11 +40,28 @@ export class MessageLinks {
   private readonly reactions = new Map<string, ReactionLink>();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly path: string | null) {
+  constructor(private readonly path: string | null, private readonly markKey: string | Uint8Array = "message-link") {
     if (!path || !existsSync(path)) return;
-    const saved = JSON.parse(readFileSync(path, "utf8")) as { messages?: MessageLink[]; reactions?: ReactionLink[] };
-    for (const link of saved.messages ?? []) this.index(link);
+    const saved = JSON.parse(readFileSync(path, "utf8")) as { messages?: Array<Partial<MessageLink> & Omit<MessageLink, "name" | "text">>; reactions?: ReactionLink[] };
+    let held = false;
+    for (const link of saved.messages ?? []) {
+      if (typeof link.name === "string" || typeof link.text === "string") held = true;
+      this.index(this.marked({ ...link, name: link.name ?? "", text: link.text ?? "" }));
+    }
     for (const reaction of saved.reactions ?? []) this.reactions.set(reaction.eventId, reaction);
+    if (held) this.persist();
+  }
+
+  private markOf(text: string): string {
+    return createHmac("sha256", this.markKey).update(text).digest("hex").slice(0, 32);
+  }
+
+  private marked(link: MessageLink): MessageLink {
+    return link.text ? { ...link, mark: this.markOf(link.text) } : link;
+  }
+
+  sameText(link: MessageLink, text: string): boolean {
+    return link.mark !== undefined ? link.mark === this.markOf(text) : link.text === text;
   }
 
   onChange(listener: () => void): () => void {
@@ -67,14 +86,15 @@ export class MessageLinks {
     if (!this.path) return;
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     const temporary = this.path + ".tmp";
-    writeFileSync(temporary, JSON.stringify({ messages: [...this.messages.values()], reactions: [...this.reactions.values()] }), { mode: 0o600 });
+    const stored = [...this.messages.values()].map((link) => ({ ...link, name: undefined, text: undefined }));
+    writeFileSync(temporary, JSON.stringify({ messages: stored, reactions: [...this.reactions.values()] }), { mode: 0o600 });
     renameSync(temporary, this.path);
   }
 
   add(link: MessageLink): void {
     if (!link.zellousId || link.discordIds.length === 0) return;
     this.unindex(link.zellousId);
-    this.index(link);
+    this.index(this.marked(link));
     while (this.messages.size > MESSAGE_CAP) this.unindex(this.messages.keys().next().value as string);
     this.persist();
   }

@@ -1,10 +1,48 @@
-import { chmodSync, closeSync, readSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, readSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { createCanonicalEvent, makeIdempotencyKey, recordFromEvent } from "./canonical.js";
+import { scrubPayload } from "./ledger-scrub.js";
 import type { CanonicalEvent, LedgerRecord, LedgerState, MessageRecord, PresenceRecord, ProfileRecord, RoomRecord, Source, VoiceRecord, VoiceWorkerRecord, Operation } from "./types.js";
 
 const nl = String.fromCharCode(10);
 const LOAD_CHUNK_BYTES = 1024 * 1024;
+
+export function rewriteWithoutText(path: string): number {
+  const temp = path + ".scrub";
+  const input = openSync(path, "r");
+  const output = openSync(temp, "w", 0o600);
+  const chunk = Buffer.alloc(LOAD_CHUNK_BYTES);
+  let carry: Buffer = Buffer.alloc(0);
+  let changed = 0;
+  const handle = (raw: Buffer): void => {
+    const line = raw.toString("utf8");
+    if (!line.trim()) return;
+    const record = JSON.parse(line) as LedgerRecord;
+    const scrubbed = scrubPayload(record.payload);
+    if (scrubbed.changed) changed += 1;
+    writeSync(output, (scrubbed.changed ? JSON.stringify({ ...record, payload: scrubbed.payload }) : line) + nl);
+  };
+  try {
+    for (;;) {
+      const read = readSync(input, chunk, 0, chunk.length, null);
+      if (read === 0) break;
+      let data = Buffer.concat([carry, chunk.subarray(0, read)]);
+      let start = 0;
+      for (let index = data.indexOf(10, start); index >= 0; index = data.indexOf(10, start)) {
+        handle(data.subarray(start, index));
+        start = index + 1;
+      }
+      carry = Buffer.from(data.subarray(start));
+    }
+    if (carry.length > 0) handle(carry);
+    fsyncSync(output);
+  } finally {
+    closeSync(input);
+    closeSync(output);
+  }
+  renameSync(temp, path);
+  return changed;
+}
 
 export interface AppendResult {
   duplicate: boolean;
@@ -37,11 +75,15 @@ function bridgeActor(source: Source) {
 export class Ledger {
   private readonly stateValue: LedgerState;
 
-  constructor(private readonly path: string) {
+  unscrubbed = 0;
+  rewritten = 0;
+
+  constructor(private readonly path: string, options: { rewrite?: boolean } = {}) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.stateValue = emptyState();
     if (existsSync(this.path)) chmodSync(this.path, 0o600);
     this.load();
+    if (options.rewrite && this.unscrubbed > 0) this.rewritten = rewriteWithoutText(this.path);
   }
 
   getState(): LedgerState {
@@ -63,7 +105,10 @@ export class Ledger {
       if (!line.trim()) { if (!torn) goodBytes += lineBytes; return; }
       if (torn) throw new Error("ledger line " + String(lineNumber - 1) + " is corrupt and is not the last line");
       try {
-        this.applyRecord(JSON.parse(line) as LedgerRecord);
+        const record = JSON.parse(line) as LedgerRecord;
+        const scrubbed = scrubPayload(record.payload);
+        if (scrubbed.changed) this.unscrubbed += 1;
+        this.applyRecord(scrubbed.changed ? { ...record, payload: scrubbed.payload } : record);
         goodBytes += lineBytes;
       } catch (error) {
         if (error instanceof SyntaxError) torn = { line };
@@ -95,14 +140,15 @@ export class Ledger {
 
   append(record: LedgerRecord): AppendResult {
     if (this.stateValue.seen.has(record.idempotencyKey)) return { duplicate: true, eventId: this.stateValue.seen.get(record.idempotencyKey) ?? record.eventId };
+    const stored = { ...record, payload: scrubPayload(record.payload).payload };
     const fd = openSync(this.path, "a", 0o600);
     try {
-      writeSync(fd, JSON.stringify(record) + nl);
+      writeSync(fd, JSON.stringify(stored) + nl);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
-    this.applyRecord(record);
+    this.applyRecord(stored);
     return { duplicate: false, eventId: record.eventId };
   }
 

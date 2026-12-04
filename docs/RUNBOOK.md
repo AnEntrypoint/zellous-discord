@@ -712,3 +712,9 @@ Owner steps: (1) Server Settings, Roles, the bot's role, switch on Ban Members; 
 ## 21. /reports (2026-12-04)
 
 Read only list of open Zellous reports for people with Manage Messages, shown only to the person who asked. Design, what is shown and abuse cases: docs/REPORT_QUEUE.md. /health reports counts reads and refusals. Check: npm run sb-commands:witness.
+
+## 22. What is kept on disk, and traffic counters (2026-12-04)
+
+data/bridge-ledger.jsonl holds ids, times, kinds and versions, channel names and topics, and no message text, person's name, avatar, custom status or attachment address (src/ledger-scrub.ts). The service rewrites an older file in place once at start, line for line (/health ledgerHygiene.rewrittenAtStart); other tools that open the ledger never rewrite it. A presence update equal to the last one writes no line. data/message-links.json holds ids, the signing key, the Discord user id and a keyed digest of the text (used only to tell an unchanged edit); the quoted line of a reply is read from the Discord copy when it is not in memory. Backups copy these files, so new backups hold no text; backups made before 2026-12-04 23:00Z do until they rotate out (14 are kept). Check: npm run ledger:text-check (works on a copy, compares every id, time, kind and state map with the original; --clean also fails if any text is found).
+
+/health traffic counts, since start: per relay bytes in and out, events received, events the same relay had already sent (repeats, repeatBytes), events first seen from another relay, REQs, filters and CLOSEs; per subscription name; Discord REST calls by route and gateway events by type. The same totals are in /metrics as zdb_traffic_*.
