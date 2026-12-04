@@ -1,3 +1,4 @@
+import { publishMeter } from "../publish-meter.js";
 import { SimplePool, verifyEvent, type Event, type Filter } from "nostr-tools";
 import { RelayPool } from "wireweave/relay-pool";
 import WebSocket from "ws";
@@ -37,7 +38,7 @@ export function relayRequestState(relays: Map<string, unknown> | undefined): Arr
 export type DedicatedNamePool = NamePool & { connect(): void; disconnect(): void };
 
 export function createNameRelays(relays: string[]): DedicatedNamePool {
-  const pool = new RelayPool({ relays, verifyEvent, WebSocketImpl: WebSocket, autoRotate: false }) as DedicatedNamePool;
+  const pool = new RelayPool({ relays, verifyEvent, WebSocketImpl: publishMeter.socket(WebSocket), autoRotate: false }) as DedicatedNamePool;
   pool.connect();
   return pool;
 }

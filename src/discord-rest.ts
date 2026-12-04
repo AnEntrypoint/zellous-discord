@@ -1,3 +1,4 @@
+import { trafficMeter } from "./traffic.js";
 const API = "https://discord.com/api/v10";
 const MAX_RETRY_AFTER_MS = 30000;
 const SERVER_ERROR_RETRIES = 3;
@@ -38,6 +39,7 @@ function pause(ms: number): Promise<void> {
 
 export async function discordFetch(token: string, method: string, path: string, body?: unknown, options: DiscordFetchOptions = {}): Promise<Response> {
   if (method === "GET" && /^\/guilds\/\d+\/channels$/.test(path)) listReads += 1;
+  trafficMeter.restCall(method, path);
   const attempts = options.attempts ?? 8;
   const backoff = options.backoffMs ?? 500;
   let serverErrors = 0;
