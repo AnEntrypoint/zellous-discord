@@ -1,6 +1,6 @@
 # Deletion parity: what Discord removes, Zellous removes
 
-Status 2026-12-04: the parts marked built need no decision;; D1 to D4 wait for approval.
+Status 2026-12-04: D1 to D4 approved as proposed. Built: the first fixes and D2.
 
 ## Why this first
 

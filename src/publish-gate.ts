@@ -29,7 +29,14 @@ export interface GateStats {
   droppedStale: number;
   maxWaitMs: number;
   sharedBlocked: number;
+  deletionDepth: number;
+  deletionsSent: number;
+  cancelled: number;
+  maxDeletionWaitMs: number;
 }
+
+const DELETION_KIND = 5;
+const RETRACTED_CAP = 10000;
 
 export interface PublishablePool {
   publish(event: Event): unknown;
@@ -63,6 +70,12 @@ export class PublishGate {
   private tokens: number;
   private last: number;
   private readonly queue: Entry[] = [];
+  private readonly deletions: Entry[] = [];
+  private readonly retracted = new Set<string>();
+  private deletionWentLast = false;
+  private deletionsSent = 0;
+  private cancelled = 0;
+  private maxDeletionWaitMs = 0;
   private timer: NodeJS.Timeout | null = null;
   private sent = 0;
   private queued = 0;
@@ -112,17 +125,67 @@ export class PublishGate {
   private dropOldest(): void {
     let index = this.queue.findIndex((entry) => isEphemeral(entry.event.kind));
     if (index < 0) index = this.queue.findIndex((entry) => !isVoiceSignal(entry.event));
-    if (index < 0) index = 0;
-    const [dropped] = this.queue.splice(index, 1);
+    if (index < 0 && this.queue.length > 0) index = 0;
+    const [dropped] = index < 0 ? this.deletions.splice(0, 1) : this.queue.splice(index, 1);
     this.droppedOverflow += 1;
     this.onDrop("overflow", dropped.event);
   }
 
+  private retract(deletion: Event): void {
+    for (const tag of deletion.tags) {
+      if (tag[0] !== "e" || !tag[1]) continue;
+      this.retracted.add(deletion.pubkey + ":" + tag[1]);
+      if (this.retracted.size > RETRACTED_CAP) this.retracted.delete(this.retracted.values().next().value as string);
+    }
+    for (let index = this.queue.length - 1; index >= 0; index -= 1) {
+      if (!this.retracted.has(this.queue[index].event.pubkey + ":" + this.queue[index].event.id)) continue;
+      this.queue.splice(index, 1);
+      this.cancelled += 1;
+    }
+  }
+
+  private nextQueue(): Entry[] {
+    if (this.queue.length > 0 && isVoiceSignal(this.queue[0].event)) return this.queue;
+    if (this.deletions.length === 0) return this.queue;
+    return this.queue.length === 0 || !this.deletionWentLast ? this.deletions : this.queue;
+  }
+
+  private release(from: Entry[], now: number): void {
+    const entry = from.shift() as Entry;
+    this.took();
+    this.sent += 1;
+    if (from === this.deletions) {
+      this.deletionsSent += 1;
+      this.deletionWentLast = true;
+      this.maxDeletionWaitMs = Math.max(this.maxDeletionWaitMs, now - entry.queuedAt);
+    } else {
+      if (!isVoiceSignal(entry.event)) this.deletionWentLast = false;
+      this.maxWaitMs = Math.max(this.maxWaitMs, now - entry.queuedAt);
+    }
+    entry.send(entry.event);
+  }
+
+  private full(): boolean {
+    return this.queue.length + this.deletions.length > this.options.maxQueue;
+  }
+
   submit(event: Event, send: (event: Event) => unknown): boolean {
     this.refill();
+    if (this.retracted.has(event.pubkey + ":" + event.id)) {
+      this.cancelled += 1;
+      return true;
+    }
+    if (event.kind === DELETION_KIND) {
+      this.retract(event);
+      this.deletions.push({ event, send, queuedAt: this.options.now(), key: null });
+      this.drain();
+      if (this.deletions.some((entry) => entry.event === event)) this.queued += 1;
+      while (this.full()) this.dropOldest();
+      return true;
+    }
     const urgent = isVoiceSignal(event);
     const ephemeral = isEphemeral(event.kind);
-    const clear = urgent ? !this.queue.some((entry) => isVoiceSignal(entry.event)) : ephemeral ? this.queue.length === 0 : this.queue.every((entry) => isEphemeral(entry.event.kind));
+    const clear = urgent ? !this.queue.some((entry) => isVoiceSignal(entry.event)) : this.deletions.length === 0 && (ephemeral ? this.queue.length === 0 : this.queue.every((entry) => isEphemeral(entry.event.kind)));
     if (clear && this.canSend(event.kind)) {
       this.took();
       this.sent += 1;
@@ -143,15 +206,15 @@ export class PublishGate {
     const behind = urgent ? this.queue.findIndex((entry) => !isVoiceSignal(entry.event)) : ephemeral ? -1 : this.queue.findIndex((entry) => isEphemeral(entry.event.kind));
     this.queue.splice(behind < 0 ? this.queue.length : behind, 0, { event, send, queuedAt: this.options.now(), key });
     this.queued += 1;
-    while (this.queue.length > this.options.maxQueue) this.dropOldest();
+    while (this.full()) this.dropOldest();
     this.schedule();
     return true;
   }
 
   private schedule(): void {
-    if (this.timer || this.queue.length === 0) return;
+    if (this.timer || this.queue.length + this.deletions.length === 0) return;
     this.refill();
-    const need = this.need(this.queue[0].event.kind);
+    const need = this.need(this.nextQueue()[0].event.kind);
     const tokenWait = this.tokens >= need ? 0 : Math.ceil(((need - this.tokens) / (this.options.perMinute / 60)) * 1000);
     const wait = tokenWait > 0 ? tokenWait : (this.shared && this.shared.room() < 1 ? 1000 : 0);
     this.timer = setTimeout(() => { this.timer = null; this.drain(); }, Math.max(20, wait));
@@ -170,19 +233,13 @@ export class PublishGate {
         this.onDrop("stale", entry.event);
       }
     }
-    while (this.queue.length > 0 && this.canSend(this.queue[0].event.kind)) {
-      const entry = this.queue.shift() as Entry;
-      this.took();
-      this.sent += 1;
-      this.maxWaitMs = Math.max(this.maxWaitMs, now - entry.queuedAt);
-      entry.send(entry.event);
-    }
+    for (let from = this.nextQueue(); from.length > 0 && this.canSend(from[0].event.kind); from = this.nextQueue()) this.release(from, now);
     this.schedule();
   }
 
   stats(): GateStats {
     this.refill();
-    return { tokens: Math.floor(this.tokens * 10) / 10, depth: this.queue.length, sent: this.sent, queued: this.queued, coalesced: this.coalesced, droppedOverflow: this.droppedOverflow, droppedStale: this.droppedStale, maxWaitMs: this.maxWaitMs, sharedBlocked: this.sharedBlocked };
+    return { tokens: Math.floor(this.tokens * 10) / 10, depth: this.queue.length + this.deletions.length, deletionDepth: this.deletions.length, deletionsSent: this.deletionsSent, cancelled: this.cancelled, maxDeletionWaitMs: this.maxDeletionWaitMs, sent: this.sent, queued: this.queued, coalesced: this.coalesced, droppedOverflow: this.droppedOverflow, droppedStale: this.droppedStale, maxWaitMs: this.maxWaitMs, sharedBlocked: this.sharedBlocked };
   }
 
   samples(): MetricSample[] {
@@ -194,6 +251,10 @@ export class PublishGate {
       { name: "publish.sent", value: stats.sent, kind: "counter" },
       { name: "publish.queued", value: stats.queued, kind: "counter" },
       { name: "publish.coalesced", value: stats.coalesced, kind: "counter" },
+      { name: "publish.deletion_queue_depth", value: stats.deletionDepth, kind: "gauge" },
+      { name: "publish.deletion_max_wait_ms", value: stats.maxDeletionWaitMs, kind: "gauge" },
+      { name: "publish.deletions_sent", value: stats.deletionsSent, kind: "counter" },
+      { name: "publish.cancelled_by_deletion", value: stats.cancelled, kind: "counter" },
       { name: "publish.dropped_overflow", value: stats.droppedOverflow, kind: "counter" },
       { name: "publish.dropped_stale", value: stats.droppedStale, kind: "counter" },
       { name: "publish.shared_blocked", value: stats.sharedBlocked, kind: "counter" },
