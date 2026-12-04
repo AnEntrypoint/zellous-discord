@@ -1,5 +1,6 @@
 import { removedFromVoice } from "../live/room-rules.js";
-import type { Config } from "../config.js";
+import { whenRelaysOpen, type OpenablePool } from "./relays-open.js";
+import { BRIDGE_RELAY_QUORUM, type Config } from "../config.js";
 import { deriveSecretKey, loadOrCreateSeed, publicKeyHex } from "../identity.js";
 import type { Logger } from "../logger.js";
 import { RtpHeader, RtpPacket } from "werift";
@@ -374,6 +375,7 @@ export class ZellousVoiceBridge {
       if (this.channel === channelName || this.removedFrom === channelName) return;
       if (this.channel) { this.logger.warn("zellous voice bridge already serves another channel", { active: this.channel, requested: channelName }); return; }
       const voice = this.session();
+      if (this.ww) await whenRelaysOpen(this.ww.pool as unknown as OpenablePool, BRIDGE_RELAY_QUORUM);
       this.moderation?.enter(channelName);
       await voice.connect(channelName, { displayName: "Discord bridge" });
       this.channel = channelName;
