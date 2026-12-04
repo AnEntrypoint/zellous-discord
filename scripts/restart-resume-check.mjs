@@ -4,11 +4,13 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import OpusScript from "opusscript";
+import { SimplePool, verifyEvent } from "nostr-tools";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { Logger } from "../dist/logger.js";
 import { EnergyMeter } from "../dist/voice/energy.js";
 import { ZellousVoiceBridge } from "../dist/voice/zellous.js";
+import { zellousVoiceRoomId } from "../dist/voice/presence.js";
 import { servicePids, tolerate } from "./lib/env.mjs";
 
 const toneHz = 600;
@@ -23,6 +25,11 @@ export function resumeFrom(samples, killMs, field = "audible") {
     if (later && later[field] - base[field] >= 25) return base.t - killMs;
   }
   return null;
+}
+
+export function judgeSession(session) {
+  assert.ok(session.before > 0, "the bridge presence before the restart named no session start");
+  assert.ok(session.after > session.before, "the restarted bridge did not name a later session start");
 }
 
 export function gapResume(samples, killMs, field = "packets") {
@@ -59,7 +66,10 @@ function selfTest() {
   assert.throws(function() { judgeResume({ heardBeforeKill: true, resumeMs: 20000 }, 15000); }, /limit/);
   assert.throws(function() { judgeResume({ heardBeforeKill: false, resumeMs: 100 }, 15000); }, /never heard/);
   judgeResume({ heardBeforeKill: true, resumeMs: 4000 }, 15000);
-  console.log("RESTART_RESUME_SELF_TEST_PASS cases=6");
+  judgeSession({ before: 1, after: 2 });
+  assert.throws(function() { judgeSession({ before: 0, after: 2 }); });
+  assert.throws(function() { judgeSession({ before: 2, after: 2 }); });
+  console.log("RESTART_RESUME_SELF_TEST_PASS cases=9");
 }
 
 async function child(role, channel, dir, lifeMs) {
@@ -122,6 +132,13 @@ async function runOnce(mode, clientCount) {
     });
     clients.push(entry);
   }
+  const base = loadConfigFromEnvFile();
+  const presence = [];
+  const observer = new SimplePool();
+  const watching = observer.subscribeMany(base.nostrRelays, { kinds: [30078], "#d": ["zellous-voice:" + zellousVoiceRoomId(resolveServerId(base, ownerHex(base)), channel)] }, { onevent: function(event) {
+    if (!verifyEvent(event)) return;
+    try { const data = JSON.parse(event.content); presence.push({ pubkey: event.pubkey, since: Number(data.since) || 0, seen: Date.now() }); } catch { return; }
+  } });
   const hubOne = launch("H", channel, hubDir, 100000, function(line) { if (line.startsWith("HRC_READY ")) hubPubkey = JSON.parse(line.slice(10)).pubkey; });
   const waitStart = Date.now();
   while (Date.now() - waitStart < 60000) {
@@ -150,8 +167,13 @@ async function runOnce(mode, clientCount) {
   });
   for (const entry of clients) entry.proc.kill("SIGKILL");
   hubTwo.kill("SIGKILL");
+  watching.close();
+  observer.destroy();
+  const fromHub = presence.filter(function(item) { return item.pubkey === hubPubkey; });
+  const starts = function(items) { return Math.max(0, ...items.map(function(item) { return item.since; })); };
+  const session = { before: starts(fromHub.filter(function(item) { return item.seen < killMs; })), after: starts(fromHub.filter(function(item) { return item.seen >= killMs; })) };
   const times = perClient.map(function(client) { return client.resumeMs; });
-  return { mode, hubPubkey: hubPubkey?.slice(0, 8), heardBeforeKill, hubTwoReadyMs, resumeMs: times.some(function(time) { return time === null; }) ? null : Math.max(...times), perClient };
+  return { mode, hubPubkey: hubPubkey?.slice(0, 8), heardBeforeKill, hubTwoReadyMs, resumeMs: times.some(function(time) { return time === null; }) ? null : Math.max(...times), session, perClient };
 }
 
 async function liveRestart() {
@@ -209,7 +231,7 @@ async function main() {
     results.push(result);
     console.log("RESTART_RESUME_RUN " + JSON.stringify(result));
   }
-  for (const result of results) judgeResume(result, maxResumeMs);
+  for (const result of results) { judgeResume(result, maxResumeMs); judgeSession(result.session); }
   console.log("RESTART_RESUME_PASS " + results.map(function(result) { return result.mode + "=" + String(result.resumeMs) + "ms"; }).join(" ") + " limit=" + String(maxResumeMs) + "ms");
   process.exit(0);
 }
