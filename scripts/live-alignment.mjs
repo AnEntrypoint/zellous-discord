@@ -6,8 +6,8 @@ import { extractPin, fetchText, PAGES_INDEX, runStartPin } from "./lib/live-pin.
 import { describeMove, judgeMove } from "./pin-drift.mjs";
 
 const nl = String.fromCharCode(10);
-const livePin = "315f6e459172854e61331ec388b634453a844a87";
-const previousLivePin = "b3f48f7da6f5ab9c2a51db12214dd517fa2d26a3";
+const livePin = "fd76fc3d930bf6f08609617563eff8c4528ebb21";
+const previousLivePin = "315f6e459172854e61331ec388b634453a844a87";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
 const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com", "wss://x.kojira.io"];
 const SETTLE_MS = 90000;

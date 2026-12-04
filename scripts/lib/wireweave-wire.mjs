@@ -40,6 +40,7 @@ export const WIRE = new Set([
   "src/policy/resolve.js",
   "src/policy/slowmode.js",
   "src/policy/stores.js",
+  "src/presence-order.js",
   "src/policy/verification.js",
   "src/policy/store.js",
   "src/presence.js",
