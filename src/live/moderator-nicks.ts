@@ -41,6 +41,7 @@ export class ModeratorNicks implements NickOverrides {
   private subscribed = "";
   private answered = "";
   private gaveUp = "";
+  private readonly asked = new Set<string>();
 
   constructor(private readonly ports: ModeratorNickPorts) {
     this.now = ports.now ?? Date.now;
@@ -49,7 +50,8 @@ export class ModeratorNicks implements NickOverrides {
   }
 
   private signers(): string[] {
-    return [...new Set([this.ports.serverId.split(":")[0], ...this.ports.staff()])].filter((key) => PUBKEY.test(key)).sort();
+    for (const key of [this.ports.serverId.split(":")[0], ...this.ports.staff()]) if (PUBKEY.test(key)) this.asked.add(key);
+    return [...this.asked].sort();
   }
 
   refresh(): void {

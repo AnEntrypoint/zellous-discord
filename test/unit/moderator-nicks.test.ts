@@ -48,3 +48,11 @@ test("the later of the member's own server nickname and the moderator's wins, an
     names.close();
   }
 });
+
+test("a staff list that flaps does not send the nickname subscription again; a new signer does", () => {
+  const sent: string[] = [];
+  let staff = [pub.admin, pub.mod];
+  const set = new ModeratorNicks({ serverId, subscribe: (_id, filters) => { sent.push(String(filters[0].authors?.length)); }, unsubscribe: () => undefined, connected: () => 1, quorum: 1, mayModerate: () => true, staff: () => staff, rolesKnown: () => true });
+  for (const next of [[pub.admin, pub.mod], [], [pub.mod], [pub.admin, pub.mod], [pub.admin, pub.mod, pub.member]]) { staff = next; set.refresh(); }
+  assert.deepEqual(sent, ["3", "4"]);
+});
