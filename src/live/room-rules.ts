@@ -3,6 +3,13 @@ import type { MetricSample } from "../observability.js";
 
 const PER_AUTHOR = 100;
 const AUTHORS = 5000;
+export type PacingSlots = Record<string, Array<[string, number]>>;
+
+export interface PacingMemory {
+  read(): PacingSlots;
+  write(slots: PacingSlots): void;
+}
+
 export const RULES_FIRST_READ_WAIT_MS = 20000;
 
 export interface Said {
@@ -24,6 +31,10 @@ export interface Judging {
 export class AuthorHistory {
   private readonly slots = new Map<string, Array<{ id: string; at: number }>>();
 
+  constructor(private readonly memory?: PacingMemory) {
+    for (const [slot, items] of Object.entries(memory?.read() ?? {})) this.slots.set(slot, items.map(([id, at]) => ({ id, at })));
+  }
+
   judge(state: PolicyStateLike, spoken: Spoken, how: Judging): string | null {
     const slot = spoken.pubkey + "|" + spoken.channel;
     const kept = (this.slots.get(slot) ?? []).filter((item) => item.id !== spoken.id);
@@ -33,8 +44,19 @@ export class AuthorHistory {
       this.slots.delete(slot);
       this.slots.set(slot, [...kept, { id: spoken.id, at: spoken.at }].slice(-PER_AUTHOR));
       if (this.slots.size > AUTHORS) this.slots.delete(this.slots.keys().next().value as string);
+      this.keep(state, spoken.at);
     }
     return reason;
+  }
+
+  private keep(state: PolicyStateLike, at: number): void {
+    if (!this.memory || !(state.rules.slowmode?.size || state.rules.automod?.burst)) return;
+    const kept: PacingSlots = {};
+    for (const [slot, items] of this.slots) {
+      const recent = items.filter((item) => item.at > at - policy.SLOWMODE_MAX_S);
+      if (recent.length) kept[slot] = recent.map((item): [string, number] => [item.id, item.at]);
+    }
+    this.memory.write(kept);
   }
 
   private tooSoon(state: PolicyStateLike, spoken: Spoken, earlier: number[]): string | null {
@@ -74,16 +96,19 @@ export interface ZellousRulesPorts {
   blocked(pubkey: string, route: ZellousRoute, reason: string): void;
   now?: () => number;
   waitMs?: number;
+  memory?: PacingMemory;
 }
 
 export class ZellousRules {
   private readonly startedAt = Date.now();
-  private readonly history = new AuthorHistory();
+  private readonly history: AuthorHistory;
   private readonly counts = new Map<string, number>();
   withheld = 0;
   judgedUnread = 0;
 
-  constructor(private readonly ports: ZellousRulesPorts) {}
+  constructor(private readonly ports: ZellousRulesPorts) {
+    this.history = new AuthorHistory(ports.memory);
+  }
 
   async settled(): Promise<void> {
     const deadline = this.startedAt + (this.ports.waitMs ?? RULES_FIRST_READ_WAIT_MS);

@@ -30,8 +30,7 @@ function moderation(ns: string, target: string, body: Record<string, unknown> = 
   return finalizeEvent({ kind: 30078, created_at: clock, tags: [["d", "zellous-" + ns + ":" + server + ":" + target], ["s", server]], content: JSON.stringify(body) }, owner);
 }
 
-function rig(bridgeKey: Uint8Array | null = null) {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-authors-"));
+function rig(bridgeKey: Uint8Array | null = null, dir = mkdtempSync(join(tmpdir(), "zdb-authors-"))) {
   let deliver: (event: Event) => void = () => undefined;
   const policyPool = { subscribe: (id: string, _filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string) => void) => { if (id.startsWith("zdb-policy-read")) queueMicrotask(() => { for (const url of ["a", "b", "c"]) onEose?.(url); }); else deliver = onEvent; }, unsubscribe: () => undefined };
   const staff = new StaffDeletions({ serverId: server, relays: 3, pool: policyPool });
@@ -39,17 +38,18 @@ function rig(bridgeKey: Uint8Array | null = null) {
   const published: Event[] = [];
   const listeners = new Set<(status: { detail?: unknown }) => void>();
   const pool = { publish: (event: Event) => { published.push(event); queueMicrotask(() => { for (const listener of listeners) listener({ detail: { id: event.id, state: "sent" } }); }); }, addEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.add(listener); }, removeEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.delete(listener); }, subscribe: () => undefined, unsubscribe: () => undefined };
+  const echo = new BridgeEchoStore(dir);
   const config = { bridgeStateDir: dir, mentionMap: new Map<string, string>() } as Config;
-  const writer = new ZellousWriter(config, server, pool as never, new BridgeEchoStore(dir), new MessageLinks(null), { info: () => undefined, warn: () => undefined } as never);
+  const writer = new ZellousWriter(config, server, pool as never, echo, new MessageLinks(null), { info: () => undefined, warn: () => undefined } as never);
   const blocked: string[] = [];
   const admission = new DiscordAdmission({ serverId: server, store: staff.policyStore(), signer: () => bridgeKey, publish: async (event) => { published.push(event); return true; }, log: () => undefined });
-  const authors = new DiscordAuthors({ serverId: server, store: staff.policyStore(), read: () => staff.reads.hasRead(), blocked: (_pubkey, route, reason) => blocked.push(route + ":" + reason), admission, waitMs: 2000 });
-  const zellous = new ZellousRules({ serverId: server, state: () => staff.policyStore().state(server), read: () => staff.reads.hasRead(), blocked: () => undefined, waitMs: 2000 });
+  const authors = new DiscordAuthors({ serverId: server, store: staff.policyStore(), read: () => staff.reads.hasRead(), blocked: (_pubkey, route, reason) => blocked.push(route + ":" + reason), admission, waitMs: 2000, memory: echo.pacing("discord") });
+  const zellous = new ZellousRules({ serverId: server, state: () => staff.policyStore().state(server), read: () => staff.reads.hasRead(), blocked: () => undefined, waitMs: 2000, memory: echo.pacing("zellous") });
   writer.authors = authors;
   const send = (userId: string, id: string, content: string, correction = false) => writer.message({ messageId: "message-" + id, discordId: id, zellousEventId: null, roomId: "room-" + channel, author: { source: "discord", sourceUserId: userId, bridgePubkey: null, displayName: userId, avatarUrl: null }, content, createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 } as MessageRecord, correction);
   const carried = () => published.filter((event) => event.kind === 42).map((event) => event.content);
   const derived = (userId: string) => publicKeyHex(writer.keyFor(userId));
-  return { staff, writer, authors, admission, zellous, published, blocked, send, carried, derived, deliver: (event: Event) => deliver(event), settle: () => new Promise((resolve) => setTimeout(resolve, 60)), close: () => { staff.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { staff, writer, authors, admission, zellous, published, blocked, send, carried, derived, deliver: (event: Event) => deliver(event), settle: () => new Promise((resolve) => setTimeout(resolve, 60)), dir, stop: () => { staff.close(); }, close: () => { staff.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test("a banned or timed out Discord author is not carried into Zellous, and is again once lifted", async () => {
@@ -219,6 +219,29 @@ test("slowmode holds a Zellous person's too-soon message back from Discord", asy
   assert.equal(judge(said(person, "four", [], now - 10)), null);
   assert.equal(judge(said(generateSecretKey(), "someone else", [], now - 10)), null);
   r.close();
+});
+
+test("slowmode and burst history is still there after a restart, on both sides", async () => {
+  const set = rules({ slowmode: { ["room-" + channel]: 600 }, slowmodeSince: { ["room-" + channel]: clock - 500 } });
+  const person = generateSecretKey();
+  const now = Math.floor(Date.now() / 1000);
+  const first = rig();
+  await first.authors.settled();
+  first.deliver(set);
+  await first.settle();
+  assert.equal(first.zellous.refused(said(person, "before the restart", [], now - 100), channel, "message"), null);
+  await first.send(author, "1000000000000000031", "before the restart");
+  assert.deepEqual(first.carried(), ["before the restart"]);
+  first.stop();
+  const second = rig(null, first.dir);
+  await second.authors.settled();
+  second.deliver(set);
+  await second.settle();
+  assert.equal(second.zellous.refused(said(person, "right after it", [], now - 50), channel, "message"), "slowmode");
+  await second.send(author, "1000000000000000032", "right after it");
+  assert.deepEqual(second.carried(), []);
+  assert.deepEqual(second.blocked, ["message:slowmode"]);
+  second.close();
 });
 
 test("auto moderation that deletes is not carried either way, and one that only flags is", async () => {
