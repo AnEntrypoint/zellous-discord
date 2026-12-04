@@ -140,7 +140,7 @@ async function runOnce(mode, clientCount) {
   const observer = new SimplePool();
   const watching = observer.subscribeMany(base.nostrRelays, { kinds: [30078], "#d": ["zellous-voice:" + zellousVoiceRoomId(resolveServerId(base, ownerHex(base)), channel)] }, { onevent: function(event) {
     if (!verifyEvent(event)) return;
-    try { const data = JSON.parse(event.content); presence.push({ pubkey: event.pubkey, since: Number(data.since) || 0, action: String(data.action), made: Number(data.ts) || 0, seen: Date.now() }); } catch { return; }
+    try { const data = JSON.parse(event.content); presence.push({ pubkey: event.pubkey, ahead: event.created_at - Math.floor((Number(data.ts) || 0) / 1000), since: Number(data.since) || 0, action: String(data.action), made: Number(data.ts) || 0, seen: Date.now() }); } catch { return; }
   } });
   const hubOne = launch("H", channel, hubDir, 100000, function(line) { if (line.startsWith("HRC_READY ")) hubPubkey = JSON.parse(line.slice(10)).pubkey; });
   const waitStart = Date.now();
@@ -175,7 +175,8 @@ async function runOnce(mode, clientCount) {
   const fromHub = presence.filter(function(item) { return item.pubkey === hubPubkey; });
   const starts = function(items) { return Math.max(0, ...items.map(function(item) { return item.since; })); };
   const announced = fromHub.filter(function(item) { return item.seen >= killMs; }).slice(0, 8).map(function(item) { return item.action + ":made+" + String(item.made - killMs) + ":seen+" + String(item.seen - killMs); });
-  const session = { announced, before: starts(fromHub.filter(function(item) { return item.seen < killMs; })), after: starts(fromHub.filter(function(item) { return item.seen >= killMs; })) };
+  const ahead = Math.max(0, ...fromHub.filter(function(item) { return item.seen < killMs; }).map(function(item) { return item.ahead; }));
+  const session = { ahead, announced, before: starts(fromHub.filter(function(item) { return item.seen < killMs; })), after: starts(fromHub.filter(function(item) { return item.seen >= killMs; })) };
   const times = perClient.map(function(client) { return client.resumeMs; });
   return { mode, hubPubkey: hubPubkey?.slice(0, 8), heardBeforeKill, hubTwoReadyMs, resumeMs: times.some(function(time) { return time === null; }) ? null : Math.max(...times), session, perClient };
 }
