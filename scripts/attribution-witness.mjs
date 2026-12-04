@@ -46,7 +46,7 @@ async function main() {
   assert.ok(username, "Discord author username missing");
   try {
     const join = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
-    const open = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return x.getAttribute('title')==='warez-and-wonders'});if(!a)return 'missing channel';a.click();return 'clicked'})()";
+    const open = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return String(x.getAttribute('title')).split(': published by the bridge')[0]==='warez-and-wonders'});if(!a)return 'missing channel';a.click();return 'clicked'})()";
     const probe = probeStep(marker);
     const shown = until("attributed row", "String(" + probe.slice(5) + ").indexOf(" + JSON.stringify(username) + ")>=0", 20000, { soft: true });
     const result = await playwriter(["url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), join, until("channel listed", anchorExists("warez-and-wonders"), 8000), open, shown].join(nl), probe);
