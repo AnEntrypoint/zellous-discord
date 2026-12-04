@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { Metrics, prometheusName, renderPrometheus } from "../../src/observability.js";
 import { Logger } from "../../src/logger.js";
 import { recordStart } from "../../src/restarts.js";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "../tmp.js";
 
 test("counters render with _total and gauges without, in Prometheus text", () => {
   const metrics = new Metrics();
@@ -36,7 +36,7 @@ test("logs are one JSON line with a level, a component for child loggers and per
 });
 
 test("recordStart counts restarts in a mode 600 file and survives a corrupt file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "restarts-"));
+  const dir = tempDir("restarts-");
   assert.equal(recordStart(dir).count, 1);
   assert.equal(recordStart(dir).count, 2);
   assert.equal(statSync(join(dir, "restart-count.json")).mode & 0o777, 0o600);

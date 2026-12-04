@@ -1,4 +1,3 @@
-import { tmpdir } from "node:os";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -12,8 +11,9 @@ import { ALL_ROOM_TYPES } from "../../src/mappers.js";
 import { MockAdapter } from "../../src/adapters/mock.js";
 import { SyncEngine } from "../../src/sync/engine.js";
 import type { CanonicalEvent, RoomRecord } from "../../src/types.js";
+import { tempDir } from "../tmp.js";
 
-const scratchRoot = join(tmpdir(), "zellous-discord-tests");
+const scratchRoot = tempDir("zellous-discord-tests-");
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function makeEngine() {

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { zellousJoinLink } from "../../src/live/join.js";
 import { Welcome, WELCOME_HEADING, welcomeText } from "../../src/live/welcome.js";
 import { radioStatusText } from "../../src/radio/command.js";
 import { sbHelp } from "../../src/soundboard/commands.js";
+import { tempDir } from "../tmp.js";
 
 const link = zellousJoinLink("ab:discord-1");
 
@@ -18,7 +18,7 @@ test("Discord users are given the link that opens this server in Zellous", () =>
 });
 
 test("an older pinned welcome is edited in place once and never posted again", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "zdb-welcome-edit-")), "welcome.json");
+  const path = join(tempDir("zdb-welcome-edit-"), "welcome.json");
   writeFileSync(path, JSON.stringify({ c: { messageId: "m", pinned: true } }));
   const edits: string[] = [];
   let posts = 0;

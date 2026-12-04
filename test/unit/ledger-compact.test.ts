@@ -1,19 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Ledger } from "../../src/ledger.js";
 import { compactLedgerFile } from "../../src/ledger-compact.js";
 import { makeIdempotencyKey } from "../../src/canonical.js";
+import { tempDir } from "../tmp.js";
 
 function message(id: string, content: string) {
   return { messageId: "message-" + id, discordId: "d-" + id, zellousEventId: "z-" + id, roomId: "room-a", author: { source: "discord", sourceUserId: "u", bridgePubkey: null, displayName: "U", avatarUrl: null }, content, createdAt: 1, editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 };
 }
 
 test("compaction keeps the state, keeps every idempotency key and shrinks superseded payloads", () => {
-  const dir = mkdtempSync(join(tmpdir(), "compact-"));
+  const dir = tempDir("compact-");
   const path = join(dir, "ledger.jsonl");
   const ledger = new Ledger(path);
   for (let version = 1; version <= 5; version += 1) ledger.appendEvent(ledger.basicEvent("discord", "m1", "message.correction", version, { message: message("1", "x".repeat(2000) + String(version)) }));
@@ -34,7 +34,7 @@ test("compaction keeps the state, keeps every idempotency key and shrinks supers
 });
 
 test("createIdentity reuses a legacy suppression-keyed identity record and writes the new operation otherwise", () => {
-  const dir = mkdtempSync(join(tmpdir(), "identity-"));
+  const dir = tempDir("identity-");
   const path = join(dir, "ledger.jsonl");
   const ledger = new Ledger(path);
   const legacy = ledger.basicEvent("bridge", "identity-old", "suppression", 1, { identityKey: "identity-old", pubkey: "p1" });
@@ -49,7 +49,7 @@ test("createIdentity reuses a legacy suppression-keyed identity record and write
 });
 
 test("ledger and bounded append files are created at mode 600", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mode-"));
+  const dir = tempDir("mode-");
   const path = join(dir, "ledger.jsonl");
   new Ledger(path).createCheckpoint("discord", 1);
   assert.equal(statSync(path).mode & 0o777, 0o600);

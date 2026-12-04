@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { RelayPool } from "wireweave/relay-pool";
 import { BLOCK_BASE_MS, PROBE_WAIT_MS, RelayBlocks, refusalKind, statedWaitMs, type BlockablePool } from "../../src/relay-blocks.js";
 import { connectivityFeatures, relayStateFrom, relaysBelowFloor } from "../../src/connectivity.js";
 import { ALERT_RULES, AlertEngine } from "../../src/alerts.js";
+import { tempDir } from "../tmp.js";
 
 const urls = ["wss://a.example", "wss://b.example", "wss://c.example", "wss://d.example"];
 const REFUSAL = "rejected: your IP has been temporarily blocked";
@@ -42,7 +42,7 @@ test("the backoff doubles, ignores late refusals, sends one probe and clears onl
 });
 
 test("the backoff survives a restart", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-blocks-"));
+  const dir = tempDir("zdb-blocks-");
   try {
     const first = new RelayBlocks(() => 5000);
     first.persistTo(join(dir, "relay-blocks.json"), urls);

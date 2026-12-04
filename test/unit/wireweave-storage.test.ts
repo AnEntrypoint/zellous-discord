@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileStorage } from "../../src/wireweave-node.js";
+import { tempDir } from "../tmp.js";
 
 test("node storage preserves Discord guild logo when wireweave rewrites servers", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-storage-"));
+  const dir = tempDir("zdb-storage-");
   const path = join(dir, "wireweave-storage.json");
   const icon = "https://cdn.discordapp.com/icons/367741339393327104/icon.png";
   const serverId = "owner:discord-367741339393327104";
@@ -19,7 +19,7 @@ test("node storage preserves Discord guild logo when wireweave rewrites servers"
 });
 
 test("node storage writes non-server keys from current file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-storage-"));
+  const dir = tempDir("zdb-storage-");
   const path = join(dir, "wireweave-storage.json");
   writeFileSync(path, JSON.stringify({ zn_pk: "owner" }), { mode: 0o600 });
   const storage = fileStorage(dir);

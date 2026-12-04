@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import OpusScript from "opusscript";
 import { AUDIO_SETTINGS, AudioSettings, settingEnvName } from "../../src/voice/audio-settings.js";
 import { OpusMixer } from "../../src/voice/mixer.js";
 import { HealthServer } from "../../src/health.js";
 import { Metrics } from "../../src/observability.js";
+import { tempDir } from "../tmp.js";
 
 function tone(frames: number, amplitude: number): Buffer[] {
   const encoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
@@ -60,7 +60,7 @@ test("patch validates type, range, enum and cross rules and applies nothing when
 });
 
 test("settings persist at mode 600, survive a reload, reset one or all, and a corrupt file is ignored", () => {
-  const dir = mkdtempSync(join(tmpdir(), "audio-settings-"));
+  const dir = tempDir("audio-settings-");
   const path = join(dir, "audio-settings.json");
   const first = new AudioSettings(path);
   first.patch({ opusComplexity: 6, radioGain: 1.5, clipGain: 0.5 });

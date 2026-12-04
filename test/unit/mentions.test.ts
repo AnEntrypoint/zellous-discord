@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { nip19, type Event } from "nostr-tools";
 import { MemberDirectory, mentionTagsOf, resolveMentions, type DirectoryMember } from "../../src/live/mentions.js";
@@ -13,6 +12,7 @@ import { BridgeEchoStore } from "../../src/sync/echo.js";
 import type { Config } from "../../src/config.js";
 import type { MessageRecord } from "../../src/types.js";
 import type { WirePool } from "../../src/wireweave-types.js";
+import { tempDir } from "../tmp.js";
 
 const key = (digit: string) => digit.repeat(64);
 const member = (id: string, pubkey: string, ...names: string[]): DirectoryMember => ({ id, names, pubkey });
@@ -86,7 +86,7 @@ test("the member directory pages through the guild, caches and survives a failur
 });
 
 test("a Discord mention reaches Zellous as a p tag for the mentioned user's bridged identity, never for the author", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-mention-"));
+  const dir = tempDir("zdb-mention-");
   try {
     const published: Event[] = [];
     const listeners = new Set<(status: { detail?: unknown }) => void>();

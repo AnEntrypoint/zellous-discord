@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { editTarget } from "../../src/live/source.js";
 import { MessageLinks } from "../../src/live/links.js";
+import { tempDir } from "../tmp.js";
 
 const id = (digit: string) => digit.repeat(64);
 
@@ -16,7 +16,7 @@ test("an edit tag names the original event and an impossible original time is ig
 });
 
 test("a link is found by the original event after any number of edits and survives a reload", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-edit-"));
+  const dir = tempDir("zdb-edit-");
   try {
     const path = join(dir, "message-links.json");
     const links = new MessageLinks(path);

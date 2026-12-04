@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Event } from "nostr-tools";
 import { chunkText, composeText, imetaAttachments, reactionForDiscord, reactionForZellous, renderTokens, withAttachmentUrls } from "../../src/live/render.js";
@@ -12,6 +11,7 @@ import { BridgeEchoStore } from "../../src/sync/echo.js";
 import type { Config } from "../../src/config.js";
 import type { MessageRecord } from "../../src/types.js";
 import type { WirePool } from "../../src/wireweave-types.js";
+import { tempDir } from "../tmp.js";
 
 test("a message with only an attachment, sticker or embed still produces text and inline media", () => {
   const attachment = composeText(messageParts({ content: "", attachments: [{ url: "https://cdn.example/a.png", contentType: "image/png", size: 5 }] }));
@@ -55,7 +55,7 @@ test("Zellous images reach Discord as links and reactions keep custom emoji iden
 });
 
 function rig(accept = true) {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-links-"));
+  const dir = tempDir("zdb-links-");
   const published: Event[] = [];
   const listeners = new Set<(status: { detail?: unknown }) => void>();
   const pool = { publish: (event: Event) => { published.push(event); queueMicrotask(() => { for (const listener of listeners) listener({ detail: { id: event.id, state: accept ? "sent" : "failed" } }); }); }, addEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.add(listener); }, removeEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.delete(listener); }, subscribe: () => null } as unknown as WirePool;

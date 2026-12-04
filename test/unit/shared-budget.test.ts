@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import type { Event } from "nostr-tools";
 import { PublishGate } from "../../src/publish-gate.js";
 import { SharedBudget } from "../../src/shared-budget.js";
+import { tempDir } from "../tmp.js";
 
 function file(): string {
-  return join(mkdtempSync(join(tmpdir(), "zdb-budget-")), "window.log");
+  return join(tempDir("zdb-budget-"), "window.log");
 }
 
 test("two budgets on one file share the window, so two processes cannot together pass the limit", () => {

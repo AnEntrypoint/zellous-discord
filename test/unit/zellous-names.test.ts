@@ -1,12 +1,12 @@
 import test from "node:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Event, Filter } from "nostr-tools";
 import { friendlyGuestName, cleanName, pickName, ZellousNames, type NamePool } from "../../src/live/names.js";
 import { dtag } from "../../src/nostr.js";
+import { tempDir } from "../tmp.js";
 
 const key = generateSecretKey();
 const pubkey = getPublicKey(key);
@@ -123,7 +123,7 @@ test("a cold profile the shared pool misses is found by the second lookup and ne
 });
 
 test("the fallback appears only after the second lookup, and a name once known survives a restart with silent relays", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-names-"));
+  const dir = tempDir("zdb-names-");
   try {
     const memoryPath = join(dir, "zellous-names.json");
     let asked = 0;

@@ -1,19 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCanonicalEvent } from "../../src/canonical.js";
 import { loadConfig } from "../../src/config.js";
 import { Logger } from "../../src/logger.js";
 import { VoiceReflection } from "../../src/voice/reflection.js";
+import { tempDir } from "../tmp.js";
 
 function voiceEvent(operation: "voice.join" | "voice.leave", voice: Record<string, unknown>, version: number) {
   return createCanonicalEvent({ schemaVersion: 1, source: String(voice.userId).startsWith("zellous:") ? "zellous" : "discord", sourceId: String(voice.userId), operation, version, occurredAt: version, actor: { source: String(voice.userId).startsWith("zellous:") ? "zellous" : "discord", sourceUserId: "bridge", bridgePubkey: null, displayName: "bridge", avatarUrl: null }, room: null, payload: { voice }, suppressionKey: null, tracing: ["discord"] } as never);
 }
 
 function reflection(tokens: string) {
-  const dir = mkdtempSync(join(tmpdir(), "zdb-voice-"));
+  const dir = tempDir("zdb-voice-");
   const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: tokens, BRIDGE_STATE_DIR: dir });
   const lines: string[] = [];
   const logger = new Logger("debug", function(line: string) { lines.push(line); });
@@ -42,7 +41,7 @@ test("bot voice states and other guilds are ignored", async function() {
 
 test("a probed pool skips invalid and duplicate voice tokens", async function() {
   const { DiscordVoicePool } = await import("../../src/voice/discord.js");
-  const dir = mkdtempSync(join(tmpdir(), "zdb-probe-"));
+  const dir = tempDir("zdb-probe-");
   const config = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", DISCORD_VOICE_TOKENS: "bad-token,good-token,same-bot-token", BRIDGE_STATE_DIR: dir });
   const original = globalThis.fetch;
   globalThis.fetch = (async function(_url: unknown, init: { headers: { Authorization: string } }) {
