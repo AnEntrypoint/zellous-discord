@@ -11,6 +11,7 @@ import { mapDiscordChannelToRoom, type DiscordChannelLike } from "../mappers.js"
 import { channelStateContent, dtag, replaceableTimestamp } from "../nostr.js";
 import { ownerList } from "./discover.js";
 import { publicListFilter } from "./carry-access.js";
+import { publishBridgeList, splitList } from "./bridge-list.js";
 import type { ChannelListState } from "./carry.js";
 import { publicContent } from "./reconcile.js";
 
@@ -143,10 +144,9 @@ async function publishEvent(config: Config, pool: SimplePool, event: Event): Pro
   return settled.filter(function(entry) { return entry.status === "fulfilled"; }).length;
 }
 
-function buildSnapshotContent(channels: DiscordChannelLike[], config: Config, serverId: string, filter: (list: ChannelListState) => ChannelListState): string {
+function buildSnapshotList(channels: DiscordChannelLike[], config: Config, serverId: string, filter: (list: ChannelListState) => ChannelListState): ChannelListState {
   const rooms = channels.map(function(channel) { return mapDiscordChannelToRoom(channel, serverId, config.discordGuildId); });
-  const list = filter(ownerList(rooms));
-  return channelStateContent(list.channels, list.categories);
+  return filter(ownerList(rooms));
 }
 
 function backupPath(config: Config): string {
@@ -184,7 +184,9 @@ export async function cleanupDuplicateChannels(config: Config, serverId: string)
   const previousSnapshotCreatedAt = previous ? previous.created_at as number : 0;
   const previousSnapshotContent = previous ? String(previous.content) : channelStateContent([], []);
   const previousSnapshotTags = previous ? previous.tags as string[][] : [["d", dtag("channels", serverId)]];
-  const publishedSnapshotContent = buildSnapshotContent(split.canonical, config, serverId, await publicListFilter(config, previousSnapshotContent));
+  const lists = splitList(buildSnapshotList(split.canonical, config, serverId, await publicListFilter(config, previousSnapshotContent)));
+  await publishBridgeList(config, serverId, lists.bridge);
+  const publishedSnapshotContent = channelStateContent(lists.owner.channels, lists.owner.categories);
   const publishedSnapshotTags = [["d", dtag("channels", serverId)]];
   const publishedSnapshotCreatedAt = replaceableTimestamp(previousSnapshotCreatedAt);
   const publishedSnapshotEvent = finalizeEvent({ kind: 30078, created_at: publishedSnapshotCreatedAt, tags: publishedSnapshotTags, content: publishedSnapshotContent }, secretKey);

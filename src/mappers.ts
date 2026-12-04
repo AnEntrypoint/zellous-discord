@@ -39,6 +39,14 @@ export interface ZellousChannelLike {
   invitable?: boolean | null;
   contentVersion?: number;
   tombstone?: boolean;
+  bridged?: boolean;
+}
+
+const BRIDGE_POSITION = 10000;
+
+export function listedPosition(entry: { position?: unknown; bridged?: unknown }): number {
+  const position = Number(entry.position ?? 0) || 0;
+  return entry.bridged === true ? Math.max(0, position - BRIDGE_POSITION) : position;
 }
 
 export interface DiscordMessageLike {
@@ -128,7 +136,7 @@ export function mapZellousChannelToRoom(channel: ZellousChannelLike, serverId: s
     guildId,
     type: (channel.type as RoomType) ?? "text",
     parentId: channel.parentChannelId ?? (channel.categoryId && /^\d{17,20}$/.test(channel.categoryId) ? channel.categoryId : null),
-    position: channel.position ?? 0,
+    position: listedPosition(channel),
     name: channel.name,
     topic: channel.topic ?? null,
     discordType: null,

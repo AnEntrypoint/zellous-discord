@@ -7,6 +7,7 @@ export interface ListedChannel {
   restricted?: unknown;
   parentChannelId?: unknown;
   memberThread?: unknown;
+  bridged?: unknown;
 }
 
 export interface DiscordChannelAccess {

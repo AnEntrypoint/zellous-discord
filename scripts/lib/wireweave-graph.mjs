@@ -19,10 +19,13 @@ export function packageFiles(root) {
   return files;
 }
 
+const RESOLVED = 'import.meta.resolve("' + PACKAGE + '")';
+
 export function importsOf(file, source) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const found = [];
   const opaque = [];
+  const deep = [];
   const literal = (node) => (node && ts.isStringLiteralLike(node) ? node.text : null);
   const namesOf = (clause) => {
     if (!clause) return { names: [], all: false };
@@ -43,8 +46,13 @@ export function importsOf(file, source) {
       found.push({ specifier: literal(node.moduleSpecifier), names: named ? clause.elements.map((element) => (element.propertyName ?? element.name).text) : [], all: !named });
     } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.getText(tree) === "require")) {
       const text = literal(node.arguments[0]);
-      if (text === null) opaque.push(file + ":" + (node.arguments[0]?.getText(tree) ?? ""));
-      else found.push({ specifier: text, names: [], all: true });
+      const argument = node.arguments[0]?.getText(tree) ?? "";
+      if (text !== null) found.push({ specifier: text, names: [], all: true });
+      else if (!argument.includes(RESOLVED)) opaque.push(file + ":" + argument);
+    } else if (ts.isNewExpression(node) && node.expression.getText(tree) === "URL" && node.arguments?.[1]?.getText(tree) === RESOLVED) {
+      const text = literal(node.arguments[0]);
+      if (text === null) opaque.push(file + ":" + node.arguments[0].getText(tree));
+      else deep.push(posix.join(posix.dirname(BARREL), text));
     } else if (ts.isNewExpression(node) && node.expression.getText(tree) === "URL" && node.arguments?.[1]?.getText(tree) === "import.meta.url") {
       const text = literal(node.arguments[0]);
       if (text === null) opaque.push(file + ":" + node.arguments[0].getText(tree));
@@ -52,7 +60,7 @@ export function importsOf(file, source) {
     }
     ts.forEachChild(node, visit);
   })(tree);
-  return { found, opaque };
+  return { found, opaque, deep };
 }
 
 export function barrelExports(source) {
@@ -79,7 +87,8 @@ function exportTarget(manifest, specifier) {
 export function bridgeImports(sources) {
   const uses = [];
   for (const [file, source] of sources) {
-    const { found, opaque } = importsOf(file, source);
+    const { found, opaque, deep } = importsOf(file, source);
+    for (const target of deep) uses.push({ file, specifier: PACKAGE, names: [], all: false, target });
     for (const use of found) if (use.specifier === PACKAGE || use.specifier?.startsWith(PACKAGE + "/")) uses.push({ file, ...use });
     if (source.includes("node_modules/" + PACKAGE)) throw new Error(file + " reads wireweave by path, which the import graph cannot follow");
     for (const item of opaque) if (item.includes(PACKAGE)) throw new Error("an import the graph cannot follow: " + item);
@@ -93,6 +102,7 @@ export function importGraph(files, uses) {
   const roots = new Set();
   let wholeBarrel = false;
   for (const use of uses) {
+    if (use.target) { roots.add(use.target); continue; }
     const target = exportTarget(manifest, use.specifier);
     if (target !== BARREL) { roots.add(target); continue; }
     if (use.all) wholeBarrel = true;

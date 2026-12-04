@@ -225,6 +225,7 @@ export class NostrAdapter implements BridgeAdapter {
   async apply(event: CanonicalEvent): Promise<ApplyResult> {
     const room = event.payload.room as RoomRecord | undefined;
     if (room?.type === "category" && event.operation.startsWith("room.")) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
+    if (room && event.operation.startsWith("room.") && this.listedChannels().some((entry) => entry.bridged === true && entry.id === room.zellousId)) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
     if (event.operation === "room.create" || event.operation === "room.upsert") {
       if (room) {
         const existing = (this.ww.channels.channels ?? []).find((channel) => channel.id === room.zellousId || channel.name === room.name);
@@ -385,7 +386,7 @@ export class NostrAdapter implements BridgeAdapter {
       occurredAt: Date.now(),
       actor: { source: this.source, sourceUserId: "bridge", bridgePubkey: this.publicKey, displayName: "bridge", avatarUrl: null },
       room: room ? { roomId: room.roomId, discordId: room.discordId, zellousId: room.zellousId, serverId: room.serverId, guildId: room.guildId, type: room.type, parentId: room.parentId, position: room.position, name: room.name, topic: room.topic } : null,
-      payload: { room },
+      payload: channel?.bridged === true ? { room, suppressed: true } : { room },
       suppressionKey: null,
       tracing: [this.source]
     });

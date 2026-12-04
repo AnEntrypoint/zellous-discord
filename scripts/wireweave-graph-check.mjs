@@ -16,7 +16,7 @@ export function missed(records, graph, specifiers) {
     if (record.parent.includes("/node_modules/wireweave/")) {
       const parent = inside(record.parent);
       if (parent !== BARREL && graph.has(parent) && !graph.has(child)) problems.push(parent + " loaded " + child + ", which the graph lacks");
-    } else if (record.parent.includes("/dist/") && !specifiers.has(record.specifier)) problems.push("the built bridge imports " + record.specifier + ", which src does not show");
+    } else if (record.parent.includes("/dist/") && !specifiers.has(record.specifier) && !(record.specifier.startsWith("file:") && graph.has(inside(record.url)))) problems.push("the built bridge imports " + record.specifier + ", which src does not show");
   }
   return [...new Set(problems)];
 }
@@ -64,6 +64,9 @@ function selfTest() {
   assert.deepEqual([loadedAs("src/voice.js"), loadedAs("src/dm.js"), loadedAs("src/profile.js"), loadedAs("src/reports.js"), loadedAs("src/brand-new.js")], [[], [], [], ["src/reports.js"], ["src/brand-new.js"]]);
   assert.deepEqual(unclassified(new Set(["src/voice.js", "src/dm.js", "src/brand-new.js"])), ["src/brand-new.js"]);
   assert.throws(() => bridgeImports(new Map([["src/a.ts", "const p = \"node_modules/wireweave/src/x.js\";"]])), /by path/);
+  const followed = bridgeImports(new Map([["src/b.ts", "const l = await import(new URL(\"./other.js\", import.meta.resolve(\"wireweave\")).href);"]]));
+  assert.deepEqual([...importGraph(base.files, followed).graph], ["src/other.js"]);
+  assert.throws(() => bridgeImports(new Map([["src/c.ts", "const l = await import(somewhere(\"wireweave\"));"]])), /cannot follow/);
   console.log("WIREWEAVE_GRAPH_SELF_TEST_OK");
 }
 
