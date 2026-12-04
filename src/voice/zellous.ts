@@ -1,5 +1,6 @@
 import { removedFromVoice } from "../live/room-rules.js";
 import { whenRelaysOpen, type OpenablePool } from "./relays-open.js";
+import { continueStamps, type SigningAuth } from "./stamp-floor.js";
 import { BRIDGE_RELAY_QUORUM, type Config } from "../config.js";
 import { deriveSecretKey, loadOrCreateSeed, publicKeyHex } from "../identity.js";
 import type { Logger } from "../logger.js";
@@ -295,6 +296,7 @@ export class ZellousVoiceBridge {
   private session(): WireVoice {
     if (!this.ww) {
       this.ww = createNodeWireweave(this.config, { secretKey: voiceBridgeKey(this.config), stateSubdir: "voice-bridge", relays: this.config.nostrRelays });
+      continueStamps((this.ww as unknown as { auth: SigningAuth }).auth, join(this.config.bridgeStateDir, "voice-stamp"));
     }
     const onAudioTrack = (info: { peerPubkey: string; track: WireAudioTrack }) => {
       this.logger.info("zellous voice peer track", { peer: info.peerPubkey.slice(0, 8) });
