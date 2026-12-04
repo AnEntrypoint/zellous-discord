@@ -15,7 +15,7 @@ import { bridgedMessageEvent, channelRoot, discordProfileEvent } from "../dist/l
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { scratchRoot } from "./lib/env.mjs";
-import { playwriter } from "./playwriter.mjs";
+import { playwriterReadOnly } from "./playwriter.mjs";
 import { anchorExists, APP_READY, guardMs, loadFactor, until, waitFor } from "./lib/wait.mjs";
 import { probeStep } from "./profile-probe.mjs";
 import { cleanAll, missingRemovals, selfTestCleanup } from "./lib/witness-cleanup.mjs";
@@ -330,7 +330,7 @@ async function main() {
     const joinStep = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const open = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return String(x.getAttribute('title')).split(': published by the bridge')[0]==='warez-and-wonders'});if(!a)return 'missing channel';a.click();return 'clicked'})()";
     const shown = cases.map(function(item) { return until("row " + item.label, "(function(){var r=JSON.parse(" + probeStep(item.marker).slice(5) + ");return String(r.text).indexOf(" + JSON.stringify(item.expected.name) + ")>=0&&r.images.indexOf(" + JSON.stringify(item.expected.avatarUrl) + ")>=0})()", 15000, { soft: true, guard: guardMs(4000) }); });
-    const result = await playwriter(["url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), joinStep, until("channel listed", anchorExists("warez-and-wonders"), 8000), open].join(nl), shown.join(nl), cases.map(function(item) { return probeStep(item.marker); }).join(nl));
+    const result = await playwriterReadOnly(["url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), joinStep, until("channel listed", anchorExists("warez-and-wonders"), 8000), open].join(nl), shown.join(nl), cases.map(function(item) { return probeStep(item.marker); }).join(nl));
     const rows = result.evalValuesByBody[2].slice(-cases.length).map(function(value) { return JSON.parse(value); });
     const failures = [];
     const evidence = [];

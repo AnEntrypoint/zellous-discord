@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
-import { playwriter } from "./playwriter.mjs";
+import { playwriterReadOnly } from "./playwriter.mjs";
 import { scratchRoot } from "./lib/env.mjs";
 import { until } from "./lib/wait.mjs";
 
@@ -52,7 +52,7 @@ async function main() {
   const shot = join(scratch, "voice-rail.png");
   const first = ["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", joinStep, "wait=12000", "screenshot=" + shot].join(nl);
   const second = [until("voice rail occupants", shows, 20000, { soft: true }), "wait=1000", probe].join(nl);
-  const browser = await playwriter(first, second);
+  const browser = await playwriterReadOnly(first, second);
   const value = JSON.parse(browser.secondEvalValues.at(-1));
   const health = await (await fetch(healthUrl, { signal: AbortSignal.timeout(10000) })).json();
   value.bridgeConnected = health.zellousVoiceBridge?.connected === true;
