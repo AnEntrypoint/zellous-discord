@@ -1,6 +1,10 @@
 export const WIRE = new Set([
   "src/auth.js",
   "src/bans.js",
+  "src/chat-sealed.js",
+  "src/policy/bots.js",
+  "src/private-session.js",
+  "src/private.js",
   "src/bridge-channels.js",
   "src/capabilities/health.js",
   "src/channel-hex.js",
@@ -65,6 +69,7 @@ export const QUIET = new Set([
   "src/audit.js",
   "src/automod.js",
   "src/sharesies-release.js",
+  "src/skeleton.js",
   "src/clip-bus.js",
   "src/debug.js",
   "src/dm-file.js",
@@ -105,6 +110,7 @@ export const QUIET = new Set([
 ]);
 
 export const BARREL_ONLY = new Set([
+  "src/bot-pairing.js",
   "src/capabilities/ask.js",
   "src/capabilities/decide.js",
   "src/capabilities/delegation.js",
