@@ -8,9 +8,19 @@ export function branchFor(sha, dryRun) {
   return (dryRun ? "pin-follow-dry-run/" : "pin-follow/") + sha.slice(0, 12);
 }
 
+export function passed(status) {
+  return status === "behind" || status === "identical";
+}
+
+export function stalePulls(open) {
+  return open.filter(function(item) { return item.headRefName.startsWith("pin-follow/") && passed(item.status); });
+}
+
 export function decide(input) {
   if (!/^[0-9a-f]{40}$/.test(input.target ?? "")) return { action: "none", reason: "no valid target pin" };
   if (input.target === input.pinned) return { action: "none", reason: "the bridge already pins " + input.target };
+  if (!input.dryRun && passed(input.status)) return { action: "none", reason: "the pinned wireweave already contains " + input.target };
+  if (!input.dryRun && input.status !== "ahead" && input.status !== "diverged") return { action: "none", reason: "cannot tell whether " + input.target + " is newer than the pin; nothing opened" };
   const branch = branchFor(input.target, input.dryRun);
   if (input.openBranches.includes(branch)) return { action: "skip-open", reason: "an open pull request already exists for " + branch, branch };
   return { action: "follow", reason: "follow " + input.pinned + " to " + input.target, branch };
@@ -37,8 +47,12 @@ function selfTest() {
   const must = function(condition, message) { if (!condition) throw new Error(message); };
   must(decide({ target: a, pinned: a, openBranches: [], dryRun: false }).action === "none", "equal pins must do nothing");
   must(decide({ target: "short", pinned: a, openBranches: [], dryRun: false }).action === "none", "an invalid target must do nothing");
-  must(decide({ target: b, pinned: a, openBranches: [], dryRun: false }).action === "follow", "drift must follow");
-  must(decide({ target: b, pinned: a, openBranches: [branchFor(b, false)], dryRun: false }).action === "skip-open", "an open PR must not be duplicated");
+  must(decide({ target: b, pinned: a, openBranches: [], dryRun: false, status: "ahead" }).action === "follow", "drift must follow");
+  must(decide({ target: b, pinned: a, openBranches: [], dryRun: false, status: "diverged" }).action === "follow", "a rewritten history is still offered");
+  for (const status of ["behind", "identical", null]) must(decide({ target: b, pinned: a, openBranches: [], dryRun: false, status }).action === "none", "a passed or unreadable target must open nothing");
+  const open = [{ headRefName: branchFor(a, false), status: "behind" }, { headRefName: branchFor(b, false), status: "ahead" }, { headRefName: "feature/x", status: "behind" }, { headRefName: branchFor(b, true), status: "behind" }];
+  must(stalePulls(open).length === 1 && stalePulls(open)[0].headRefName === branchFor(a, false), "only passed follow pull requests are stale");
+  must(decide({ target: b, pinned: a, openBranches: [branchFor(b, false)], dryRun: false, status: "ahead" }).action === "skip-open", "an open PR must not be duplicated");
   must(decide({ target: b, pinned: a, openBranches: [branchFor(b, false)], dryRun: true }).action === "follow", "a dry run uses its own branch name");
   must(branchFor(b, true).startsWith("pin-follow-dry-run/") && branchFor(b, false).startsWith("pin-follow/"), "branch names");
   must(prTitle({ next: b, dryRun: false, gateOk: true }) === "Follow live Pages wireweave pin bbbbbbb", "title");
@@ -46,11 +60,17 @@ function selfTest() {
   must(prTitle({ next: b, dryRun: true, gateOk: true }).startsWith("DRY RUN"), "dry run title");
   const body = prBody({ old: a, next: b, files: ["src/chat.js"], gates: [{ name: "build", ok: false, tail: "boom" }], gateOk: false, dryRun: false });
   must(body.includes("Not merged automatically") && body.includes("boom") && body.includes("FAIL") && body.includes("src/chat.js"), "body content");
-  console.log("PIN_FOLLOW_PR_SELF_TEST_PASS cases=10");
+  console.log("PIN_FOLLOW_PR_SELF_TEST_PASS cases=15");
 }
 
 function run(command, args, options = {}) {
   return execFileSync(command, args, { encoding: "utf8", timeout: 1500000, maxBuffer: 64 * 1024 * 1024, ...options });
+}
+
+async function compareStatus(base, head) {
+  const headers = { accept: "application/vnd.github+json", ...(process.env.GH_TOKEN ? { authorization: "Bearer " + process.env.GH_TOKEN } : {}) };
+  const response = await fetch("https://api.github.com/repos/AnEntrypoint/wireweave/compare/" + base + "..." + head, { signal: AbortSignal.timeout(30000), headers }).catch(function() { return null; });
+  return response?.ok ? (await response.json()).status ?? null : null;
 }
 
 function gate(name, command, args) {
@@ -73,8 +93,15 @@ async function main() {
     if (!response.ok) throw new Error("live Pages index answered " + String(response.status));
     target = extractPin(await response.text()) ?? "";
   }
-  const open = JSON.parse(run("gh", ["pr", "list", "--state", "open", "--json", "headRefName"]));
-  const verdict = decide({ target, pinned, openBranches: open.map(function(item) { return item.headRefName; }), dryRun });
+  const open = JSON.parse(run("gh", ["pr", "list", "--state", "open", "--json", "headRefName,number"]));
+  for (const item of open) if (item.headRefName.startsWith("pin-follow/")) item.status = await compareStatus(pinned, item.headRefName.slice("pin-follow/".length));
+  const stale = dryRun ? [] : stalePulls(open);
+  for (const item of stale) {
+    run("gh", ["pr", "close", String(item.number), "--comment", "Closing: the bridge pins wireweave " + pinned + ", which already contains this commit. docs/LIVE_PIN_DIFF.md records each pin read."]);
+    console.log("PIN_FOLLOW_PR_CLOSED " + String(item.number) + " " + item.headRefName);
+  }
+  const status = /^[0-9a-f]{40}$/.test(target) ? await compareStatus(pinned, target) : null;
+  const verdict = decide({ target, pinned, openBranches: open.filter(function(item) { return !stale.includes(item); }).map(function(item) { return item.headRefName; }), dryRun, status });
   console.log("PIN_FOLLOW_PR " + verdict.action + ": " + verdict.reason);
   if (verdict.action !== "follow") return;
   const edit = run("node", ["scripts/pin-follow.mjs", target], { env: { ...process.env, PIN_FOLLOW_ANY: "1" } });
