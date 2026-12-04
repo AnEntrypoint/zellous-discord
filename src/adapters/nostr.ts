@@ -1,4 +1,7 @@
 import { relayStateFrom, type RelayState } from "../connectivity.js";
+import { discordFetch } from "../discord-rest.js";
+import { linkedAccountMap, LinkedBars } from "../live/linked-bars.js";
+import { ReportReader } from "../reports/queue.js";
 import { relayBlocks, type RelayBlock } from "../relay-blocks.js";
 import { BRIDGE_RELAY_QUORUM } from "../config.js";
 import { Metrics } from "../observability.js";
@@ -48,6 +51,8 @@ export class NostrAdapter implements BridgeAdapter {
   readonly names: ZellousNames;
   readonly writer: ZellousWriter;
   readonly textModeration: TextModeration;
+  readonly linkedBars: LinkedBars;
+  readonly reportReader: ReportReader;
   private readonly presenceModeration: TextModeration;
   private readonly moderatorNicks: ModeratorNicks;
   private admission: VoiceAdmission | null = null;
@@ -122,8 +127,19 @@ export class NostrAdapter implements BridgeAdapter {
     void this.ww.servers.switchTo(this.serverId);
     const wire = this.ww as unknown as { policy: PolicySource; bans: { _mayModerate(serverId: string, author: string, target: string, action: string): boolean }; roles: { store: Map<string, { admins?: string[]; mods?: string[] }>; subscribe(serverId: string): void; addEventListener(name: string, listener: () => void): void } };
     wire.roles.subscribe(this.serverId);
+    this.linkedBars = new LinkedBars({
+      guildId: config.discordGuildId,
+      accounts: linkedAccountMap(config.mentionMap),
+      get: async (path) => {
+        const response = await discordFetch(config.discordToken.reveal(), "GET", path, undefined, { attempts: 3 });
+        return { status: response.status, body: response.ok ? await response.json() : null };
+      },
+      changed: () => { this.textModeration.refresh(); this.presenceModeration.refresh(); },
+      report: (discordId, state) => this.logger.info("linked discord account restriction", { discordId, state: state ?? "lifted" })
+    });
     const moderationPorts = {
       serverId: this.serverId,
+      linked: this.linkedBars,
       subscribe: (id, filters, onEvent, onEose) => this.moderationRelays.subscribe(id, filters, onEvent, onEose),
       unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id),
       quorum: Math.min(BRIDGE_RELAY_QUORUM, config.nostrRelays.length),
@@ -137,10 +153,31 @@ export class NostrAdapter implements BridgeAdapter {
     this.presenceModeration = new TextModeration({ ...moderationPorts, subscription: "zdb-presence-moderation", everyAction: true });
     this.moderatorNicks = new ModeratorNicks({ ...moderationPorts });
     this.moderatorNicks.refresh();
+    this.reportReader = new ReportReader({
+      serverId: this.serverId,
+      subscribe: moderationPorts.subscribe,
+      unsubscribe: moderationPorts.unsubscribe,
+      quorum: moderationPorts.quorum,
+      rulesKnown: () => this.staffDeletions.reads.state() === "full" && wire.roles.store.has(this.serverId),
+      mayResolve: (pubkey, target) => {
+        if (pubkey === this.serverId.split(":")[0] || (wire.roles.store.get(this.serverId)?.admins ?? []).includes(pubkey)) return true;
+        const store = this.staffDeletions.policyStore();
+        const copy = this.links.byZellous(target);
+        return store.decide(this.serverId, pubkey, "manage-messages").allow || (copy !== null && store.decide(this.serverId, pubkey, "manage-messages", { channel: "room-" + copy.channelId }).allow);
+      },
+      isFlagger: (pubkey) => ((wire.roles as unknown as { bridgeKeys?(serverId: string): string[] }).bridgeKeys?.(this.serverId) ?? []).includes(pubkey) && this.staffDeletions.policyStore().decide(this.serverId, pubkey, "bridge-flag").allow
+    });
     for (const source of [wire.roles, wire.policy]) source.addEventListener("updated", () => { this.textModeration.refresh(); this.presenceModeration.refresh(); this.moderatorNicks.refresh(); });
   }
 
   metrics: Metrics = new Metrics();
+
+  reportedCopy(eventId: string): string | null {
+    const copy = this.links.byZellous(eventId);
+    const messageId = copy?.discordIds[0];
+    if (!copy || !messageId || !this.mapping.carries(copy.channelId)) return null;
+    return "https://discord.com/channels/" + this.config.discordGuildId + "/" + (copy.threadId ?? copy.channelId) + "/" + messageId;
+  }
 
   voiceAdmission() {
     return { refused: this.admission?.refused ?? 0, held: this.admission?.held() ?? [], unanswered: this.presenceModeration.unanswered };
@@ -397,6 +434,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.listeners = [];
     this.names.close();
     this.textModeration.close();
+    this.linkedBars.close();
     this.presenceModeration.close();
     this.moderatorNicks.close();
     this.staffDeletions.close();

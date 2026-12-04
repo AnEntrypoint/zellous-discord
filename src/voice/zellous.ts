@@ -140,6 +140,7 @@ export class ZellousVoiceBridge {
   private forwarding: HubForwarding | null = null;
   private deadSessions: DeadSessionWatch | null = null;
   private moderation: ModerationGate | null = null;
+  linkedBar: (pubkey: string) => "banned" | "timed-out" | null = () => null;
   private removedFrom: string | null = null;
   private guestAliases: (channelName: string) => GuestAlias[] = () => [];
 
@@ -336,6 +337,7 @@ export class ZellousVoiceBridge {
       mayModerate: (author, target, action) => wire.bans._mayModerate(this.serverId, author, target, action),
       staff: () => staffOf(wire.policy, this.serverId),
       serverKicked: (pubkey, joinedAt) => removedFromVoice(wire.policy.decide(this.serverId, pubkey, "voice-join", { joinedAt }).reason),
+      linkedBar: (pubkey) => this.linkedBar(pubkey),
       report: (pubkey, speaker, listener) => this.logger.info("zellous voice moderation", { peer: pubkey.slice(0, 8), speaker, listener })
     });
     this.moderation = moderation;

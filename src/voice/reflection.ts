@@ -65,6 +65,7 @@ export class VoiceReflection {
   private readonly joinTimers = new Map<string, NodeJS.Timeout>();
   private readonly joinAttempts = new Map<string, number>();
   joinGraceMs = 20000;
+  linkedBar: (pubkey: string) => "banned" | "timed-out" | null = () => null;
   joinRetryBaseMs = 2000;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly channelName: (discordId: string) => string | null = () => null, private readonly parkName: () => string | null = () => null, private readonly metrics: Metrics = new Metrics(), readonly settings: AudioSettings = new AudioSettings(null, {}, { agcTargetRms: config.voiceAgcTargetRms, agcMaxGain: config.voiceAgcMaxGain })) {
@@ -76,6 +77,7 @@ export class VoiceReflection {
       this.logger.info(event, detail);
     };
     this.zellousBridge = new ZellousVoiceBridge(config, serverId, logger, (peer, opus) => this.fromZellous(peer, opus));
+    this.zellousBridge.linkedBar = (pubkey) => this.linkedBar(pubkey);
     this.toZellousMixer = new OpusMixer((opus, _active, real) => { if (this.zellousBridge.writeOpus(opus) && real > 0) this.countDiscordToZellous(); }, 20, config.voiceTestToneHz, 15000, null, this.settings, "d2z");
     this.toDiscordMixer = new OpusMixer((opus) => this.writeDiscord(opus), 20, config.voiceProbeHz, 15000, null, this.settings, "z2d");
     this.timers.push(setInterval(() => { this.zellousBridge.logCounters(); }, 5000).unref());

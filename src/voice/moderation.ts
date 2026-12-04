@@ -42,6 +42,7 @@ export class VoiceModeration {
   private readonly since = new Map<string, number>();
   private readonly removals = new Map<string, { at: number; reason: "disconnected" | "moved" }>();
   serverKicked: (target: string, joinedAt: number) => boolean = () => false;
+  linkedBar: (target: string) => "banned" | "timed-out" | null = () => null;
 
   constructor(private readonly serverId: string, private readonly mayModerate: MayModerate, private readonly now: () => number = Date.now) {}
 
@@ -119,8 +120,12 @@ export class VoiceModeration {
     return this.serverBar(target) ?? this.removal(target, channel);
   }
 
+  outboundBar(target: string): "banned" | "timed-out" | null {
+    return this.serverBar(target) ?? this.linkedBar(target);
+  }
+
   speakerBlock(target: string, channel: string): BlockReason | null {
-    return this.barred(target, channel) ?? (this.latest("vmod", target)?.mute ? "server-muted" : null);
+    return this.linkedBar(target) ?? this.barred(target, channel) ?? (this.latest("vmod", target)?.mute ? "server-muted" : null);
   }
 
   listenerBlock(target: string, channel: string): BlockReason | null {

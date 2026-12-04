@@ -116,6 +116,7 @@ function rootTag(event) {
 }
 
 async function main() {
+  assert.equal(distFresh(), true, "stale dist: build before this witness; nothing was posted");
   const lines = serviceLines();
   assert.equal(lines.length, 1, "more than one live service");
   const liveServicePid = String(lines[0].trim().split(/\s+/)[0]);

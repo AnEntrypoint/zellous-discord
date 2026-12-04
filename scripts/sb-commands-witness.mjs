@@ -14,13 +14,16 @@ function judge(result) {
   assert.match(result.stop, /Join the bridged voice channel/, "stop from outside voice was not refused");
   assert.match(result.unknown, /Join the bridged voice channel/, "play from outside voice was not refused");
   assert.match(result.radio, /Station|station/, "radio status says nothing about a station");
+  assert.equal(result.reportsPermission, "8192", "/reports is not registered for Manage Messages only");
+  assert.ok(["ok", "forbidden"].includes(result.banReads), "health does not say whether bans can be read");
+  assert.equal(result.banReads === "forbidden" && result.linkedAccounts > 0, result.degraded.includes("linked-bans-need-ban-members"), "health does not say the bot lacks Ban Members");
 }
 
-const good = { commands: { sb: WANTED.sb, radio: WANTED.radio }, listPaged: true, autocomplete: true, registered: true, help: "/sb stop /radio status", list: "Clips, page 1 of 1.", stop: "Join the bridged voice channel first.", unknown: "Join the bridged voice channel first.", radio: "No station is set." };
+const good = { reportsPermission: "8192", banReads: "ok", linkedAccounts: 0, degraded: [], commands: { sb: WANTED.sb, radio: WANTED.radio }, listPaged: true, autocomplete: true, registered: true, help: "/sb stop /radio status", list: "Clips, page 1 of 1.", stop: "Join the bridged voice channel first.", unknown: "Join the bridged voice channel first.", radio: "No station is set." };
 
 if (process.argv.includes("--self-test")) {
   judge(good);
-  for (const bad of [{ commands: { sb: ["list", "play"], radio: WANTED.radio } }, { registered: false }, { list: "- Beep [beep]" }, { stop: "Stopped." }, { listPaged: false }]) assert.throws(() => judge({ ...good, ...bad }));
+  for (const bad of [{ commands: { sb: ["list", "play"], radio: WANTED.radio } }, { registered: false }, { list: "- Beep [beep]" }, { stop: "Stopped." }, { listPaged: false }, { reportsPermission: null }, { banReads: "unread" }, { banReads: "forbidden", linkedAccounts: 1 }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("SB_COMMANDS_WITNESS_SELF_TEST_PASS");
   process.exit(0);
 }
@@ -59,8 +62,8 @@ async function ask(sub, clip) {
   return out.join(" | ");
 }
 const snapshot = health.radio;
-const result = { commands, listPaged: Boolean(sbLive?.options?.find((option) => option.name === "list")?.options?.some((option) => option.name === "page")), autocomplete: Boolean(sbLive?.options?.find((option) => option.name === "play")?.options?.[0]?.autocomplete), registered: health.soundboard?.registration?.registered === true, help: await ask("help"), list: await ask("list"), stop: await ask("stop"), unknown: await ask("play", "zdbtest-no-such-clip"), radio: radioStatusText(snapshot) };
-console.log("SB_COMMANDS_EVIDENCE " + JSON.stringify({ commands, boardClips: board.clips().length, list: result.list.slice(0, 200), radio: result.radio, humanInteractions: health.metrics?.["sb.interactions"] ?? null }));
+const result = { reportsPermission: listed.find((command) => command.name === "reports")?.default_member_permissions ?? null, banReads: health.linkedAccounts?.banReads ?? null, linkedAccounts: health.linkedAccounts?.accounts ?? 0, degraded: health.degradedFeatures ?? [], commands, listPaged: Boolean(sbLive?.options?.find((option) => option.name === "list")?.options?.some((option) => option.name === "page")), autocomplete: Boolean(sbLive?.options?.find((option) => option.name === "play")?.options?.[0]?.autocomplete), registered: health.soundboard?.registration?.registered === true, help: await ask("help"), list: await ask("list"), stop: await ask("stop"), unknown: await ask("play", "zdbtest-no-such-clip"), radio: radioStatusText(snapshot) };
+console.log("SB_COMMANDS_EVIDENCE " + JSON.stringify({ commands, reportsPermission: result.reportsPermission, banReads: result.banReads, boardClips: board.clips().length, list: result.list.slice(0, 200), radio: result.radio, humanInteractions: health.metrics?.["sb.interactions"] ?? null }));
 judge(result);
 console.log("SB_COMMANDS_WITNESS_PASS live registration and live board; nothing was posted or played");
 pool.destroy();

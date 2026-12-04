@@ -29,6 +29,14 @@ export interface TextModerationPorts {
   rolesWaitMs?: number;
   subscription?: string;
   everyAction?: boolean;
+  linked?: LinkedSource;
+}
+
+export interface LinkedSource {
+  linked(pubkey: string): boolean;
+  settled(): Promise<void>;
+  bar(pubkey: string): "banned" | "timed-out" | null;
+  withheld: number;
 }
 
 export interface TextBar {
@@ -52,6 +60,7 @@ export class TextModeration implements TextBar {
     this.now = ports.now ?? Date.now;
     this.startedAt = this.now();
     this.rules = new VoiceModeration(ports.serverId, ports.mayModerate, this.now);
+    this.rules.linkedBar = (pubkey) => ports.linked?.bar(pubkey) ?? null;
   }
 
   private subscription(): string {
@@ -64,12 +73,13 @@ export class TextModeration implements TextBar {
 
   voiceBarNow(pubkey: string, channel: string): BlockReason | null {
     this.watch(pubkey);
-    return this.rules.removedFrom(pubkey, channel);
+    return this.ports.linked?.bar(pubkey) ?? this.rules.removedFrom(pubkey, channel);
   }
 
   async voiceBar(pubkey: string, channel: string): Promise<BlockReason | null> {
     if (!PUBKEY.test(pubkey)) return null;
     this.watch(pubkey);
+    if (this.ports.linked?.linked(pubkey)) await this.ports.linked.settled();
     if (!this.ready(pubkey)) await this.answer(pubkey);
     return this.voiceBarNow(pubkey, channel);
   }
@@ -125,7 +135,7 @@ export class TextModeration implements TextBar {
 
   current(pubkey: string): ServerBar {
     this.watch(pubkey);
-    return this.rules.serverBar(pubkey);
+    return this.rules.outboundBar(pubkey);
   }
 
   private ready(pubkey: string): boolean {
@@ -152,6 +162,7 @@ export class TextModeration implements TextBar {
   async barred(pubkey: string, route: string): Promise<ServerBar> {
     if (!PUBKEY.test(pubkey)) return null;
     this.watch(pubkey);
+    if (this.ports.linked?.linked(pubkey)) await this.ports.linked.settled();
     if (!this.ready(pubkey)) await this.answer(pubkey);
     return this.verdict(pubkey, route);
   }
@@ -162,7 +173,11 @@ export class TextModeration implements TextBar {
 
   private verdict(pubkey: string, route: string): ServerBar {
     const reason = this.current(pubkey);
-    if (reason) { this.withheld += 1; this.ports.blocked(pubkey, route, reason); }
+    if (reason) {
+      this.withheld += 1;
+      if (this.ports.linked?.bar(pubkey)) this.ports.linked.withheld += 1;
+      this.ports.blocked(pubkey, route, reason);
+    }
     return reason;
   }
 

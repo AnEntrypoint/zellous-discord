@@ -29,7 +29,7 @@ import { MemberDirectory, MENTION_LIMIT, resolveMentions } from "../live/mention
 import { isEmptyParts, messageParts, type MessageBody } from "../live/discord-parts.js";
 import { chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, quietPin, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
 
-export const BASE_INTENTS = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessageTyping, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.DirectMessages];
+export const BASE_INTENTS = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessageTyping, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.DirectMessages, GatewayIntentBits.GuildModeration];
 export const PRIVILEGED_INTENTS = [GatewayIntentBits.MessageContent, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildMembers];
 
 export function gatewayIntents(config: Config): number[] {
@@ -109,6 +109,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private lastReadyAt: number | null = null;
   private handler: ((event: CanonicalEvent) => Promise<void>) | null = null;
   interactionHandler: ((interaction: Interaction) => Promise<void>) | null = null;
+  linkedEvents: { banEvent(userId: string, banned: boolean): void; memberEvent(userId: string, timeoutUntil: number | null): void } | null = null;
   voiceStateHandler: ((state: GuestVoiceState) => void) | null = null;
   accessChanged: (() => void) | null = null;
   private typingListener: ((typist: DiscordTypist) => void) | null = null;
@@ -418,6 +419,9 @@ export class DiscordAdapter implements BridgeAdapter {
       await publish(this.presenceEvent(presence));
     });
     client.on(Events.VoiceStateUpdate, async (oldState: VoiceState, newState: VoiceState) => { const state = newState ?? oldState; if (!state) return; this.voiceStateUpdates += 1; this.lastVoiceStateUpdateAt = Date.now(); this.emitGuestState(newState ?? null, oldState ?? null); if (oldState?.channelId === newState?.channelId) return; await publish(this.voiceEvent(state)); });
+    client.on(Events.GuildBanAdd, (ban) => { if (ban.guild.id === this.config.discordGuildId) this.linkedEvents?.banEvent(ban.user.id, true); });
+    client.on(Events.GuildBanRemove, (ban) => { if (ban.guild.id === this.config.discordGuildId) this.linkedEvents?.banEvent(ban.user.id, false); });
+    client.on(Events.GuildMemberUpdate, (_before, member) => { if (member.guild.id === this.config.discordGuildId) this.linkedEvents?.memberEvent(member.id, member.communicationDisabledUntilTimestamp); });
     client.on(Events.InteractionCreate, (interaction: Interaction) => {
       const handle = this.interactionHandler;
       if (!handle) return;

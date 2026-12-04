@@ -49,7 +49,8 @@ import { QualityPolicy } from "./voice/quality-policy.js";
 import { channelListReads, discordRequestWithToken, onDiscordRateLimit } from "./discord-rest.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
-import { registerSbCommands, type SbRegistration } from "./soundboard/register.js";
+import { registerSbCommands, SOUND_COMMANDS, type SbRegistration } from "./soundboard/register.js";
+import { REPORTS_COMMAND, ReportsCommand, type ReportInteraction } from "./reports/command.js";
 import { RadioCommand } from "./radio/command.js";
 import { chimePcm, VoiceFeedback } from "./voice/feedback.js";
 import { Welcome, WELCOME_HEADING, welcomeText } from "./live/welcome.js";
@@ -104,6 +105,8 @@ export class BridgeService {
   private bitrateTimer: NodeJS.Timeout | null = null;
   private sbPlayer: ClipPlayer | null = null;
   private sbRegistration: SbRegistration | null = null;
+  private soundInteraction: ((interaction: SbInteraction) => Promise<void>) | null = null;
+  private reports: ReportsCommand | null = null;
   private feedback: VoiceFeedback | null = null;
   private feedbackTimer: NodeJS.Timeout | null = null;
   private typing: TypingRelay | null = null;
@@ -191,9 +194,9 @@ export class BridgeService {
         this.sb = new SbCommands(board, this.voice!.sbVoice(), this.sbPlayer, this.logger.child("sb"), { binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, cooldownMs: 2500, fetchTimeoutMs: 8000, senderPubkey: voiceBridgePubkey(config), joinLink: zellousJoinLink(serverId) });
         const sb = this.sb;
         const radioCommand = new RadioCommand(() => this.radio!.snapshot(), zellousJoinLink(serverId));
-        this.discord.interactionHandler = async (interaction) => { const incoming = interaction as unknown as SbInteraction; await (incoming.commandName === "radio" ? radioCommand.handle(incoming) : sb.handle(incoming)); };
-        if (process.env.ZDBRIDGE_PROBE !== "1") void registerSbCommands(config.discordToken.reveal(), config.discordGuildId).then((result) => { this.sbRegistration = result; if (result.registered) this.logger?.info("sb commands registered"); else this.logger?.warn("sb commands not registered", { error: result.error }); });
+        this.soundInteraction = async (incoming) => { await (incoming.commandName === "radio" ? radioCommand.handle(incoming) : sb.handle(incoming)); };
       }
+      if (this.discord instanceof DiscordAdapter) this.startStaffSurfaces(config, this.discord, this.zellous);
     }
     this.metrics.set("service.started", 1);
     this.health = new HealthServer(config.healthPort, this.metrics, () => this.snapshot(), (body) => {
@@ -283,7 +286,7 @@ export class BridgeService {
       ...(this.sb ? this.sb.samples() : []),
       ...(this.feedback ? this.feedback.samples() : []),
       ...(this.typing ? this.typing.samples() : []),
-      ...(this.zellous instanceof NostrAdapter ? [...this.zellous.textModeration.samples(), ...this.zellous.budgetSamples(), ...this.zellous.voiceAdmissionSamples()] : []),
+      ...(this.zellous instanceof NostrAdapter ? [...this.zellous.textModeration.samples(), ...this.zellous.budgetSamples(), ...this.zellous.linkedBars.samples(), ...this.zellous.voiceAdmissionSamples()] : []),
       ...(this.discord instanceof DiscordAdapter ? this.discord.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
@@ -586,12 +589,27 @@ export class BridgeService {
     return voiceLimits({ discordTierBitrate: this.discordTierLimit || null, discordChannelBitrates: Object.fromEntries(this.voiceChannelBitrates), toDiscordBitrate: toDiscord.bitrate, toZellousBitrate: toZellous.bitrate, stereoToDiscord: !toDiscord.forceMono, stereoToZellous: !toZellous.forceMono, frameMs: 20, ...(view ?? this.voice.zellousHub()) });
   }
 
+  private startStaffSurfaces(config: Config, discord: DiscordAdapter, zellous: NostrAdapter): void {
+    discord.linkedEvents = zellous.linkedBars;
+    zellous.linkedBars.start();
+    if (this.voice) this.voice.linkedBar = (pubkey) => zellous.linkedBars.bar(pubkey);
+    this.reports = new ReportsCommand({ guildId: config.discordGuildId, read: () => zellous.reportReader.read(), copyOf: (eventId) => zellous.reportedCopy(eventId), zellousLink: zellousJoinLink(resolveServerId(config)) });
+    const reports = this.reports;
+    discord.interactionHandler = async (interaction) => {
+      const incoming = interaction as unknown as SbInteraction;
+      if (incoming.commandName === REPORTS_COMMAND.name) await reports.handle(interaction as unknown as ReportInteraction);
+      else await this.soundInteraction?.(incoming);
+    };
+    const commands = [...(this.soundInteraction ? SOUND_COMMANDS : []), REPORTS_COMMAND];
+    if (process.env.ZDBRIDGE_PROBE !== "1") void registerSbCommands(config.discordToken.reveal(), config.discordGuildId, undefined, commands).then((result) => { this.sbRegistration = result; if (result.registered) this.logger?.info("slash commands registered", { commands: commands.map((command) => command.name) }); else this.logger?.warn("slash commands not registered", { error: result.error }); });
+  }
+
   snapshot(): Record<string, unknown> {
     const state = this.ledger?.getState();
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
     const gateway = this.discord instanceof DiscordAdapter && !this.stopping ? this.discord.gatewayState() : null;
     const relays = this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.relayState() : null;
-    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.carry && this.carry.listedHidden().length > 0 ? ["hidden-channel-listed"] : []), ...(this.zellous instanceof NostrAdapter && !this.stopping && this.zellous.policyReads().health === "closed" ? ["policy-read-stale"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : [])] : ["uninitialized"];
+    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.carry && this.carry.listedHidden().length > 0 ? ["hidden-channel-listed"] : []), ...(this.zellous instanceof NostrAdapter && !this.stopping && this.zellous.policyReads().health === "closed" ? ["policy-read-stale"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : []), ...(this.discord instanceof DiscordAdapter && this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.linkedBars.features() : [])] : ["uninitialized"];
     const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
       status: healthStatus(features, activity, this.stopping),
@@ -622,6 +640,8 @@ export class BridgeService {
       roomLimits: this.roomLimits ? { published: this.roomLimits.published, failures: this.roomLimits.failures } : null,
       voiceModeration: this.voice ? this.voice.moderation() : null,
       voicePresenceModeration: this.zellous instanceof NostrAdapter ? this.zellous.voiceAdmission() : null,
+      linkedAccounts: this.zellous instanceof NostrAdapter ? this.zellous.linkedBars.view() : null,
+      reports: this.reports ? { reads: this.reports.reads, refused: this.reports.refused } : null,
       textModeration: this.zellous instanceof NostrAdapter ? { withheld: this.zellous.textModeration.withheld, unanswered: this.zellous.textModeration.unanswered } : null,
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },

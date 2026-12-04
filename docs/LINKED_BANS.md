@@ -1,6 +1,6 @@
 # Honouring a Discord ban or timeout for a linked Zellous account
 
-Status: proposal, not built.
+Status: B1 and B2 approved and built 2026-12-04; B3 (Ban Members on the bot) is an owner step. Owner steps and linking: docs/RUNBOOK.md section 20.
 
 ## Intent
 

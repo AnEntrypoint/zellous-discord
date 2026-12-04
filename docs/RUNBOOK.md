@@ -696,3 +696,19 @@ Discord authors (2026-12-03): each Discord person has a derived bridge key that 
 Policy events are read on every bridge relay, which includes the four the client uses for policy (primal, sathoarder, x.kojira.io, nostr.net), on the moderation connections that hold few subscriptions.
 
 Bot keys (2026-12-04, wireweave 7a8c670): a Zellous bot post reaches Discord only if the grant covering that channel at the time of the post says bridge, the engine allows the bot then (nothing posted after the last good policy read while it is stale) and it is within the grant's rate per minute (src/live/room-rules.ts, test/unit/bot-gate.test.ts). Reactions and typing from a bot never cross. The ordinary send decision allows every bot key, so this gate is what holds them back. Refusals appear in /health zellousRules.byReason as bot-not-bridged, bot-not-granted, bot-rate or bot-post-only.
+
+## 20. Linked accounts: Discord bans and timeouts (2026-12-04)
+
+A link says that one Zellous key and one Discord account are the same person. It is one BRIDGE_MENTION_MAP entry whose alias is the key, as 64 hex characters or an npub: `BRIDGE_MENTION_MAP=<key>=<discordUserId>` (comma separated; entries with a plain name as alias only make mentions and restrict nothing).
+
+Who vouches: the person who edits .env, that is the owner. The bridge asks for no proof: a link gives the key and the account nothing they lacked, apart from mentions of that account resolving to that key; its power is to stop that key's crossing while the account is banned or timed out. A wrong link therefore silences the wrong key's crossing or lets the right one through, and nothing else. Where the owner wants proof before adding an entry: ask the person, in Discord, to post a word the owner chose from that Zellous key in a bridged channel; the line arrives in Discord under that key's name, and the bridge log names the key's first eight characters. Compare them with the key the person gave.
+
+While a linked account is timed out or banned, that key's messages, reactions, forum posts, typing, voice audio and voice presence are not carried into Discord. It stays connected in Zellous and still hears Discord. The bridge writes no Zellous moderation record. A kick is not honoured.
+
+Reads: every 60 s by REST for linked ids, plus ban events (GUILD_MODERATION, not privileged) and, with privileged intents on, member updates. Timeouts need no extra permission. Bans need Ban Members on the bot: without it /health shows linkedAccounts.banReads "forbidden", and with at least one linked account the degraded feature linked-bans-need-ban-members. A read that fails keeps the last known state; an account never read refuses nothing and shows linked-bans-unread. With no linked account only the ban permission is probed (one request for one ban, the answer discarded) and nothing degrades.
+
+Owner steps: (1) Server Settings, Roles, the bot's role, switch on Ban Members; (2) add the entries to .env; (3) npm run backup:run, then npm run live:restart; (4) /health linkedAccounts shows accounts, banReads "ok" and who is barred (Discord id and reason).
+
+## 21. /reports (2026-12-04)
+
+Read only list of open Zellous reports for people with Manage Messages, shown only to the person who asked. Design, what is shown and abuse cases: docs/REPORT_QUEUE.md. /health reports counts reads and refusals. Check: npm run sb-commands:witness.
