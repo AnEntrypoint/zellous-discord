@@ -1,6 +1,6 @@
 # Report queue for Discord staff: /reports
 
-Status: approved 2026-12-04, being built.
+Status: approved and built 2026-12-04. A moderator of one channel only (a channel grant of manage-messages) resolves reports only for messages the bridge has a copy of.
 
 ## Intent
 

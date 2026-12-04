@@ -11,6 +11,10 @@ declare module "wireweave/relay-pool" {
 }
 
 declare module "wireweave" {
+  export const reports: {
+    reportFilters(serverId: string): unknown[];
+    queueOf(options: { events: unknown[]; serverId: string; mayResolve(pubkey: string, target: string): boolean; isFlagger(pubkey: string): boolean; now: number }): unknown[];
+  };
   export interface PolicyStoreLike extends EventTarget {
     subscribe(serverId: string, holder: string): void;
     unsubscribe(serverId: string, holder: string): void;

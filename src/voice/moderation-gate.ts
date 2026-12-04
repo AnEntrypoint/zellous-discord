@@ -39,6 +39,7 @@ export interface ModerationOptions {
   mayModerate: MayModerate;
   staff: () => string[];
   serverKicked?: (pubkey: string, joinedAt: number) => boolean;
+  linkedBar?: (pubkey: string) => "banned" | "timed-out" | null;
   report: (pubkey: string, speaker: BlockReason | null, listener: BlockReason | null) => void;
   now?: () => number;
 }
@@ -70,6 +71,7 @@ export class ModerationGate {
     this.now = options.now ?? Date.now;
     this.rules = new VoiceModeration(options.serverId, options.mayModerate, this.now);
     if (options.serverKicked) this.rules.serverKicked = options.serverKicked;
+    if (options.linkedBar) this.rules.linkedBar = options.linkedBar;
     this.subId = "zdb-voice-moderation-" + options.serverId;
   }
 
