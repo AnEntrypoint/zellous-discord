@@ -1,6 +1,6 @@
 # Deletion parity: what Discord removes, Zellous removes
 
-Status 2026-12-04: D1 to D4 approved as proposed. Built: the first fixes and D2.
+Status 2026-12-04: D1 to D4 approved as proposed and built. Found while building D1: the Zellous client's forum view (wireweave forum.js, also in the newest commit read) ignores deletions, so forum copies are only taken off the relays that honour them until zellous changes that. D4 works on the newest 100 messages of each bridged channel and open thread; deletions older than that during a gap are not found.
 
 ## Why this first
 
