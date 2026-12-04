@@ -41,6 +41,7 @@ export class ZellousWriter {
   private statusesSent = 0;
   deletes = 0;
   private readonly retracted = new Set<string>();
+  private readonly inFlight = new Map<string, () => void>();
   reactionsSent = 0;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly pool: WirePool, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks, private readonly logger: Logger, private readonly watchPool: Pick<WirePool, "subscribe" | "unsubscribe"> = pool) {}
@@ -128,7 +129,12 @@ export class ZellousWriter {
     if (existing) this.links.replace(existing.zellousId, link);
     else this.links.add(link);
     this.publishProfile(userId, username, message.author.avatarUrl);
-    if (!await publishWithRetry(() => confirmedPublish(this.pool, signed), this.retryDelays)) {
+    const delivered = await this.unlessRetracted(discordId, () => publishWithRetry(() => this.retracted.has(discordId) ? Promise.resolve(true) : confirmedPublish(this.pool, signed), this.retryDelays));
+    if (this.retracted.has(discordId)) {
+      if (existing) this.send(this.deletion(secretKey, existing.zellousId));
+      return;
+    }
+    if (!delivered) {
       this.links.remove(signed.id);
       if (existing) this.links.add(existing);
       throw new Error("no relay accepted the bridged message");
@@ -137,6 +143,12 @@ export class ZellousWriter {
       this.edits += 1;
       this.send(this.deletion(secretKey, existing.zellousId, EDIT_RETIRE));
     }
+  }
+
+  private async unlessRetracted(discordId: string, publish: () => Promise<boolean>): Promise<boolean> {
+    if (!discordId) return publish();
+    const gone = new Promise<boolean>((resolve) => { this.inFlight.set(discordId, () => resolve(true)); });
+    try { return await Promise.race([publish(), gone]); } finally { this.inFlight.delete(discordId); }
   }
 
   discordDeleted(discordId: string): void {
@@ -149,6 +161,7 @@ export class ZellousWriter {
     for (const discordId of discordIds) {
       this.retracted.add(discordId);
       if (this.retracted.size > RETRACTED_CAP) this.retracted.delete(this.retracted.values().next().value as string);
+      this.inFlight.get(discordId)?.();
       const link = this.links.byDiscord(discordId);
       if (!link || link.discordIds[0] !== discordId) continue;
       let secretKey: Uint8Array;
