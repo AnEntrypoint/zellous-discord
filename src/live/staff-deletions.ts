@@ -17,6 +17,28 @@ export interface StaffDeletionPorts {
   waitMs?: number;
 }
 
+export function pagingPool(pool: StaffDeletionPorts["pool"], relays: number) {
+  return {
+    subscribe: (id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string) => void) => pool.subscribe(id, filters, onEvent, onEose),
+    unsubscribe: (id: string) => pool.unsubscribe(id),
+    eoseFromAll: (done: () => void, timeoutMs = 0) => {
+      const seen = new Set<string>();
+      let fired = false;
+      const fire = (): void => {
+        if (fired) return;
+        fired = true;
+        if (timer) clearTimeout(timer);
+        done();
+      };
+      const timer = timeoutMs ? setTimeout(fire, timeoutMs) : null;
+      return (url?: string): void => {
+        seen.add(String(url));
+        if (seen.size >= relays) fire();
+      };
+    }
+  };
+}
+
 interface Parked {
   pubkey: string;
   channelId: string;
@@ -28,12 +50,14 @@ export class StaffDeletions {
   private readonly store: PolicyStoreLike;
   private readonly parked = new Map<string, Parked>();
   private readonly judge = () => { this.judgeParked(); };
+  private readonly pageFailed = () => { this.pagedReadsFailed += 1; };
   honoured = 0;
   refused = 0;
+  pagedReadsFailed = 0;
   readonly reads: PolicyHealth;
 
   constructor(private readonly ports: StaffDeletionPorts) {
-    this.store = new policy.PolicyStore({ relayPool: ports.pool });
+    this.store = new policy.PolicyStore({ relayPool: pagingPool(ports.pool, ports.relays) });
     this.reads = new PolicyHealth({ serverId: ports.serverId, relays: ports.relays, pool: ports.pool, read: (event) => { this.store.ingest(ports.serverId, event); }, good: this.judge, now: ports.now, waitMs: ports.waitMs });
   }
 
@@ -43,6 +67,7 @@ export class StaffDeletions {
 
   start(): void {
     this.store.addEventListener("updated", this.judge);
+    this.store.addEventListener("read-failed", this.pageFailed);
     this.store.subscribe(this.ports.serverId, HOLDER);
     this.reads.start();
   }
@@ -66,6 +91,7 @@ export class StaffDeletions {
   close(): void {
     this.reads.close();
     this.store.removeEventListener("updated", this.judge);
+    this.store.removeEventListener("read-failed", this.pageFailed);
     this.store.unsubscribe(this.ports.serverId, HOLDER);
     this.parked.clear();
   }
@@ -74,6 +100,7 @@ export class StaffDeletions {
     return [
       { name: "bridge.staff_deletions_honoured", value: this.honoured, kind: "counter" },
       { name: "bridge.staff_deletions_refused", value: this.refused, kind: "counter" },
+      { name: "bridge.policy_paged_reads_failed", value: this.pagedReadsFailed, kind: "counter" },
       { name: "bridge.policy_events", value: this.store.events(this.ports.serverId).length, kind: "gauge" },
       ...this.reads.samples()
     ];
