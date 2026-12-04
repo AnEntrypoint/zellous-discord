@@ -25,7 +25,7 @@ function roomKey(room: RoomRecord): string {
 
 export function compareInventories(discordRooms: RoomRecord[], zellousRooms: RoomRecord[]): InventoryComparison {
   const rulesPages = zellousRooms.filter((room) => room.type === "page" && room.zellousId === "rules");
-  const comparableZellous = zellousRooms.filter((room) => !(room.type === "page" && room.zellousId === "rules"));
+  const comparableZellous = zellousRooms.filter((room) => !(room.type === "page" && room.zellousId === "rules") && /^(?:room-)?[0-9]{17,20}$/.test(String(room.zellousId ?? room.discordId ?? "")));
   const discordKeys = new Map(discordRooms.map((room) => [roomKey(room), room]));
   const zellousKeys = new Map(comparableZellous.map((room) => [roomKey(room), room]));
   const missingInZellous = [...discordKeys.keys()].filter((key) => !zellousKeys.has(key));

@@ -59,7 +59,12 @@ export function discordIdOf(value: unknown): string | null {
   return SNOWFLAKE.exec(String(value ?? ""))?.[1] ?? null;
 }
 
-export function publicList(list: ChannelListState, access: Map<string, boolean>, previous: ListedChannel[]): ChannelListState {
+function ownEntries(generated: Array<Record<string, unknown>>, previous: ListedChannel[]): Array<Record<string, unknown>> {
+  const present = new Set(generated.map((entry) => String(entry.id)));
+  return (previous as Array<Record<string, unknown>>).filter((entry) => discordIdOf(entry.id) === null && entry.id !== "general" && !present.has(String(entry.id)));
+}
+
+export function publicList(list: ChannelListState, access: Map<string, boolean>, previous: ListedChannel[], previousCategories: ListedChannel[] = []): ChannelListState {
   const open = (value: unknown): boolean => { const id = discordIdOf(value); return id === null || access.get(id) === true; };
   const categories = list.categories.filter((category) => open(category.id));
   const keptCategories = new Set(categories.map((category) => String(category.id)));
@@ -69,7 +74,7 @@ export function publicList(list: ChannelListState, access: Map<string, boolean>,
     const mark = before.get(String(channel.id));
     return { ...channel, ...(categoryId === channel.categoryId ? {} : { categoryId }), ...(mark === undefined ? {} : { restricted: mark }) };
   });
-  return { channels, categories };
+  return { channels: [...channels, ...ownEntries(channels, previous)], categories: [...categories, ...ownEntries(categories, previousCategories)] };
 }
 
 export class CarryGate {

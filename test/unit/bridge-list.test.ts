@@ -6,6 +6,7 @@ import { bytesToHex } from "nostr-tools/utils";
 import { loadConfig } from "../../src/config.js";
 import { bridgeStateKey, publicKeyHex, resolveServerId } from "../../src/identity.js";
 import { listSigner, mergeLists, splitList } from "../../src/live/bridge-list.js";
+import { publicList } from "../../src/live/carry.js";
 import { buildOwnerBundle } from "../../src/live/discover.js";
 import { mapZellousChannelToRoom, type ZellousChannelLike } from "../../src/mappers.js";
 import { channelStateContent, dtag, parseChannelState } from "../../src/nostr.js";
@@ -51,4 +52,13 @@ test("the owner key signs the bridge list until the bridge key holds the role", 
   const keyless = loadConfig({ DISCORD_TOKEN: "control-token", DISCORD_GUILD_ID: "367741339393327104", ZELLOUS_SERVER_OWNER_HEX: owner, BRIDGE_STATE_DIR: dir });
   assert.throws(() => listSigner(keyless, serverId, []), /no key may publish/);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("a channel the owner made in Zellous stays on the owner list when the bridge republishes it", () => {
+  const sealed = { id: "ab".repeat(16), type: "private", name: "private-channel", categoryId: "mine" };
+  const before = [sealed, { id: "room-" + "2".repeat(18), name: "gone", type: "text" }, { id: "general", name: "general", type: "text" }, { id: "rules", name: "Rules", type: "page" }];
+  const next = publicList({ channels: [{ id: "room-" + id, name: "chat", type: "text" }, { id: "rules", name: "Rules", type: "page" }], categories: [] }, new Map([[id, true]]), before, [{ id: "mine" }]);
+  assert.deepEqual(next.channels.map((entry) => entry.id), ["room-" + id, "rules", sealed.id]);
+  assert.deepEqual(next.categories, [{ id: "mine" }]);
+  assert.deepEqual(splitList(next).owner.channels.map((entry) => entry.id), ["rules", sealed.id]);
 });

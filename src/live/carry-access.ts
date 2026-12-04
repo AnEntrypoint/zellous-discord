@@ -8,8 +8,8 @@ const CATEGORY = 4;
 
 export async function publicListFilter(config: Config, previousContent: string | null): Promise<(list: ChannelListState) => ChannelListState> {
   const access = await discordViewAccess(config);
-  const previous = previousContent ? parseChannelState(previousContent).channels as ListedChannel[] : [];
-  return (list) => publicList(list, access, previous);
+  const previous = previousContent ? parseChannelState(previousContent) : { channels: [], categories: [] };
+  return (list) => publicList(list, access, previous.channels as ListedChannel[], previous.categories as ListedChannel[]);
 }
 
 async function guildView(config: Config): Promise<Array<{ id: string; type: number; open: boolean }>> {
