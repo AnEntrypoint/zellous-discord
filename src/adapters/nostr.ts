@@ -28,6 +28,7 @@ import { mentionTagsOf } from "../live/mentions.js";
 import { MessageLinks } from "../live/links.js";
 import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
+import type { BulkRemoval, ReactionClear } from "../live/removals.js";
 import { confirmedPublish, publishWithRetry } from "../live/publish-confirm.js";
 import { TextModeration, type TextModerationPorts } from "../live/text-moderation.js";
 import { ModeratorNicks } from "../live/moderator-nicks.js";
@@ -244,11 +245,15 @@ export class NostrAdapter implements BridgeAdapter {
       if (message?.content) await this.writer.message(message, event.operation === "message.correction");
     } else if (event.operation === "message.delete") {
       const message = event.payload.message as MessageRecord | undefined;
-      if (message?.discordId) this.writer.discordDeleted(message.discordId);
+      const bulk = event.payload.bulk as BulkRemoval | undefined;
+      if (bulk) this.logger.info("discord bulk deletion mirrored", { channelId: bulk.channelId, asked: bulk.ids.length, removed: this.writer.discordRemoved(bulk.ids) });
+      else if (message?.discordId) this.writer.discordDeleted(message.discordId);
     } else if (event.operation === "message.reaction") {
       const reaction = event.payload.reaction as DiscordReaction | undefined;
+      const cleared = event.payload.cleared as ReactionClear | undefined;
       await this.discordAuthors.settled();
-      if (reaction) await this.writer.reaction(reaction);
+      if (cleared) this.writer.reactionsCleared(cleared.discordId, cleared.emoji);
+      else if (reaction) await this.writer.reaction(reaction);
     } else if (event.operation === "presence.update") {
       const presence = event.payload.presence as { userId?: string; status?: string; custom?: string } | undefined;
       if (presence?.status && /^[0-9]{17,20}$/.test(String(presence.userId))) this.writer.presence(String(presence.userId), presence.status, presence.custom ?? "");
