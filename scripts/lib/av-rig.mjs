@@ -58,7 +58,7 @@ export async function startRig(root, script = PAGE) {
   const { EphemeralRelay } = await import(resolve(root, "node_modules/wireweave/src/ephemeral-relay.js"));
   const relay = new EphemeralRelay({ WebSocketServer });
   await sleep(300);
-  const browser = spawn("chromium", ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--user-data-dir=" + join(work, "profile"), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", "--mute-audio", "--no-first-run", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const browser = spawn("chromium", ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--user-data-dir=" + join(work, "profile"), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", "--mute-audio", "--no-first-run", "about:blank"], { stdio: ["ignore", "ignore", "pipe"], env: { ...globalThis.process.env, TMPDIR: work } });
   const endpoint = await new Promise((done, fail) => {
     const timer = setTimeout(() => fail(new Error("chromium did not start")), 30000);
     let text = "";
