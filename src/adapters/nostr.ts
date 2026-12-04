@@ -13,6 +13,7 @@ import type { DiscordReaction, MessageRecord, ZellousReaction } from "../types.j
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 import { mapZellousChannelToRoom, roomToZellousChannel, type ZellousChannelLike } from "../mappers.js";
+import { policy } from "wireweave";
 import { createNodeWireweave } from "../wireweave-node.js";
 import type { AdapterSnapshot, ApplyResult, BridgeAdapter, CanonicalEvent, RoomRecord, Source } from "../types.js";
 import { voiceBridgePubkey } from "../voice/zellous.js";
@@ -75,6 +76,11 @@ export class NostrAdapter implements BridgeAdapter {
       serverId,
       store: this.staffDeletions.policyStore(),
       read: () => this.staffDeletions.reads.hasRead(),
+      pace: (pubkey, channel) => {
+        const state = this.staffDeletions.policyStore().state(serverId);
+        const seconds = policy.slowmodeFor(state, pubkey, channel);
+        return seconds > 0 ? { seconds, since: policy.slowmodeOf(state, channel)?.since ?? 0 } : null;
+      },
       blocked: (pubkey, route, reason) => this.logger.info("discord content withheld from zellous", { author: pubkey.slice(0, 8), route, reason })
     });
     this.writer.authors = this.discordAuthors;

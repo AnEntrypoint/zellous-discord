@@ -89,7 +89,11 @@ export class ZellousWriter {
     const username = message.author.displayName || message.author.sourceUserId;
     const userId = message.author.sourceUserId || username;
     const secretKey = this.keyFor(userId);
-    if (this.authors?.refused(publicKeyHex(secretKey), channelId, existing ? "edit" : "message")) return;
+    if (!existing && correction && this.heldBack.has(discordId)) return;
+    if (this.authors?.refused(publicKeyHex(secretKey), channelId, existing ? "edit" : "message", Math.floor(Date.now() / 1000))) {
+      if (!existing && discordId) this.holdBack(discordId);
+      return;
+    }
     const extra: string[][] = [];
     const tagged = new Set<string>();
     const mention = (pubkey: string) => { if (pubkey && !tagged.has(pubkey)) { tagged.add(pubkey); extra.push(["p", pubkey]); } };
@@ -174,6 +178,12 @@ export class ZellousWriter {
   staff: Pick<StaffDeletions, "deletion"> | null = null;
 
   authors: Pick<DiscordAuthorBar, "refused"> | null = null;
+  private readonly heldBack = new Set<string>();
+
+  private holdBack(discordId: string): void {
+    this.heldBack.add(discordId);
+    if (this.heldBack.size > 5000) this.heldBack.delete(this.heldBack.values().next().value as string);
+  }
 
   watch(handlers: ZellousSideHandlers): () => void {
     const subId = "zdb-side-" + this.serverId;
