@@ -10,6 +10,7 @@ import { ownerList } from "./discover.js";
 import { channelStateContent, dtag, parseChannelState, replaceableTimestamp } from "../nostr.js";
 import { discordInventory } from "./inventory.js";
 import { publicListFilter } from "./carry-access.js";
+import { publishBridgeList, splitList, type BridgeListPublication } from "./bridge-list.js";
 import type { RoomRecord } from "../types.js";
 
 export interface ReconcilePublication {
@@ -25,6 +26,7 @@ export interface ReconcilePublication {
   previousEventId: string | null;
   rollbackPath: string;
   accepted: number;
+  bridgeList: BridgeListPublication;
 }
 
 export interface ReconcileRollback {
@@ -83,7 +85,9 @@ export async function publishRoomSnapshot(config: Config, serverId: string): Pro
   const previous = await pool.get(config.nostrRelays, { kinds: [30078], authors: [ownerPubkey], "#d": [dtag("channels", serverId)] }, { maxWait: 8000 });
   const previousChannels = previous ? parseChannelState(String(previous.content)).channels.length : 0;
   const { channels, categories } = (await publicListFilter(config, previous ? String(previous.content) : null))(ownerList(rooms));
-  const content = channelStateContent(channels, categories);
+  const split = splitList({ channels, categories });
+  const bridgeList = await publishBridgeList(config, serverId, split.bridge);
+  const content = channelStateContent(split.owner.channels, split.owner.categories);
   const published = await publishEvent(pool, config, content, tags, secretKey, previous?.created_at ?? 0);
   pool.destroy();
   mkdirSync(config.bridgeStateDir, { recursive: true, mode: 0o700 });
@@ -112,7 +116,8 @@ export async function publishRoomSnapshot(config: Config, serverId: string): Pro
     eventId: published.eventId,
     previousEventId: backup.previousEventId,
     rollbackPath: path,
-    accepted: published.accepted
+    accepted: published.accepted,
+    bridgeList
   };
 }
 

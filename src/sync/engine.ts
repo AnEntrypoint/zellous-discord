@@ -123,6 +123,8 @@ export class SyncEngine {
     const withheld = await this.withholding();
     const discordByKey = new Map(discord.rooms.map((room) => [roomKey(room), room]));
     const zellousByKey = new Map(zellous.rooms.map((room) => [roomKey(room), room]));
+    const zellousListed = new Set(zellous.rooms.map((room) => room.discordId).filter(Boolean));
+    const discordIds = new Set(discord.rooms.map((room) => room.discordId).filter(Boolean));
     for (const room of discord.rooms) {
       if (!room.discordId) continue;
       const matched = zellousByKey.get(roomKey(room));
@@ -131,7 +133,7 @@ export class SyncEngine {
         this.mapping.upsertRoom(bridged, "bridge");
         continue;
       }
-      if (this.mapping.getRoomByDiscordId(room.discordId) || withheld(room.discordId)) continue;
+      if (zellousListed.has(room.discordId) || this.mapping.getRoomByDiscordId(room.discordId) || withheld(room.discordId)) continue;
       const bridged = { ...room, roomId: "room-" + room.discordId, zellousId: "zellous-" + room.discordId, contentVersion: Math.max(room.contentVersion, 1) };
       if (!readOnly) await this.zellous.apply(this.roomEvent(bridged, "room.upsert", "zellous"));
       this.mapping.upsertRoom(bridged, "bridge");
@@ -145,7 +147,7 @@ export class SyncEngine {
         this.mapping.upsertRoom(bridged, "bridge");
         continue;
       }
-      if (this.mapping.getRoomByZellousId(room.zellousId)) continue;
+      if ((room.discordId && discordIds.has(room.discordId)) || this.mapping.getRoomByZellousId(room.zellousId)) continue;
       const bridged = { ...room, roomId: "room-" + room.zellousId, discordId: "discord-" + room.zellousId, contentVersion: Math.max(room.contentVersion, 1) };
       if (!readOnly) await this.discord.apply(this.roomEvent(bridged, "room.upsert", "discord"));
       this.mapping.upsertRoom(bridged, "bridge");

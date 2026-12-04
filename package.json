@@ -37,6 +37,7 @@
     "presence:red-check": "node scripts/presence-red-check.mjs",
     "chat:post": "node dist/cli.js chat-post",
     "snapshot:reconcile": "node dist/cli.js snapshot-reconcile",
+    "bridge-list:witness": "node scripts/bridge-list-witness.mjs",
     "publish:probe": "node scripts/publish-burst-probe.mjs",
     "chaos:probe": "node scripts/chaos-probe.mjs",
     "watchdog": "node scripts/watchdog.mjs",

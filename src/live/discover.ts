@@ -11,6 +11,7 @@ import { channelStateContent, dtag } from "../nostr.js";
 import type { RoomRecord } from "../types.js";
 import { discordInventory } from "./inventory.js";
 import { publicListFilter } from "./carry-access.js";
+import { publishBridgeList, splitList } from "./bridge-list.js";
 import type { ChannelListState } from "./carry.js";
 import { liveGuildIconUrl, liveGuildName, refreshCachedServerName } from "./source.js";
 
@@ -56,7 +57,7 @@ export function ownerList(rooms: RoomRecord[]): ChannelListState {
 export function buildOwnerBundle(config: Config, serverId: string, rooms: RoomRecord[], secretKey: Uint8Array, createdAtBase: number, guildName: string, guildIcon: string, filter: (list: ChannelListState) => ChannelListState): Event[] {
   const owner = ownerHex(config);
   if (publicKeyHex(secretKey) !== owner) throw new Error("owner private key does not match ZELLOUS_SERVER_OWNER_HEX");
-  const { channels, categories } = filter(ownerList(rooms));
+  const { channels, categories } = splitList(filter(ownerList(rooms))).owner;
   const adminPubkey = publicKeyHex(deriveSecretKey(loadOrCreateSeed(config.bridgeStateDir), "discover-admin"));
   const listing = {
     v: 1,
@@ -91,7 +92,9 @@ export async function publishOwnerBundle(config: Config, serverId: string): Prom
   const pool = new SimplePool({ enableReconnect: true });
   const listed = await pool.get(config.nostrRelays, { kinds: [30078], authors: [ownerHex(config)], "#d": [dtag("channels", serverId)] }, { maxWait: 8000 });
   const filter = await publicListFilter(config, listed ? String(listed.content) : null);
-  const { channels } = filter(ownerList(rooms));
+  const full = filter(ownerList(rooms));
+  const { channels } = full;
+  await publishBridgeList(config, serverId, splitList(full).bridge);
   const events = buildOwnerBundle(config, serverId, rooms, secretKey, Math.floor(Date.now() / 1000), guildName, guildIcon, filter);
   const published: OwnerBundleEvent[] = [];
   for (const event of events) {

@@ -34,7 +34,7 @@ export async function listContext() {
   const channels = await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId + "/channels");
   const lists = [
     { label: "owner list", author: owner, d: dtag("channels", serverId), quorum: true },
-    { label: "bridge list (owner)", author: owner, d: dtag("channels-bridge", serverId), quorum: false },
+    { label: "bridge list (owner)", author: owner, d: dtag("channels-bridge", serverId), quorum: true },
     { label: "bridge list (bridge key)", author: publicKeyHex(bridgeStateKey(config)), d: dtag("channels-bridge", serverId), quorum: false }
   ];
   return { config, owner, serverId, access, channels, hidden: hiddenSet(access, channels), lists };

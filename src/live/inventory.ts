@@ -1,11 +1,8 @@
 import { discordRequestWithToken } from "../discord-rest.js";
-import { SimplePool } from "nostr-tools";
-import { useWebSocketImplementation } from "nostr-tools/pool";
 import type { Config } from "../config.js";
 import { discordViewAccess } from "./carry-access.js";
-import { ownerHex } from "../identity.js";
+import { readListedState, type ListedState } from "./bridge-list.js";
 import { mapDiscordChannelToRoom, mapZellousChannelToRoom, type DiscordChannelLike, type ZellousChannelLike } from "../mappers.js";
-import { channelStateFilter, parseChannelState } from "../nostr.js";
 import type { RoomRecord } from "../types.js";
 
 export interface InventoryComparison {
@@ -50,24 +47,21 @@ export async function discordInventory(config: Config): Promise<RoomRecord[]> {
   return channels.map((channel) => mapDiscordChannelToRoom(channel, config.zellousServerId, config.discordGuildId));
 }
 
+function listedRooms(config: Config, serverId: string, state: ListedState): RoomRecord[] {
+  if (!state.ownerEvent) return [];
+  const categories = state.categories.map((category) => ({ ...category, type: "category" }));
+  return [...categories, ...state.channels].map((channel) => mapZellousChannelToRoom(channel as unknown as ZellousChannelLike, serverId, config.discordGuildId));
+}
+
 export async function nostrInventory(config: Config, serverId: string): Promise<RoomRecord[]> {
-  const ownerPubkey = ownerHex(config);
-  useWebSocketImplementation(globalThis.WebSocket);
-  const pool = new SimplePool({ enableReconnect: true });
-  try {
-    const event = await pool.get(config.nostrRelays, channelStateFilter(serverId, ownerPubkey), { maxWait: 8000 });
-    if (!event) return [];
-    const state = parseChannelState(String(event.content));
-    const categories = state.categories.map((category) => ({ ...(category as Record<string, unknown>), type: "category" }));
-    return [...categories, ...state.channels].map((channel) => mapZellousChannelToRoom(channel as ZellousChannelLike, serverId, config.discordGuildId));
-  } finally {
-    pool.destroy();
-  }
+  return listedRooms(config, serverId, await readListedState(config, serverId));
 }
 
 export async function liveInventory(config: Config, serverId: string): Promise<InventoryComparison> {
   const view = await discordViewAccess(config);
   const discordRooms = (await discordInventory(config)).filter((room) => !room.discordId || view.get(room.discordId) === true);
-  const zellousRooms = await nostrInventory(config, serverId);
-  return compareInventories(discordRooms, zellousRooms);
+  const state = await readListedState(config, serverId);
+  const topicless = new Set([...state.bridgedIds].map((id) => id.replace(/^room-/, "")));
+  const comparable = discordRooms.map((room) => topicless.has(String(room.discordId)) ? { ...room, topic: null } : room);
+  return compareInventories(comparable, listedRooms(config, serverId, state));
 }
