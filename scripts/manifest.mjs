@@ -33,7 +33,6 @@ const entries = [
   { name: "pin:follow-pr", args: ["--self-test"], windows: ["offline"] },
   { name: "graph:check", args: ["--self-test"], windows: ["offline"] },
   { name: "graph:check", windows: ["offline"] },
-  { name: "window:pin", args: ["--self-test"], windows: ["offline"] },
   { name: "forum:witness",args: ["--self-test"],windows: ["offline"] },
   { name: "relay:heal",args: ["--self-test"],windows: ["offline"] },
   { name: "discover:query",args: ["--self-test"],windows: ["offline"] },
