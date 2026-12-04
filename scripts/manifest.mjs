@@ -102,6 +102,7 @@ const entries = [
   { name: "live:alignment",windows: ["b"],live: true },
   { name: "hidden-list:witness",windows: ["b"],live: true },
   { name: "source:truth",windows: ["b"],live: true,browserEvidence: true },
+  { name: "voice:rail-witness",windows: ["b"],live: true },
   { name: "source:red-check",windows: ["b"],live: true },
   { name: "presence:red-check",windows: ["b"],live: true },
   { name: "snapshot:reconcile",windows: ["b"],live: true },
