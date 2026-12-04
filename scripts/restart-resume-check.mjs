@@ -30,6 +30,7 @@ export function resumeFrom(samples, killMs, field = "audible") {
 export function judgeSession(session) {
   assert.ok(session.before > 0, "the bridge presence before the restart named no session start");
   assert.ok(session.after > session.before, "the restarted bridge did not name a later session start");
+  assert.ok(session.announced.some(function(item) { return item.startsWith("join:"); }), "the restarted bridge join announcement reached no relay");
 }
 
 export function gapResume(samples, killMs, field = "packets") {
@@ -66,16 +67,18 @@ function selfTest() {
   assert.throws(function() { judgeResume({ heardBeforeKill: true, resumeMs: 20000 }, 15000); }, /limit/);
   assert.throws(function() { judgeResume({ heardBeforeKill: false, resumeMs: 100 }, 15000); }, /never heard/);
   judgeResume({ heardBeforeKill: true, resumeMs: 4000 }, 15000);
-  judgeSession({ before: 1, after: 2 });
-  assert.throws(function() { judgeSession({ before: 0, after: 2 }); });
-  assert.throws(function() { judgeSession({ before: 2, after: 2 }); });
-  console.log("RESTART_RESUME_SELF_TEST_PASS cases=9");
+  const joined = ["join:made+1:seen+2"];
+  judgeSession({ before: 1, after: 2, announced: joined });
+  assert.throws(function() { judgeSession({ before: 0, after: 2, announced: joined }); });
+  assert.throws(function() { judgeSession({ before: 2, after: 2, announced: joined }); });
+  assert.throws(function() { judgeSession({ before: 1, after: 2, announced: ["hub:made+1:seen+2"] }); });
+  console.log("RESTART_RESUME_SELF_TEST_PASS cases=10");
 }
 
 async function child(role, channel, dir, lifeMs) {
   const base = loadConfigFromEnvFile();
   mkdirSync(dir, { recursive: true });
-  const config = { ...base, bridgeStateDir: dir, voiceStableHub: role === "H", voiceKeepalive: false, voiceDiag: false, voiceBridgeOffererPrefix: role === "H" ? base.voiceBridgeOffererPrefix : "" };
+  const config = { ...base, bridgeStateDir: dir, voiceStableHub: role === "H", voiceKeepalive: false, voiceDiag: process.env.RESUME_DIAG === "1", voiceBridgeOffererPrefix: role === "H" ? base.voiceBridgeOffererPrefix : "" };
   const serverId = resolveServerId(config, ownerHex(base));
   const meter = new EnergyMeter(toneHz);
   const decoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
@@ -137,7 +140,7 @@ async function runOnce(mode, clientCount) {
   const observer = new SimplePool();
   const watching = observer.subscribeMany(base.nostrRelays, { kinds: [30078], "#d": ["zellous-voice:" + zellousVoiceRoomId(resolveServerId(base, ownerHex(base)), channel)] }, { onevent: function(event) {
     if (!verifyEvent(event)) return;
-    try { const data = JSON.parse(event.content); presence.push({ pubkey: event.pubkey, since: Number(data.since) || 0, seen: Date.now() }); } catch { return; }
+    try { const data = JSON.parse(event.content); presence.push({ pubkey: event.pubkey, since: Number(data.since) || 0, action: String(data.action), made: Number(data.ts) || 0, seen: Date.now() }); } catch { return; }
   } });
   const hubOne = launch("H", channel, hubDir, 100000, function(line) { if (line.startsWith("HRC_READY ")) hubPubkey = JSON.parse(line.slice(10)).pubkey; });
   const waitStart = Date.now();
@@ -171,7 +174,8 @@ async function runOnce(mode, clientCount) {
   observer.destroy();
   const fromHub = presence.filter(function(item) { return item.pubkey === hubPubkey; });
   const starts = function(items) { return Math.max(0, ...items.map(function(item) { return item.since; })); };
-  const session = { before: starts(fromHub.filter(function(item) { return item.seen < killMs; })), after: starts(fromHub.filter(function(item) { return item.seen >= killMs; })) };
+  const announced = fromHub.filter(function(item) { return item.seen >= killMs; }).slice(0, 8).map(function(item) { return item.action + ":made+" + String(item.made - killMs) + ":seen+" + String(item.seen - killMs); });
+  const session = { announced, before: starts(fromHub.filter(function(item) { return item.seen < killMs; })), after: starts(fromHub.filter(function(item) { return item.seen >= killMs; })) };
   const times = perClient.map(function(client) { return client.resumeMs; });
   return { mode, hubPubkey: hubPubkey?.slice(0, 8), heardBeforeKill, hubTwoReadyMs, resumeMs: times.some(function(time) { return time === null; }) ? null : Math.max(...times), session, perClient };
 }
