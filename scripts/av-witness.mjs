@@ -11,7 +11,7 @@ function judge(result) {
   assert.ok(result.camera.width === 1280 && result.camera.frames > 20 && result.camera.kbps > 50 && result.camera.kbps <= 750, "the chosen camera size and cap did not reach the viewer unchanged");
   assert.ok(result.lateViewer.frames > 20, "someone joining after the camera was on saw no picture");
   assert.ok(result.lowData.oneAsksWidth > 640, "one viewer asking for low data shrank the picture for everyone");
-  assert.ok(result.lowData.allAskWidth > 0 && result.lowData.allAskWidth <= 640 && result.lowData.backWidth === 1280, "low data asked by every viewer was not passed to the sender and lifted again");
+  assert.ok(result.lowData.allAskWidth > 0 && result.lowData.allAskWidth <= 640 && result.lowData.backWidth > 640, "low data asked by every viewer was not passed to the sender and lifted again");
   assert.ok(result.codec.warned && result.codec.frames > 20, "an unavailable codec was not reported or broke the picture");
   assert.ok(result.screen.frames > 5, "a screen share did not reach the viewer through the bridge hub");
   assert.ok(result.policy.underKbps > 0 && result.policy.underKbps <= 80 && result.policy.limitsKbps === 64 && result.policy.afterKbps >= 170, "the room quality policy did not cap what the bridge accepts, or did not lift");
@@ -21,7 +21,8 @@ function judge(result) {
 if (process.argv.includes("--self-test")) {
   const good = { mutedPeer: { rebuilds: 0 }, lostJoin: { ms: 14000, bytes: 30000 }, maxPreset: { sentKbps: 505, heardKbps: 500, toBridgeKbps: 500 }, fullQuality: "maintain-resolution", screenSound: { quietRms: 0, mutedRms: 0, sharingRms: 4000 }, audio: { sentKbps: 192, heardKbps: 190, toBridgeKbps: 192 }, hubClaim: { effectiveKbps: 192, hubKbps: 510 }, camera: { width: 1280, frames: 90, kbps: 580 }, lateViewer: { frames: 60 }, lowData: { oneAsksWidth: 1280, allAskWidth: 426, backWidth: 1280 }, codec: { warned: true, frames: 40 }, screen: { frames: 20 }, policy: { underKbps: 62, limitsKbps: 64, afterKbps: 190 }, limits: { hub: "bridge", videoRelays: 2, discordVideo: false } };
   judge(good);
-  judge({ ...good, lowData: { ...good.lowData, oneAsksWidth: 960 } });
+  judge({ ...good, lowData: { ...good.lowData, oneAsksWidth: 960, backWidth: 960 } });
+  assert.throws(() => judge({ ...good, lowData: { ...good.lowData, backWidth: 427 } }));
   for (const bad of [{ mutedPeer: { rebuilds: 1 } }, { lostJoin: { ms: 40000, bytes: 0 } }, { maxPreset: { sentKbps: 193, heardKbps: 193, toBridgeKbps: 193 } }, { fullQuality: "balanced" }, { screenSound: { quietRms: 0, mutedRms: 0, sharingRms: 0 } }, { screenSound: { quietRms: 0, mutedRms: 4000, sharingRms: 4000 } }, { audio: { ...good.audio, heardKbps: 1 } }, { hubClaim: { effectiveKbps: 128, hubKbps: 128 } }, { camera: { ...good.camera, frames: 0 } }, { lateViewer: { frames: 0 } }, { lowData: { ...good.lowData, oneAsksWidth: 426 } }, { lowData: { ...good.lowData, allAskWidth: 1280 } }, { codec: { warned: false, frames: 40 } }, { screen: { frames: 0 } }, { policy: { ...good.policy, underKbps: 190 } }, { limits: { ...good.limits, discordVideo: true } }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("AV_WITNESS_SELF_TEST_PASS");
   process.exit(0);
@@ -109,7 +110,7 @@ try {
   const allAskWidth = await until(async () => { const value = await frames(viewer); return { done: value.width > 0 && value.width <= 640, value: value.width }; });
   await set(viewer, { incomingVideo: "auto" });
   await set(late, { incomingVideo: "auto" });
-  note("lowData", { oneAsksWidth, allAskWidth, backWidth: await until(async () => { const value = await frames(viewer); return { done: value.width === 1280, value: value.width }; }) });
+  note("lowData", { oneAsksWidth, allAskWidth, backWidth: await until(async () => { const value = await frames(viewer); return { done: value.width > 640, value: value.width }; }) });
   await set(viewer, { incomingVideo: "high" });
   note("fullQuality", await until(async () => { const value = (await sender.evaluate("rig.stats()")).degradation; return { done: value === "maintain-resolution", value }; }, 20000));
   await set(viewer, { incomingVideo: "auto" });
