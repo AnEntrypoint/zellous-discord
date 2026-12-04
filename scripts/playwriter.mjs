@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { browserCause } from "./lib/browser-cause.mjs";
+import { recordRun } from "./lib/live-page.mjs";
 import { APP_READY, bodyBudgetMs, browserBlocks, guardMs, until } from "./lib/wait.mjs";
 
 const gmServer = process.env.GM_MCP_SERVER || "/config/.gm-tools/gm-mcp-server.mjs";
-const browserCwd = process.env.GM_BROWSER_CWD || "/config/workspace/hyperagent";
+const repository = fileURLToPath(new URL("..", import.meta.url));
+const browserCwd = process.env.GM_BROWSER_CWD || repository.replace(/\/$/, "");
 const nl = String.fromCharCode(10);
 const replyCap = 2000000;
 const APP_URL = "https://anentrypoint.github.io/zellous/nostr-chat/";
@@ -33,7 +38,7 @@ function browserCode(bodies, warm, owners) {
     "let result;",
     "const parts = [];",
     "try {",
-    warm.map(function(item, index) { return "const warm" + String(index) + " = await gm.browser({raw_body:" + JSON.stringify(item.raw) + ",timeout_seconds:" + String(Math.ceil(item.budget / 1000) + 30) + "});" + nl + "if (!warm" + String(index) + ".ok) throw new Error('browser warmup failed: ' + String(warm" + String(index) + ".error));"; }).join(nl),
+    warm.map(function(item, index) { return "const warm" + String(index) + " = await gm.browser({raw_body:" + JSON.stringify(item.raw) + ",full_response:true,timeout_seconds:" + String(Math.ceil(item.budget / 1000) + 30) + "});" + nl + "if (!warm" + String(index) + ".ok) throw new Error('browser warmup failed: ' + String(warm" + String(index) + ".error) + ' console=' + JSON.stringify((warm" + String(index) + ".console_events || []).map(function(event) { return String(event.text); }).filter(function(text) { return text.indexOf('[zellous boot]') >= 0; }).slice(0, 3).map(function(text) { return text.slice(0, 200); })));"; }).join(nl),
     calls.join(nl),
     "const isWait = function(page) { return String(page.value).startsWith('{\"zdbWait'); };",
     "const evals = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval' && !isWait(page); }).map(function(page) { return page.value; }); };",
@@ -99,12 +104,29 @@ async function dispatch(code, budget) {
   }
 }
 
+async function attempt(code, budget) {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      const parsed = await dispatch(code, budget);
+      recordRun("ok", "");
+      return parsed;
+    } catch (error) {
+      const found = browserCause(error.message);
+      console.log("BROWSER_CAUSE " + found.cause);
+      if (found.retry && tries === 1) { console.log("BROWSER_RETRY once: " + found.cause); continue; }
+      recordRun(found.harness ? "harness" : "page", found.cause + ": " + String(error.message).slice(0, 300));
+      throw error;
+    }
+  }
+}
+
 export async function playwriter(...bodies) {
   const started = Date.now();
   const warm = browserBlocks(warmBody()).map(budgeted);
   const blocks = bodies.flatMap(function(body, index) { return browserBlocks(body).map(function(block) { return { owner: index, ...budgeted(block) }; }); });
   const budget = warm.concat(blocks).reduce(function(sum, item) { return sum + item.budget; }, 0);
-  const parsed = await dispatch(browserCode(blocks, warm, blocks.map(function(item) { return item.owner; })), budget);
+  const code = browserCode(blocks, warm, blocks.map(function(item) { return item.owner; }));
+  const parsed = await attempt(code, budget);
   console.log("BROWSER_RUN took " + String(Date.now() - started) + "ms of " + String(budget) + "ms budget");
   for (const wait of parsed.waits ?? []) console.log("BROWSER_WAIT " + wait);
   assert.equal(parsed.ok, true, "playwriter browser step failed");

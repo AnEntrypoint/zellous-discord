@@ -3,6 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratchRoot } from "./lib/env.mjs";
 import { readLivePin, runStartPin } from "./lib/live-pin.mjs";
+import { judgeWitness } from "./lib/live-page.mjs";
 import { windowEntries } from "./manifest.mjs";
 
 const evidencePath = join(scratchRoot(), "zellous-discord", "discover-evidence.txt");
@@ -33,6 +34,14 @@ if (part !== "offline") {
     console.log("LIVE_PIN_AT_START unread: " + String(error.message || error));
   }
 }
+const pinned = /LIVE_WIREWEAVE_PIN = "([0-9a-f]{40})"/.exec(readFileSync("src/config.ts", "utf8"))?.[1] ?? "";
+let running = null;
+function judge(failed) {
+  if (!running) return;
+  const said = judgeWitness(running.name, failed, running.since, pinned);
+  if (said) console.log("LIVE_PAGE " + running.name + " " + said);
+  running = null;
+}
 try {
   rmSync(evidencePath, { force: true });
   if (process.env.GATE_TREE) {
@@ -41,11 +50,14 @@ try {
   }
   for (const entry of commands) {
     console.log("WITNESS " + entry.command + " " + entry.commandArgs.join(" "));
+    running = { name: entry.name, since: Date.now() };
     execFileSync(entry.command, entry.commandArgs, { stdio: "inherit", timeout: 1200000 });
     if (entry.browserEvidence) checkEvidence();
+    judge(false);
   }
 } catch (error) {
   code = typeof error.status === "number" ? error.status : 1;
+  judge(true);
   console.error(String(error.message || error));
 }
 if (lockPath) rmSync(lockPath, { force: true });
