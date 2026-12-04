@@ -5,7 +5,7 @@ import { BRIDGE_RELAYS, BRIDGE_RELAY_QUORUM, CLIENT_DEFAULT_RELAYS, DEVELOPMENT_
 import { VOICE_FIELDS } from "../../src/contract.js";
 
 test("Stage 5 uses the live Pages pin and six-relay bridge set", () => {
-  assert.equal(LIVE_WIREWEAVE_PIN, "fec5960ab1d2832a01830ceec5328f04ffb4cb13");
+  assert.equal(LIVE_WIREWEAVE_PIN, "728c18096641d80b95befda68aed76339cae4113");
   assert.equal(DEVELOPMENT_WIREWEAVE_PIN, "4508d66ff4cd3fde31959cc8b998810f367be321");
   assert.deepEqual(CLIENT_DEFAULT_RELAYS, ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com", "wss://relay.nostrcheck.me"]);
   assert.deepEqual(BRIDGE_RELAYS, CLIENT_DEFAULT_RELAYS);
