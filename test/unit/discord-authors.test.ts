@@ -10,7 +10,7 @@ import { BridgeEchoStore } from "../../src/sync/echo.js";
 import { DiscordAuthors } from "../../src/live/discord-authors.js";
 import { MessageLinks } from "../../src/live/links.js";
 import { DiscordAdmission } from "../../src/live/discord-admission.js";
-import { ZellousRules } from "../../src/live/room-rules.js";
+import { removedFromVoice, ZellousRules } from "../../src/live/room-rules.js";
 import { withWork } from "../../src/live/work.js";
 import { StaffDeletions } from "../../src/live/staff-deletions.js";
 import { ZellousWriter } from "../../src/live/zellous-writer.js";
@@ -144,6 +144,8 @@ test("under join screening the Bridge role admits a Discord author before carryi
   const stranger = generateSecretKey();
   assert.equal(r.zellous.refused(said(stranger, "let me in"), channel, "message"), "not-admitted");
   assert.equal(r.zellous.refused(said(stranger, "from before screening", [], clock - 600), channel, "message"), null);
+  assert.ok(removedFromVoice(r.staff.policyStore().decide(server, getPublicKey(stranger), "voice-join").reason), "an unadmitted voice is not carried");
+  assert.ok(!removedFromVoice(r.staff.policyStore().decide(server, server.split(":")[0], "voice-join").reason));
   await r.send(author, "1000000000000000031", "hello");
   const record = r.published.find((event) => event.kind === 30078 && event.pubkey === getPublicKey(bridge));
   assert.ok(record, "the bridge key signed an admission");
