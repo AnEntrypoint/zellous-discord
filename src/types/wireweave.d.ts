@@ -44,6 +44,7 @@ declare module "wireweave" {
     workMissing(state: PolicyStateLike, subject: string, channel: string | null, id: string, atSec: number): boolean;
     automodRule(state: PolicyStateLike, message: { pubkey: string; content: string; at: number; channel?: string | null; recent?: number[] }): string;
     admissionTag(server: string): string;
+    createState(server: string): PolicyStateLike;
   };
   export const createWireweave: (options: Record<string, unknown>) => unknown;
   export const RelayPool: unknown;
