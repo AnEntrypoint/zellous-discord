@@ -15,7 +15,7 @@ export const CLIENT_DEFAULT_RELAYS = [
   "wss://relay.nostr.net",
   "wss://nostr.sathoarder.com",
   "wss://purplerelay.com",
-  "wss://relay.nostrcheck.me"
+  "wss://x.kojira.io"
 ];
 export const BRIDGE_RELAYS = [
   "wss://relay.primal.net",
@@ -23,7 +23,7 @@ export const BRIDGE_RELAYS = [
   "wss://relay.nostr.net",
   "wss://nostr.sathoarder.com",
   "wss://purplerelay.com",
-  "wss://relay.nostrcheck.me"
+  "wss://x.kojira.io"
 ];
 export const BRIDGE_RELAY_QUORUM = 3;
 export const BRIDGE_RELAY_FLOOR = 4;
