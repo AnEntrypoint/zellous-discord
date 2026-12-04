@@ -13,7 +13,7 @@ import { readListedState } from "../dist/live/bridge-list.js";
 import { listedPosition } from "../dist/mappers.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
-import { playwriter } from "./playwriter.mjs";
+import { playwriterReadOnly } from "./playwriter.mjs";
 import { anchorExists, APP_READY, guardMs, until, waitFor } from "./lib/wait.mjs";
 import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
@@ -110,7 +110,7 @@ async function main() {
   const forumNames = discordChannels.filter(function(channel) { return channel.type === 15; }).map(function(channel) { return String(channel.name); }).sort();
   assert.ok(forumNames.length >= 2, "fewer than two public forum channels to open");
   const steps = browserSteps(serverId, scratchDir, forumNames);
-  const browser = await playwriter(steps.first, steps.second, steps.forumA, steps.forumB, steps.third);
+  const browser = await playwriterReadOnly(steps.first, steps.second, steps.forumA, steps.forumB, steps.third);
   const evidence = JSON.parse(browser.secondEvalValues[0]);
   const discoverCard = JSON.parse(browser.evalValuesByBody.at(-1).at(-1));
   const forumOpen = [...browser.evalValuesByBody[2], ...browser.evalValuesByBody[3]].map(function(value) { try { return JSON.parse(value); } catch { return null; } }).filter(function(value) { return value && value.forumProbe; }).map(function(value) { return { name: value.name, type: value.type, opened: value.expectedId !== "" && value.currentId === value.expectedId, headerShowsName: value.headerShowsName, errors: value.errors }; });

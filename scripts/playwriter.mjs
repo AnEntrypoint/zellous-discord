@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browserCause } from "./lib/browser-cause.mjs";
 import { recordRun } from "./lib/live-page.mjs";
@@ -12,6 +12,21 @@ const repository = fileURLToPath(new URL("..", import.meta.url));
 const browserCwd = process.env.GM_BROWSER_CWD || repository.replace(/\/$/, "");
 const nl = String.fromCharCode(10);
 const replyCap = 2000000;
+const browserLog = process.env.GM_BROWSER_LOG || "/config/.gm/browser-identity/github.com_anentrypoint_zellous-discord/.gm/exec-spool/.watcher.log";
+
+function logSize() {
+  try { return statSync(browserLog).size; } catch { return 0; }
+}
+
+function logSince(offset) {
+  const size = logSize();
+  const from = size < offset ? 0 : offset;
+  if (size <= from) return "";
+  const buffer = Buffer.alloc(size - from);
+  const handle = openSync(browserLog, "r");
+  try { readSync(handle, buffer, 0, buffer.length, from); } finally { closeSync(handle); }
+  return buffer.toString("utf8");
+}
 const APP_URL = "https://anentrypoint.github.io/zellous/nostr-chat/";
 
 function warmBody() {
@@ -104,29 +119,41 @@ async function dispatch(code, budget) {
   }
 }
 
-async function attempt(code, budget) {
+async function attempt(code, budget, readOnly) {
   for (let tries = 1; ; tries += 1) {
+    const offset = logSize();
+    const began = new Date().toISOString();
     try {
       const parsed = await dispatch(code, budget);
       recordRun("ok", "");
       return parsed;
     } catch (error) {
-      const found = browserCause(error.message);
+      const added = logSince(offset);
+      const found = browserCause(error.message, added);
       console.log("BROWSER_CAUSE " + found.cause);
-      if (found.retry && tries === 1) { console.log("BROWSER_RETRY once: " + found.cause); continue; }
+      console.log("BROWSER_LIFE dispatched=" + began + " failed=" + new Date().toISOString() + " " + added.split(nl).filter(function(line) { return line.includes("evt: browser-"); }).map(function(line) { return line.replace(/root=\S+ /, ""); }).join(" | "));
+      if ((found.retry || (readOnly && found.retryReadOnly)) && tries === 1) { console.log("BROWSER_RETRY once: " + found.cause); continue; }
       recordRun(found.harness ? "harness" : "page", found.cause + ": " + String(error.message).slice(0, 300));
       throw error;
     }
   }
 }
 
-export async function playwriter(...bodies) {
+export function playwriter(...bodies) {
+  return witnessRun(false, bodies);
+}
+
+export function playwriterReadOnly(...bodies) {
+  return witnessRun(true, bodies);
+}
+
+async function witnessRun(readOnly, bodies) {
   const started = Date.now();
   const warm = browserBlocks(warmBody()).map(budgeted);
   const blocks = bodies.flatMap(function(body, index) { return browserBlocks(body).map(function(block) { return { owner: index, ...budgeted(block) }; }); });
   const budget = warm.concat(blocks).reduce(function(sum, item) { return sum + item.budget; }, 0);
   const code = browserCode(blocks, warm, blocks.map(function(item) { return item.owner; }));
-  const parsed = await attempt(code, budget);
+  const parsed = await attempt(code, budget, readOnly);
   console.log("BROWSER_RUN took " + String(Date.now() - started) + "ms of " + String(budget) + "ms budget");
   for (const wait of parsed.waits ?? []) console.log("BROWSER_WAIT " + wait);
   assert.equal(parsed.ok, true, "playwriter browser step failed");

@@ -5,10 +5,19 @@ const RELOADED = /Inspected target navigated or closed|Execution context was des
 const GONE = /error=fetch failed|Connection refused \(os error 111\)|gm MCP server exited|gm MCP \S+ gave no answer/;
 const BOOT_ERROR = /\[zellous boot\] (?!Took longer than)/;
 
-export function browserCause(message) {
+const REAPED = /evt: browser-reaped root=\S*zellous-discord pid=(\d+) runner_pid=(\d+) reason=untracked-idle age_s=(\d+)/;
+
+export function reapedByGuard(added) {
+  const found = REAPED.exec(String(added));
+  return found ? { pid: Number(found[1]), by: Number(found[2]), ageSeconds: Number(found[3]) } : null;
+}
+
+export function browserCause(message, added = "") {
   const text = String(message);
   if (BOOT_ERROR.test(text)) return { cause: "the live page threw while booting", harness: false, retry: false };
   if (text.includes("browser warmup failed") && RELOADED.test(text)) return { cause: "the page reloaded itself during warmup, which zellous boot.js does once when boot takes over 25 s", harness: true, retry: true };
+  const reaped = GONE.test(text) ? reapedByGuard(added) : null;
+  if (reaped) return { cause: "the host browser guard (pid " + String(reaped.by) + ") reaped browser pid " + String(reaped.pid) + " at age " + String(reaped.ageSeconds) + " s as untracked-idle while this run was using it", harness: true, retry: false, retryReadOnly: true };
   if (GONE.test(text)) return { cause: "the browser or its driver went away mid-run", harness: true, retry: false };
   return { cause: "the witness failed against the live page", harness: false, retry: false };
 }
@@ -24,7 +33,15 @@ function selfTest() {
   assert.ok(!threw.retry && !threw.harness, "a page that threw is a page failure, never retried");
   assert.ok(browserCause("browser warmup failed: Inspected target navigated or closed console=[\"[zellous boot] Took longer than 25s\"]").retry);
   assert.ok(!browserCause("browser steps 3 failed: error=evaluation threw: Error: wait not met").harness);
-  console.log("BROWSER_CAUSE_SELF_TEST_PASS cases=6");
+  const line = "evt: browser-reaped root=/config/.gm/browser-identity/github.com_anentrypoint_zellous-discord pid=1863554 runner_pid=3602757 reason=untracked-idle age_s=313";
+  const lost = "browser steps 17 failed: exit_code=1 error=fetch failed detail={}";
+  const reaped = browserCause(lost, line);
+  assert.ok(reaped.retryReadOnly && !reaped.retry && /pid 3602757/.test(reaped.cause) && /pid 1863554 at age 313 s/.test(reaped.cause));
+  assert.ok(!browserCause(lost, line.replace("zellous-discord", "zellous")).retryReadOnly, "another project's reaped browser is not this run's");
+  assert.ok(!browserCause(lost, line.replace("untracked-idle", "reset")).retryReadOnly);
+  assert.ok(!browserCause(lost, "evt: browser-closed root=x pid=1").retryReadOnly);
+  assert.ok(!browserCause("browser steps 3 failed: error=evaluation threw: Error: wait not met", line).retryReadOnly, "a failed check is not retried because a browser was reaped");
+  console.log("BROWSER_CAUSE_SELF_TEST_PASS cases=11");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) selfTest();
