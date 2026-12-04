@@ -80,6 +80,7 @@ export const QUIET = new Set([
   "src/feedback.js",
   "src/files.js",
   "src/ice.js",
+  "src/image-metadata.js",
   "src/invites.js",
   "src/lane-analyser.js",
   "src/lane-host.js",
