@@ -35,5 +35,7 @@ test("a voice room that shuts the voice key out and a banned state key are named
 
 test("an assignment not signed by the owner is not counted", () => {
   const forged = finalizeEvent({ kind: 30078, created_at: now / 1000 - 10, tags: [["d", dtag("member", serverId, statePubkey)], ["s", serverId]], content: JSON.stringify({ roles: ["bridge"] }) }, generateSecretKey());
+  const impersonated = JSON.parse(JSON.stringify({ ...forged, pubkey: getPublicKey(owner) }));
   assert.equal(planBridgeRole({ ...input, events: [forged] }).signerNow, "owner");
+  assert.equal(planBridgeRole({ ...input, events: [impersonated] }).signerNow, "owner");
 });
