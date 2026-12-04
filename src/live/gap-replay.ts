@@ -22,6 +22,7 @@ export interface GapPorts<T extends GapMessage> {
   bridged(messageId: string): GapReaction[];
   edit(message: T): Promise<void>;
   remove(place: string, messageId: string): Promise<void>;
+  defer?(place: string, messageId: string): void;
   react(place: string, message: T, reaction: GapReaction, removed: boolean): Promise<void>;
   failed(place: string, message: string): void;
 }
@@ -61,7 +62,7 @@ export async function replayGap<T extends GapMessage>(stoppedAt: number, ports: 
         for (const item of changes.removed) { await ports.react(place, message, item, true); result.reactions += 1; }
       }
       for (const id of deleteCandidates(ports.mirrored(place), recent.map((message) => message.id), recent.length < GAP_FETCH)) {
-        if (result.deletes >= GAP_MAX_DELETES) break;
+        if (result.deletes >= GAP_MAX_DELETES) { ports.defer?.(place, id); continue; }
         if (!await ports.gone(place, id)) continue;
         await ports.remove(place, id);
         result.deletes += 1;

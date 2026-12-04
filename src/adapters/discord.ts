@@ -17,6 +17,7 @@ import { DIRECT_HINT, DirectHints, isDirect } from "../live/direct.js";
 import { isPublicThread, isThreadChannel, mirrorScope, threadContent, type ThreadScope, type ThreadShape } from "../live/threads.js";
 import { failureText, NoticeLimit } from "../live/failure.js";
 import { GAP_FETCH, replayGap, type GapPorts, type GapReaction } from "../live/gap-replay.js";
+import { DeletionBacklog } from "../live/gap-backlog.js";
 import { CATCHUP_MAX_MS, CATCHUP_OVERLAP_MS, DowntimeCatchUp } from "../live/catchup.js";
 import type { DiscordTypist } from "../live/typing.js";
 import { hintFromGatewayMessage, profileFromParts, ProfileResolver, type DiscordMemberBody, type DiscordProfile, type ProfileHint } from "../live/profile.js";
@@ -114,6 +115,7 @@ export class DiscordAdapter implements BridgeAdapter {
   private catchUp: DowntimeCatchUp | null = null;
   private readonly directHints = new DirectHints();
   private replayed = 0;
+  private readonly missedDeletes = new DeletionBacklog();
   private readonly failureLimit = new NoticeLimit();
   private readonly failed = new Map<string, { channelId: string; noticeId: string }>();
   private aliveTimer: NodeJS.Timeout | null = null;
@@ -356,6 +358,7 @@ export class DiscordAdapter implements BridgeAdapter {
       if (this.watchdog) { clearInterval(this.watchdog); this.watchdog = null; }
       this.handler = null;
       if (this.aliveTimer) { clearInterval(this.aliveTimer); this.aliveTimer = null; }
+      this.missedDeletes.close();
       await this.client?.destroy();
       this.client = null;
     };
@@ -451,6 +454,7 @@ export class DiscordAdapter implements BridgeAdapter {
   }
 
   async close(): Promise<void> {
+    this.missedDeletes.close();
     if (this.watchdog) { clearInterval(this.watchdog); this.watchdog = null; }
     this.handler = null;
     this.client?.destroy();
@@ -684,7 +688,8 @@ export class DiscordAdapter implements BridgeAdapter {
     }).then(async (count) => {
       if (stopped === null) return;
       this.logger.info("missed discord messages checked", { recovered: count, downSeconds: Math.round((Date.now() - stopped) / 1000) });
-      const changes = await replayGap(Math.max(stopped - CATCHUP_OVERLAP_MS, Date.now() - CATCHUP_MAX_MS), this.gapPorts(client, places, publish));
+      const ports = this.gapPorts(client, places, publish);
+      const changes = await replayGap(Math.max(stopped - CATCHUP_OVERLAP_MS, Date.now() - CATCHUP_MAX_MS), { ...ports, defer: (place, id) => { this.missedDeletes.add(ports, place, id); } });
       this.replayed += changes.edits + changes.deletes + changes.reactions;
       this.logger.info("missed discord changes checked", { ...changes });
     })
@@ -692,8 +697,12 @@ export class DiscordAdapter implements BridgeAdapter {
       .finally(settle);
   }
 
+  deletionBacklog(): { left: number; removed: number; abandoned: number } {
+    return { left: this.missedDeletes.left(), removed: this.missedDeletes.removed, abandoned: this.missedDeletes.abandoned };
+  }
+
   samples(): Array<{ name: string; value: number; kind: "counter" | "gauge" }> {
-    return [{ name: "bridge.missed_messages_recovered", value: this.catchUp?.recovered ?? 0, kind: "counter" }, { name: "bridge.missed_changes_replayed", value: this.replayed, kind: "counter" }, { name: "bridge.direct_hints", value: this.directHints.sent, kind: "counter" }];
+    return [{ name: "bridge.missed_deletions_left", value: this.missedDeletes.left(), kind: "gauge" }, { name: "bridge.missed_deletions_abandoned", value: this.missedDeletes.abandoned, kind: "counter" }, { name: "bridge.missed_messages_recovered", value: this.catchUp?.recovered ?? 0, kind: "counter" }, { name: "bridge.missed_changes_replayed", value: this.replayed, kind: "counter" }, { name: "bridge.direct_hints", value: this.directHints.sent, kind: "counter" }];
   }
 
   private async answerDirect(message: GatewayMessageLike): Promise<void> {
