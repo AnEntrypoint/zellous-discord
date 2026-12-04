@@ -3,7 +3,7 @@ import type { MetricSample } from "../observability.js";
 
 const PER_AUTHOR = 100;
 const AUTHORS = 5000;
-export const RULES_FIRST_READ_WAIT_MS = 8000;
+export const RULES_FIRST_READ_WAIT_MS = 20000;
 
 export interface Said {
   id: string;
