@@ -10,6 +10,8 @@ test("a first policy read that fails is retried at once instead of after the pro
   assert.ok(reads.hasRead(), "read after " + String(asked) + " asks");
   assert.equal(reads.failedReads, 2);
   assert.equal(asked, 3, "once read, the probe interval takes over again");
+  assert.deepEqual(reads.report().answeredBeforeFirstRead, [0, 0]);
+  assert.ok((reads.report().firstReadAfterMs ?? 0) >= 80);
   reads.close();
 });
 
