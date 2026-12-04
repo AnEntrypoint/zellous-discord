@@ -655,19 +655,17 @@ Bridge role switch (built 2026-12-03, wireweave e6e488f). The bridge has two pub
 
 | Signed by the role key once assigned | Still signed by the owner key |
 |---|---|
-| voice limits, Discord guest rosters, speaking marks | Discover listing, the owner channel list (it still carries the mirrored channels), the cleanup, reconcile and marker tools, presence status and failure reactions |
+| voice limits, Discord guest rosters, speaking marks, the mirrored channel list | Discover listing, the owner channel list, the cleanup, reconcile and marker tools, presence status and failure reactions, a deletion of a Zellous message made by a Discord moderator |
 
-Before join screening is ever turned on: admit the voice bridge key, or the bridge is refused voice-join in every room and Zellous people hear nobody from Discord. Either give the voice npub the Bridge role (step 5 below; a key with a role counts as admitted) or admit it in the client. /health bridgeRole.voice.screening reads off, admitted or voice-key-not-admitted; the last one is the degraded feature bridge-voice-not-admitted (metric zdb_bridge_role_voice_unadmitted) and raises bridge_role_blocked after five minutes.
+Before join screening is ever turned on: admit the voice bridge key, or the bridge is refused voice-join in every room and Zellous people hear nobody from Discord. Either give the voice npub the Bridge role (step 2 below; a key with a role counts as admitted) or admit it in the client. /health bridgeRole.voice.screening reads off, admitted or voice-key-not-admitted; the last one is the degraded feature bridge-voice-not-admitted (metric zdb_bridge_role_voice_unadmitted) and raises bridge_role_blocked after five minutes.
 
 Owner steps:
 
-1. Read the two keys: `curl -s http://127.0.0.1:8789/health | jq '.bridgeRole | {state: .statePublishing.npub, voice: .voice.npub}'`.
-2. In the Zellous app (https://anentrypoint.github.io/zellous/nostr-chat/) signed in as the server owner, open the bridged server so it is the current one.
-3. Right-click (long-press on a phone) the server icon in the left rail and choose "Bridge keys".
-4. Paste the state publishing npub and press "Give the Bridge role". This is the key that changes who signs.
-5. Optionally do the same with the voice npub. The Bridge role replaces that key's everyone permissions with the bridge ones: it keeps joining and speaking even if everyone loses them, and loses the rest, which the bridge does not use. Channel overrides can only take from it.
-6. Check within a minute: `curl -s http://127.0.0.1:8789/health | jq '.bridgeRole | {signingWith, state: .statePublishing.standing, voice: .voice.standing, refusedRooms: .voice.refusedRooms}'` shows signingWith "role". No restart is needed.
-7. Undo: "Bridge keys", "Remove" beside the key. The bridge falls back to the owner key at once while that key is on the host.
+1. On the bridge host run `npm run bridge-role:plan`. It reads the relays, signs and publishes nothing, and prints both npubs, which key signs now and after, what each key gains and loses, what is refused now and would be refused after, and the screening state (`--json` for the raw plan).
+2. In Zellous as the server owner, right-click (long-press) the server icon, choose "Bridge keys", paste the state publishing npub and press "Give the Bridge role". The voice npub is optional.
+3. Run `npm run bridge-role:plan` again: it ends with "Nothing to do: the role key already signs". No restart is needed.
+
+Undo: "Bridge keys", "Remove" beside the key; the bridge falls back to the owner key at once while that key is on the host. The Bridge role replaces any other role the key holds and its everyone permissions with the bridge ones; channel overrides can only take from it.
 
 A refused key (banned, or given the role by anyone but the owner, which clients ignore) is the degraded feature bridge-role-refused; a voice room whose overrides shut the voice key out is bridge-voice-refused; no usable signer at all is bridge-state-unsigned (guests.state waiting-for-bridge-role). Any of these for five minutes raises the alert bridge_role_blocked. Metrics: zdb_bridge_role_signing, zdb_bridge_role_blocked, zdb_bridge_role_refused, zdb_bridge_role_voice_refused_rooms, zdb_bridge_role_signer_switches_total. Witness: `npm run bridge-role:witness` (throwaway server, isolated relay, the pinned client library in a headless browser).
 
