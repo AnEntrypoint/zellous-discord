@@ -51,6 +51,10 @@ export class AuthorHistory {
   }
 }
 
+export function removedFromVoice(reason: string): boolean {
+  return reason === "kicked" || reason === "not-admitted";
+}
+
 export type ZellousRoute = "message" | "reaction" | "typing" | "forum-post" | "forum-reply";
 
 const PERMISSION: Record<ZellousRoute, string> = { message: "send", reaction: "react", typing: "send", "forum-post": "thread", "forum-reply": "send" };
