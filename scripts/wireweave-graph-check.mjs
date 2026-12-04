@@ -60,8 +60,8 @@ function selfTest() {
   assert.equal(missed([{ specifier: "./deep.js", parent: url("src/used.js"), url: url("src/deep.js") }], base.graph, new Set()).length, 0);
   assert.equal(missed([{ specifier: "./other.js", parent: url("src/used.js"), url: url("src/other.js") }], base.graph, new Set()).length, 1);
   assert.equal(missed([{ specifier: "wireweave/hidden", parent: "file:///r/dist/a.js", url: url("src/hidden.js") }], base.graph, new Set(["wireweave"])).length, 1);
-  const loadedAs = (name) => unlisted([{ url: "file:///r/node_modules/wireweave/" + name }], new Set(["src/reports.js"]));
-  assert.deepEqual([loadedAs("src/voice.js"), loadedAs("src/dm.js"), loadedAs("src/profile.js"), loadedAs("src/reports.js"), loadedAs("src/brand-new.js")], [[], [], [], ["src/reports.js"], ["src/brand-new.js"]]);
+  const loadedAs = (name) => unlisted([{ url: "file:///r/node_modules/wireweave/" + name }], new Set(["src/terminal-filter.js"]));
+  assert.deepEqual([loadedAs("src/voice.js"), loadedAs("src/dm.js"), loadedAs("src/profile.js"), loadedAs("src/terminal-filter.js"), loadedAs("src/brand-new.js")], [[], [], [], ["src/terminal-filter.js"], ["src/brand-new.js"]]);
   assert.deepEqual(unclassified(new Set(["src/voice.js", "src/dm.js", "src/brand-new.js"])), ["src/brand-new.js"]);
   assert.throws(() => bridgeImports(new Map([["src/a.ts", "const p = \"node_modules/wireweave/src/x.js\";"]])), /by path/);
   const followed = bridgeImports(new Map([["src/b.ts", "const l = await import(new URL(\"./other.js\", import.meta.resolve(\"wireweave\")).href);"]]));
