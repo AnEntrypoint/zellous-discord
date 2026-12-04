@@ -26,6 +26,7 @@ import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap, editTarget } from ".
 import { InboundLanes } from "../live/lanes.js";
 import { mentionTagsOf } from "../live/mentions.js";
 import { MessageLinks } from "../live/links.js";
+import { AuthorBudget } from "../live/author-budget.js";
 import type { ForumCopies } from "../forum/bridge.js";
 import { excerpt, imetaAttachments } from "../live/render.js";
 import { ZellousWriter } from "../live/zellous-writer.js";
@@ -60,9 +61,11 @@ export class NostrAdapter implements BridgeAdapter {
   private readonly watchedRelays: DedicatedNamePool;
   private readonly secondLookup: SecondLookup;
   private readonly startedAt = Date.now();
+  private readonly zellousBudget: AuthorBudget;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     if (process.env.ZDBRIDGE_PROBE !== "1") relayBlocks.persistTo(join(config.bridgeStateDir, "relay-blocks.json"), config.nostrRelays);
+    this.zellousBudget = new AuthorBudget(config.zellousBudget);
     this.ww = createNodeWireweave(config);
     this.nameRelays = createNameRelays(config.nostrRelays);
     this.watchedRelays = watchAuthors(this.nameRelays, (pubkey) => { if (pubkey !== this.publicKey && pubkey !== voiceBridgePubkey(this.config)) { this.names.prefetch(pubkey); this.textModeration.watch(pubkey); } });
@@ -227,6 +230,22 @@ export class NostrAdapter implements BridgeAdapter {
 
   forumCopies(): ForumCopies {
     return { record: (discordId, zellousId, userId, threadId) => { this.writer.copied({ discordId, zellousId, userId, place: threadId, at: Date.now() }); }, removed: (discordId, threadId) => this.writer.isRemoved(discordId, threadId) };
+  }
+
+  budgetSamples(): ReturnType<AuthorBudget["samples"]> {
+    return this.zellousBudget.samples();
+  }
+
+  private withinBudget(raw: { created_at?: unknown; pubkey?: unknown }, eventId: string, discordId: string, operation: string): boolean {
+    if (Number(raw.created_at ?? 0) * 1000 < this.startedAt - 60000) return true;
+    const author = String(raw.pubkey ?? "");
+    const verdict = this.zellousBudget.take(author, eventId);
+    if (verdict === "carried") return true;
+    if (this.zellousBudget.tell(author)) {
+      this.logger.warn("zellous message over its publish budget, not carried to discord", { author: author.slice(0, 8), verdict, channelId: discordId });
+      this.writer.markFailed(eventId, author, discordId, operation);
+    }
+    return false;
   }
 
   async apply(event: CanonicalEvent): Promise<ApplyResult> {
@@ -425,6 +444,7 @@ export class NostrAdapter implements BridgeAdapter {
     if (this.zellousRules.refused(raw, target.discordId, "message")) return this.suppressedEvent(eventId, operation);
     const discordId = target.discordId;
     if (!this.mapping.carries(discordId)) return this.suppressedEvent(eventId, operation);
+    if (!this.withinBudget(raw, eventId, discordId, operation)) return this.suppressedEvent(eventId, operation);
     const bridged = this.links.byZellous(eventId);
     const resolved = bridged ? { name: bridged.name, avatar: "" } : target.live ? await this.names.resolveProfile(String(raw.pubkey ?? "")) : { name: target.username, avatar: "" };
     const username = resolved.name;
