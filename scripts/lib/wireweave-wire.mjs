@@ -75,6 +75,7 @@ export const QUIET = new Set([
   "src/dm-file.js",
   "src/dm.js",
   "src/feedback.js",
+  "src/files.js",
   "src/ice.js",
   "src/invites.js",
   "src/lane-analyser.js",
