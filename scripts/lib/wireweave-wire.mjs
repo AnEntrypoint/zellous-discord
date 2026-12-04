@@ -32,6 +32,7 @@ export const WIRE = new Set([
   "src/policy/lapse.js",
   "src/policy/listing.js",
   "src/policy/resolve.js",
+  "src/policy/slowmode.js",
   "src/policy/store.js",
   "src/presence.js",
   "src/reactions.js",
