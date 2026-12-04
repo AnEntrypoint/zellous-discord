@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Event } from "nostr-tools";
 import type { MetricSample } from "./observability.js";
+import { trafficMeter } from "./traffic.js";
 
 export const QUOTA_SHARE = 0.9;
 export const SAVE_EVERY_MS = 30000;
@@ -196,7 +197,14 @@ export class PublishMeter {
     const meter = this;
     const Socket = Base as unknown as new (...args: unknown[]) => SendingSocket;
     class Metered extends Socket {
+      constructor(...args: unknown[]) {
+        super(...args);
+        const listening = this as unknown as { addEventListener?(type: string, listener: (event: { data: unknown }) => void): void };
+        listening.addEventListener?.("message", (event) => { trafficMeter.incoming(this.url, event.data); });
+      }
+
       override send(data: unknown, ...rest: never[]): unknown {
+        trafficMeter.outgoing(this.url, data);
         meter.frame(this.url, data);
         return super.send(data, ...rest);
       }

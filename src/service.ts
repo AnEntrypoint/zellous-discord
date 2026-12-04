@@ -1,3 +1,4 @@
+import { trafficMeter } from "./traffic.js";
 import { voiceLimits } from "./voice/limits.js";
 import { bridgedVoiceRooms, RoomLimitsPublisher, roomLimits } from "./voice/room-limits.js";
 import { readFileSync } from "node:fs";
@@ -286,7 +287,7 @@ export class BridgeService {
       ...(this.sb ? this.sb.samples() : []),
       ...(this.feedback ? this.feedback.samples() : []),
       ...(this.typing ? this.typing.samples() : []),
-      ...(this.zellous instanceof NostrAdapter ? [...this.zellous.textModeration.samples(), ...this.zellous.budgetSamples(), ...this.zellous.linkedBars.samples(), ...this.zellous.voiceAdmissionSamples()] : []),
+      ...(this.zellous instanceof NostrAdapter ? [...this.zellous.textModeration.samples(), ...this.zellous.budgetSamples(), ...this.zellous.linkedBars.samples(), ...trafficMeter.samples(), ...this.zellous.voiceAdmissionSamples()] : []),
       ...(this.discord instanceof DiscordAdapter ? this.discord.samples() : []),
       ...(this.enforcer ? this.enforcer.samples() : []),
       ...(this.guests ? this.guests.samples() : []),
@@ -640,6 +641,7 @@ export class BridgeService {
       roomLimits: this.roomLimits ? { published: this.roomLimits.published, failures: this.roomLimits.failures } : null,
       voiceModeration: this.voice ? this.voice.moderation() : null,
       voicePresenceModeration: this.zellous instanceof NostrAdapter ? this.zellous.voiceAdmission() : null,
+      traffic: trafficMeter.view(),
       linkedAccounts: this.zellous instanceof NostrAdapter ? this.zellous.linkedBars.view() : null,
       reports: this.reports ? { reads: this.reports.reads, refused: this.reports.refused } : null,
       textModeration: this.zellous instanceof NostrAdapter ? { withheld: this.zellous.textModeration.withheld, unanswered: this.zellous.textModeration.unanswered } : null,

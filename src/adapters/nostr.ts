@@ -44,6 +44,8 @@ import { ZellousRules } from "../live/room-rules.js";
 import { StaffDeletions } from "../live/staff-deletions.js";
 import { BridgeRole, type BridgeRolePorts } from "../live/bridge-role.js";
 
+const NAME_WARN_EVERY_MS = 3600000;
+
 export class NostrAdapter implements BridgeAdapter {
   readonly source: Source = "zellous";
   private readonly ww: Wireweave;
@@ -67,6 +69,8 @@ export class NostrAdapter implements BridgeAdapter {
   private readonly secondLookup: SecondLookup;
   private readonly startedAt = Date.now();
   private readonly zellousBudget: AuthorBudget;
+
+  private readonly nameWarned = new Map<string, number>();
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     if (process.env.ZDBRIDGE_PROBE !== "1") relayBlocks.persistTo(join(config.bridgeStateDir, "relay-blocks.json"), config.nostrRelays);
@@ -117,7 +121,12 @@ export class NostrAdapter implements BridgeAdapter {
       direct: (filters, onEvent) => this.secondLookup.query(filters, onEvent),
       report: (outcome, pubkey) => {
         this.metrics.increment("zellous.names." + outcome);
-        this.logger.warn(outcome === "recovered" ? "zellous name found only on the second lookup" : "zellous author has no name on any relay", { pubkey: pubkey.slice(0, 12), relays: relayRequestState(namePool.relays) });
+        const key = outcome + pubkey;
+        if (Date.now() - (this.nameWarned.get(key) ?? 0) < NAME_WARN_EVERY_MS) return;
+        this.nameWarned.set(key, Date.now());
+        if (this.nameWarned.size > 3000) this.nameWarned.delete(this.nameWarned.keys().next().value as string);
+        const states = relayRequestState(namePool.relays);
+        this.logger.warn(outcome === "recovered" ? "zellous name found only on the second lookup" : "zellous author has no name on any relay", { pubkey: pubkey.slice(0, 12), relaysReady: states.filter((state) => state.ready === 1).length, relaysWaiting: states.filter((state) => Number(state.queued) > 0).length });
       }
     });
     relayBlocks.onChange = (change, block) => this.logger.warn(change === "cleared" ? "relay accepts publishes again" : "relay refused a publish, backing off", { url: block.url, kind: block.kind, level: block.level, until: new Date(block.until).toISOString(), reason: block.reason });

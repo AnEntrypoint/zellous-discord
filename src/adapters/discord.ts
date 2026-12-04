@@ -1,3 +1,4 @@
+import { trafficMeter } from "../traffic.js";
 import { guestVoiceState, type GuestVoiceStateOut } from "../guests/voice-state.js";
 import { forgetGuildChannels, guildChannels } from "../discord-channels.js";
 import { bridgeSecretKey, publicKeyHex } from "../identity.js";
@@ -370,6 +371,8 @@ export class DiscordAdapter implements BridgeAdapter {
     if (!handler) return;
     const client = new Client({ intents: gatewayIntents(this.config), partials: [Partials.Message, Partials.Channel, Partials.Reaction, Partials.User], presence: BOT_PRESENCE });
     this.client = client;
+    client.on(Events.Raw, (packet: { t?: string | null }) => { if (packet.t) trafficMeter.gatewayEvent(packet.t); });
+    client.rest?.on("response", (request) => { trafficMeter.restCall(request.method, request.path); });
     let ready = false;
     const publish = async (event: CanonicalEvent) => {
       if (!ready) return;
