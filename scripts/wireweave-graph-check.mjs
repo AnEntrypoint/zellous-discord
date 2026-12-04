@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BARREL, bridgeImports, bridgeSources, chooseFollow, importGraph, snapshot } from "./lib/wireweave-graph.mjs";
-import { BARREL_ONLY, classifyCompare, QUIET, unclassified, WIRE } from "./lib/wireweave-wire.mjs";
+import { BARREL, bridgeImports, bridgeSources, importGraph, snapshot } from "./lib/wireweave-graph.mjs";
+import { BARREL_ONLY, QUIET, unclassified, WIRE } from "./lib/wireweave-wire.mjs";
 
 const inside = (url) => url.split("/node_modules/wireweave/")[1];
 
@@ -50,22 +50,12 @@ function fixture(change = {}) {
     ...change
   }));
   const uses = bridgeImports(new Map([["src/a.ts", "import { used } from \"wireweave\";\nimport { lazy } from \"wireweave/direct\";\nimport type { Gone } from \"wireweave\";"]]));
-  return { files, ...importGraph(files, uses), lock: { packages: { "": { dependencies: { wireweave: "x" } }, "node_modules/a": { version: "1" }, "node_modules/wireweave": { version: "1" } } } };
+  return { files, ...importGraph(files, uses) };
 }
 
 function selfTest() {
   const base = fixture();
   assert.deepEqual([...base.graph].sort(), ["src/deep.js", "src/direct.js", "src/lazy.js", "src/used.js", "src/worklet.js"]);
-  const listed = { wire: new Set(base.graph), quiet: new Set() };
-  const choice = (change, lock) => { const next = fixture(change); if (lock) next.lock = lock; return chooseFollow(base, next, listed).choice; };
-  assert.equal(choice({ "src/other.js": "export const Other = 2;" }), "cheap");
-  assert.equal(choice({ "src/index.js": base.files.get("src/index.js") + "\nexport { N } from './other.js';" }), "cheap");
-  assert.equal(choice({ "docs.md": "x" }), "cheap");
-  for (const name of ["src/used.js", "src/deep.js", "src/worklet.js", "src/lazy.js", "src/direct.js"]) assert.equal(choice({ [name]: base.files.get(name) + "\n;" }), "full", name);
-  assert.equal(choice({ "src/index.js": "export * as used from './used.js';" }), "full");
-  assert.equal(choice({ "package.json": base.files.get("package.json").replace('"1"', '"2"') }), "full");
-  assert.equal(choice({}, { packages: { ...base.lock.packages, "node_modules/a": { version: "2" } } }), "full");
-  assert.equal(choice({ "src/used.js": "const x = 'a'; import(x);" }), "full");
   const url = (name) => "file:///r/node_modules/wireweave/" + name;
   assert.equal(missed([{ specifier: "./deep.js", parent: url("src/used.js"), url: url("src/deep.js") }], base.graph, new Set()).length, 0);
   assert.equal(missed([{ specifier: "./other.js", parent: url("src/used.js"), url: url("src/other.js") }], base.graph, new Set()).length, 1);
@@ -73,17 +63,6 @@ function selfTest() {
   const loadedAs = (name) => unlisted([{ url: "file:///r/node_modules/wireweave/" + name }], new Set(["src/reports.js"]));
   assert.deepEqual([loadedAs("src/voice.js"), loadedAs("src/dm.js"), loadedAs("src/profile.js"), loadedAs("src/reports.js"), loadedAs("src/brand-new.js")], [[], [], [], ["src/reports.js"], ["src/brand-new.js"]]);
   assert.deepEqual(unclassified(new Set(["src/voice.js", "src/dm.js", "src/brand-new.js"])), ["src/brand-new.js"]);
-  const real = (name, was, now) => chooseFollow({ ...base, files: new Map([...base.files, [name, was]]), graph: new Set([...base.graph, name]) }, { ...base, files: new Map([...base.files, [name, now]]), graph: new Set([...base.graph, name]) }).reasons.filter((reason) => reason.includes(name));
-  assert.equal(real("src/dm.js", "const label = 'a';", "const label = 'b';").length, 0);
-  assert.equal(real("src/dm.js", "pool.publish(a);", "pool.publish(b);").length, 1);
-  assert.equal(real("src/voice.js", "const label = 'a';", "const label = 'b';").length, 1);
-  assert.equal(real("src/brand-new.js", "const a = 1;", "const a = 2;").length, 1);
-  const compare = (files, extra = {}) => classifyCompare({ status: "ahead", total_commits: 1, commits: [{}], files, ...extra });
-  assert.deepEqual(compare([{ filename: "src/dm.js", patch: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;" }, { filename: "docs/x.md", patch: "+x" }, { filename: "src/index.js", patch: "@@ +1 @@\n+export { N } from './n.js';" }]), []);
-  for (const files of [[{ filename: "src/chat.js", patch: "+x" }], [{ filename: "src/dm.js", patch: "+pool.subscribe(id)" }], [{ filename: "src/dm.js" }], [{ filename: "src/index.js", patch: "-export { Chat } from './chat.js';" }], [{ filename: "package.json", patch: "+x" }], [{ filename: "src/other.js", previous_filename: "src/voice.js", patch: "+x" }]]) assert.equal(compare(files).length, 1, JSON.stringify(files));
-  assert.equal(compare([], { status: "diverged" }).length, 1);
-  assert.equal(compare([], { total_commits: 400 }).length, 1);
-  assert.equal(classifyCompare(null).length, 1);
   assert.throws(() => bridgeImports(new Map([["src/a.ts", "const p = \"node_modules/wireweave/src/x.js\";"]])), /by path/);
   console.log("WIREWEAVE_GRAPH_SELF_TEST_OK");
 }

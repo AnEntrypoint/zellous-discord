@@ -1,8 +1,9 @@
-export const FOLLOW_SPACING_MS = 3600 * 1000;
+export const FOLLOW_INTERVAL_MS = 3 * 3600 * 1000;
+export const LAG_ALERT_MS = 6 * 3600 * 1000;
 
-export function followRefusal({ target, live, lastFollowMs, now, moveClass, anyway }) {
+export function followRefusal({ target, live, lastFollowMs, now, urgent, anyway }) {
   if (anyway) return "";
   if (live && target !== live) return "live Pages serves " + live + ": follow the newest pin, not an intermediate one";
-  if (lastFollowMs !== null && now - lastFollowMs < FOLLOW_SPACING_MS && moveClass !== "format") return "the last follow was " + String(Math.floor((now - lastFollowMs) / 60000)) + " min ago and this move changes no event format: follow again after " + new Date(lastFollowMs + FOLLOW_SPACING_MS).toISOString();
+  if (!urgent && lastFollowMs !== null && now - lastFollowMs < FOLLOW_INTERVAL_MS) return "the next scheduled follow is due at " + new Date(lastFollowMs + FOLLOW_INTERVAL_MS).toISOString() + "; follow sooner only when a live-page witness fails or the page throws on load (PIN_FOLLOW_URGENT=<reason>)";
   return "";
 }

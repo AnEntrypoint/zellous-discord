@@ -40,7 +40,7 @@ export function backupCondition(status, lastRun) {
 export function pinDriftCondition(live, pinned, simulated, move = null) {
   const drifted = live === null || pinned === null ? null : live !== pinned;
   const firing = drifted && move && !move.alert ? null : drifted;
-  return { kind: "pin-drift", firing, title: "Live Pages left the wireweave pin", runbook: "9", details: { livePages: live, bridgePin: pinned, simulated: simulated || undefined, move: move ? move.class : undefined, why: move && move.reasons.length ? move.reasons.slice(0, 8) : undefined, fix: "a pin-follow pull request is opened by the pin-follow workflow; or run: npm run pin:follow -- " + String(live) } };
+  return { kind: "pin-drift", firing, title: "Live Pages left the wireweave pin", runbook: "9", details: { livePages: live, bridgePin: pinned, simulated: simulated || undefined, why: move?.why || undefined, fix: "a pin-follow pull request is opened by the pin-follow workflow; or run: npm run pin:follow -- " + String(live) } };
 }
 
 async function main() {
@@ -109,6 +109,6 @@ if (process.argv.includes("--self-test")) {
   must(backupCondition({ ok: true, ageSeconds: 40 * 3600, at: "x" }, null).firing === true, "stale backup fires");
   must(backupCondition({ ok: false, ageSeconds: -1, at: null }, null).firing === true, "no backup fires");
   must(pinDriftCondition("a", "a", false).firing === false && pinDriftCondition("a", "b", false).firing === true && pinDriftCondition(null, "b", false).firing === null, "pin drift states");
-  must(pinDriftCondition("a", "b", false, { class: "other", alert: false, reasons: [] }).firing === null && pinDriftCondition("a", "b", false, { class: "other", alert: true, reasons: [] }).firing === true && pinDriftCondition("a", "b", false, { class: "protocol", alert: true, reasons: ["wire file src/chat.js"] }).firing === true, "pin drift grace");
+  must(pinDriftCondition("a", "b", false, { alert: false, why: "" }).firing === null && pinDriftCondition("a", "b", false, { alert: true, why: "the lag passed 6 h" }).details.why === "the lag passed 6 h", "pin drift grace");
   console.log("ALERT_ISSUES_SELF_TEST_PASS cases=12");
 } else await main();

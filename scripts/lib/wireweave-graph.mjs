@@ -1,8 +1,6 @@
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
-import { fileReason, LISTS, manifestTouched, unclassified, wireChanged } from "./wireweave-wire.mjs";
 
 export const PACKAGE = "wireweave";
 export const BARREL = "src/index.js";
@@ -138,34 +136,5 @@ export function bridgeSources(repository, directory = "src") {
 
 export function snapshot(repository) {
   const files = packageFiles(join(repository, "node_modules", PACKAGE));
-  return { files, ...importGraph(files, bridgeImports(bridgeSources(repository))), lock: JSON.parse(readFileSync(join(repository, "package-lock.json"), "utf8")) };
-}
-
-const digest = (text) => createHash("sha256").update(text).digest("hex");
-
-function lockWithoutPackage(lock) {
-  const packages = Object.fromEntries(Object.entries(lock.packages ?? {}).filter(([key]) => key !== "node_modules/" + PACKAGE).map(([key, value]) => [key, key === "" ? { ...value, dependencies: { ...value.dependencies, [PACKAGE]: "pin" } } : value]));
-  return JSON.stringify(packages);
-}
-
-export function chooseFollow(before, after, lists = LISTS) {
-  const names = new Set([...before.files.keys(), ...after.files.keys()]);
-  const changed = [...names].filter((name) => digest(before.files.get(name) ?? "\0absent") !== digest(after.files.get(name) ?? "\0absent")).sort();
-  const reasons = [];
-  for (const name of changed) {
-    if (name === "package.json") {
-      const why = manifestTouched(before.files.get(name), after.files.get(name));
-      if (why) reasons.push(why);
-    } else if (before.graph.has(name) || after.graph.has(name)) {
-      const why = fileReason(name, () => wireChanged(before.files.get(name) ?? "", after.files.get(name) ?? ""), lists);
-      if (why) reasons.push(why);
-    } else if (name === BARREL) {
-      const next = new Set(barrelExports(after.files.get(name) ?? "").statements);
-      if (!barrelExports(before.files.get(name) ?? "").statements.every((statement) => next.has(statement))) reasons.push("index.js changes or drops an existing statement");
-    }
-  }
-  if (lockWithoutPackage(before.lock) !== lockWithoutPackage(after.lock)) reasons.push("package-lock.json changes another package");
-  for (const name of unclassified(after.graph, lists)) reasons.push("unclassified loaded file " + name);
-  for (const item of [...before.unknown, ...after.unknown]) reasons.push("an import the graph cannot follow: " + item);
-  return { choice: reasons.length === 0 ? "cheap" : "full", changed, reasons: [...new Set(reasons)] };
+  return { files, ...importGraph(files, bridgeImports(bridgeSources(repository))) };
 }
