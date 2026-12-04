@@ -84,10 +84,13 @@ test("forum events are listed by the wireweave client forum module with the righ
   const post = buildForumPost(key, serverId, forumId, "Short post", "hello world", "alice", 1000);
   const reply = buildForumReply(key, post.id, post.pubkey, "first reply", "alice", 1001);
   const { Forum } = await import(pathToFileURL(join(process.cwd(), "node_modules/wireweave/src/forum.js")).href);
-  const forum = new Forum({ relayPool: { publish() {}, subscribe() {}, unsubscribe() {} }, auth: { isLoggedIn: () => true } });
+  const relayPool = { publish() {}, subscribe(_id: string, _filters: unknown, _event: unknown, eose?: () => void) { if (eose) setTimeout(eose, 0); }, unsubscribe() {}, eoseFromAll(done: () => void) { return done; } };
+  const forum = new Forum({ relayPool, auth: { isLoggedIn: () => true } });
   await (forum as unknown as ForumInternals)._scope("room-" + forumId, serverId);
   (forum as unknown as ForumInternals)._applyPost("room-" + forumId, post);
   (forum as unknown as ForumInternals)._applyReply(reply);
+  assert.equal(forum.listFor("room-" + forumId).length, 0, "someone else's post is not shown before the relays were asked about removal");
+  await new Promise((done) => setTimeout(done, 250));
   const listed = forum.listFor("room-" + forumId);
   assert.equal(listed.length, 1);
   assert.equal(listed[0].title, "Short post");
@@ -96,7 +99,10 @@ test("forum events are listed by the wireweave client forum module with the righ
   assert.equal(forum.repliesFor(post.id)[0].content, "first reply");
   const stranger = buildForumPost(key, serverId, "1", "Other", "x", "alice", 1000);
   (forum as unknown as ForumInternals)._applyPost("room-" + forumId, stranger);
+  await new Promise((done) => setTimeout(done, 250));
   assert.equal(forum.listFor("room-" + forumId).length, 1);
+  (forum as unknown as { deletions: { claim(event: unknown): boolean } }).deletions.claim({ pubkey: post.pubkey, tags: [["e", post.id]] });
+  assert.equal(forum.listFor("room-" + forumId).length, 0, "a post its author removed leaves the view");
 });
 
 test("a discord forum post and its replies reach zellous once, under the discord usernames", async function() {
