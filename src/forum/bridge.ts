@@ -30,6 +30,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export interface ForumCopies {
+  record(discordId: string, zellousId: string, userId: string, threadId: string): void;
+  removed(discordId: string, threadId: string): boolean;
+}
+
 export function discordUsername(user: DiscordUser): string {
   return String(user.global_name || user.username || user.id);
 }
@@ -48,6 +53,7 @@ export class ForumBridge {
   private readonly profiles: ProfileResolver;
 
   rules: Pick<ZellousRules, "settled" | "refused"> | null = null;
+  copies: ForumCopies | null = null;
 
   constructor(
     private readonly config: Config,
@@ -138,10 +144,12 @@ export class ForumBridge {
     const key = discordMessageKey(this.config, starter.author.id);
     await this.authors?.prepare(publicKeyHex(key));
     if (this.authors?.refused(publicKeyHex(key), forumId, "forum-post", { id: starter.id, at: Math.floor(Date.now() / 1000), content: thread.name + "\n" + messageBody(starter) })) { this.store.refuseThread(thread.id); return null; }
+    if (this.copies?.removed(starter.id, thread.id)) return null;
     const event = buildForumPost(key, this.serverId, forumId, thread.name, messageBody(starter) || thread.name, username, Math.floor(snowflakeMs(thread.id) / 1000), profile.avatarUrl);
     await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
     const record = { threadId: thread.id, forumId, postId: String(event.id), postPubkey: String(event.pubkey), origin: "discord" as const, lastMessageId: starter.id };
     this.store.rememberThread(record);
+    this.copies?.record(starter.id, String(event.id), starter.author.id, thread.id);
     await this.pause(700);
     return record;
   }
@@ -161,10 +169,11 @@ export class ForumBridge {
         const key = discordMessageKey(this.config, message.author.id);
         const body = messageBody(message);
         if (body) await this.authors?.prepare(publicKeyHex(key));
-        if (body && !this.authors?.refused(publicKeyHex(key), record.forumId, "forum-reply", { id: message.id, at: Math.floor(Date.now() / 1000), content: body })) {
+        if (body && !this.copies?.removed(message.id, threadId) && !this.authors?.refused(publicKeyHex(key), record.forumId, "forum-reply", { id: message.id, at: Math.floor(Date.now() / 1000), content: body })) {
           const event = buildForumReply(key, record.postId, record.postPubkey, body, username, Math.floor(snowflakeMs(message.id) / 1000), profile.avatarUrl);
           await Promise.all([this.pool.publish(discordProfileEvent(key, username, profile.avatarUrl)), this.pool.publish(event)]);
           this.store.rememberReply(message.id, String(event.id));
+          this.copies?.record(message.id, String(event.id), message.author.id, threadId);
           mirrored += 1;
           await this.pause(700);
         }

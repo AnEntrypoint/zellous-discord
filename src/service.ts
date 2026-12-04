@@ -165,6 +165,7 @@ export class BridgeService {
     if (this.zellous instanceof NostrAdapter) {
       this.forum = new ForumBridge(resolvedConfig, serverId, this.logger.child("forum"), sideSubscriptions(this.zellous), () => mapping.carriedRooms().filter((room) => room.type === "forum" && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))).map((room) => String(room.discordId)).filter((id, index, all) => all.indexOf(id) === index), new ForumStore(config.bridgeStateDir), undefined, undefined, this.zellous.names, this.zellous.textModeration, this.zellous.discordAuthors);
       this.forum.rules = this.zellous.zellousRules;
+      this.forum.copies = this.zellous.forumCopies();
       this.forum.start();
       const radioRooms = () => new Map(mapping.carriedRooms().filter((room) => room.type === "voice" && room.name).map((room) => [zellousVoiceRoomId(serverId, String(room.name)), String(room.name)] as [string, string]));
       this.radio = new RadioController(this.zellous.sidePool as never, serverId, radioRooms, this.voice!.radioSink(), this.logger.child("radio"), { ...RADIO_DEFAULTS, binary: config.radioFfmpeg, allowPrivate: config.radioAllowPrivateHosts, fetchMode: config.radioFetchMode });

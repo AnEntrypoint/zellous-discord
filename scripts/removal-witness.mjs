@@ -4,6 +4,7 @@ import { SimplePool, verifyEvent } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 
 const CHANNEL = "805320534370943016";
+const FORUM = "forum-discussion";
 const targets = (event) => event.tags.filter((tag) => tag[0] === "e").map((tag) => tag[1]);
 
 export function judge(result) {
@@ -13,13 +14,15 @@ export function judge(result) {
   const covering = result.deletions.filter((deletion) => deletion.targets.some((target) => result.posts.some((post) => post.id === target)));
   for (const post of result.posts) assert.ok(covering.some((deletion) => deletion.pubkey === post.pubkey && deletion.targets.includes(post.id)), "the bulk delete left a copy in Zellous");
   assert.equal(covering.length, 1, "a bulk delete of one author did not cross as one deletion");
+  for (const [name, item] of [["thread line", result.threadLine], ["thread notice", result.threadNotice], ["forum reply", result.forumReply], ["forum post", result.forumPost]]) assert.ok(item && item.removedBy.includes(item.pubkey), "deleting on Discord left the " + name + " without a deletion by its author key");
 }
 
 function selfTest() {
   const posts = ["a", "b", "c"].map((id) => ({ id, pubkey: "k" }));
-  const good = { posts, party: "r1", thumb: "r2", emojiCleared: ["r1"], allCleared: ["r2"], deletions: [{ pubkey: "k", targets: ["a", "b", "c"] }] };
+  const item = { id: "t", pubkey: "k", removedBy: ["k"] };
+  const good = { posts, threadLine: item, threadNotice: item, forumReply: item, forumPost: item, party: "r1", thumb: "r2", emojiCleared: ["r1"], allCleared: ["r2"], deletions: [{ pubkey: "k", targets: ["a", "b", "c"] }] };
   judge(good);
-  const bad = [{ posts: posts.slice(0, 2) }, { emojiCleared: ["r1", "r2"] }, { emojiCleared: [] }, { allCleared: [] }, { deletions: [{ pubkey: "k", targets: ["a", "b"] }] }, { deletions: [{ pubkey: "other", targets: ["a", "b", "c"] }] }, { deletions: posts.map((post) => ({ pubkey: "k", targets: [post.id] })) }];
+  const bad = [{ posts: posts.slice(0, 2) }, { emojiCleared: ["r1", "r2"] }, { emojiCleared: [] }, { allCleared: [] }, { deletions: [{ pubkey: "k", targets: ["a", "b"] }] }, { deletions: [{ pubkey: "other", targets: ["a", "b", "c"] }] }, { deletions: posts.map((post) => ({ pubkey: "k", targets: [post.id] })) }, { threadLine: null }, { threadNotice: { ...item, removedBy: [] } }, { forumReply: { ...item, removedBy: ["other"] } }, { forumPost: { ...item, removedBy: [] } }];
   for (const change of bad) assert.throws(() => judge({ ...good, ...change }));
   console.log("REMOVAL_WITNESS_SELF_TEST_PASS cases=" + String(bad.length + 1));
 }
@@ -38,6 +41,7 @@ async function main() {
   const startedAt = Math.floor(Date.now() / 1000) - 5;
   const base = "/channels/" + CHANNEL + "/messages";
   const discordIds = [];
+  const threadIds = [];
 
   const query = async (filter) => (await Promise.race([pool.querySync(config.nostrRelays, filter, { maxWait: 6000 }), sleep(9000).then(() => [])])).filter((event) => verifyEvent(event));
   const until = async (name, probe, ms = 75000) => {
@@ -81,9 +85,41 @@ async function main() {
       return result.posts.every((post) => covered.has(post.id)) ? found.map((event) => ({ pubkey: event.pubkey, targets: targets(event) })) : null;
     });
     discordIds.length = 0;
+    const found = async (filter, text) => (await query({ ...filter, since: startedAt, limit: 100 })).find((event) => event.content.includes(text)) ?? null;
+    const removal = async (event) => { const deletions = await removedBy([event.id]); return deletions.length === 0 ? null : { id: event.id, pubkey: event.pubkey, removedBy: deletions.map((item) => item.pubkey) }; };
+    const starter = await rest("POST", base, { content: label + " thread starter", allowed_mentions: { parse: [] } });
+    discordIds.push(starter.id);
+    const thread = await rest("POST", base + "/" + starter.id + "/threads", { name: label + " thread", auto_archive_duration: 60 });
+    threadIds.push(thread.id);
+    await rest("POST", "/channels/" + thread.id + "/messages", { content: label + " inside the thread", allowed_mentions: { parse: [] } });
+    const chat = { kinds: [42], "#e": [root] };
+    const line = await until("thread line bridged", () => found(chat, label + " inside the thread"));
+    const notice = await until("thread notice bridged", () => found(chat, "new thread: " + label));
+    const forum = (await rest("GET", "/guilds/" + config.discordGuildId + "/channels")).find((channel) => channel.type === 15 && channel.name === FORUM);
+    assert.ok(forum, "the forum channel " + FORUM + " is gone");
+    const post = await rest("POST", "/channels/" + forum.id + "/threads", { name: label + " forum", message: { content: label + " forum post", allowed_mentions: { parse: [] } } });
+    threadIds.push(post.id);
+    const forumRoot = channelRoot(resolveServerId(config, ownerHex(config)), forum.id);
+    const bridgedPost = await until("forum post bridged", () => found({ kinds: [11], "#e": [forumRoot] }, label + " forum post"), 120000);
+    const reply = await rest("POST", "/channels/" + post.id + "/messages", { content: label + " forum answer", allowed_mentions: { parse: [] } });
+    const bridgedReply = await until("forum reply bridged", () => found({ kinds: [1111], "#e": [bridgedPost.id] }, label + " forum answer"), 120000);
+    await rest("DELETE", "/channels/" + post.id + "/messages/" + reply.id);
+    result.forumReply = await until("forum reply removal crossed", () => removal(bridgedReply));
+    await rest("DELETE", "/channels/" + post.id);
+    threadIds.pop();
+    result.forumPost = await until("forum post removal crossed", () => removal(bridgedPost));
+    await rest("DELETE", "/channels/" + thread.id);
+    threadIds.pop();
+    result.threadLine = await until("thread line removal crossed", () => removal(line));
+    result.threadNotice = await until("thread notice removal crossed", () => removal(notice));
+    await rest("DELETE", base + "/" + starter.id);
+    discordIds.length = 0;
+    const still = await query({ ids: [bridgedPost.id, bridgedReply.id] });
+    console.log("REMOVAL_FORUM_RELAYS events still served by at least one relay after deletion: " + String(still.length));
     judge(result);
-    console.log("REMOVAL_WITNESS_PASS posts=3 deletions=" + String(result.deletions.length) + " label=" + label);
+    console.log("REMOVAL_WITNESS_PASS posts=3 thread=2 forum=2 deletions=" + String(result.deletions.length) + " label=" + label);
   } finally {
+    for (const id of threadIds) await rest("DELETE", "/channels/" + id).catch((error) => console.log("REMOVAL_CLEANUP_FAILED " + id + " " + String(error.message).slice(0, 120)));
     for (const id of discordIds) await rest("DELETE", base + "/" + id).catch((error) => console.log("REMOVAL_CLEANUP_FAILED " + id + " " + String(error.message).slice(0, 120)));
     pool.close(config.nostrRelays);
   }

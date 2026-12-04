@@ -12,6 +12,7 @@ export interface AlertRule {
 
 const MINUTE = 60000;
 const TICK_JITTER_MS = 1000;
+const MASS_REMOVAL = 200;
 
 function delta(history: AlertSample[], now: number, key: string, windowMs: number): number {
   const recent = history.filter((sample) => now - sample.at <= windowMs);
@@ -49,6 +50,7 @@ export const ALERT_RULES: AlertRule[] = [
   { name: "bridge_role_blocked", severity: "warn", describe: "a bridge key is refused by the server's policy, or nothing can sign bridge state, for 5 minutes (see /health bridgeRole)", firing: (history, now) => steady(history, now, "bridge.role_blocked", 5 * MINUTE) },
   { name: "hidden_channel_listed", severity: "error", describe: "the public Zellous channel list names a channel that @everyone cannot view on Discord, for 5 minutes (see /health carry.listedHidden; npm run discover:publish republishes the list without it)", firing: (history, now) => steady(history, now, "bridge.carry_listed_hidden", 5 * MINUTE) },
   { name: "policy_read_stale", severity: "warn", describe: "the server's moderation policy has not been read from a majority of relays for 5 minutes; Zellous staff deletions wait and other rules keep their last state (see /health policyReads)", firing: (history, now) => steady(history, now, "bridge.policy_read_closed", 5 * MINUTE) },
+  { name: "mass_removal", severity: "warn", describe: "deleting Discord threads or forum posts removed more than 200 bridged copies from Zellous in the last hour", firing: (history) => (latest(history, "bridge.thread_removal_copies_last_hour") ?? 0) > MASS_REMOVAL },
   { name: "voice_decode_errors", severity: "warn", describe: "100 or more Opus decode errors in the last 5 minutes", firing: (history, now) => delta(history, now, "voice.decode_errors", 5 * MINUTE) >= 100 }
 ];
 

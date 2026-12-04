@@ -10,6 +10,7 @@ export const BACKUP_FILES = [
   "bridge-ledger.jsonl",
   "bridge-echoes.json",
   "message-links.json",
+  "removal-index.jsonl",
   "welcome.json",
   "zellous-names.json",
   "forum-map.json",

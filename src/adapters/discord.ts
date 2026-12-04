@@ -400,7 +400,7 @@ export class DiscordAdapter implements BridgeAdapter {
       await publish(this.profileEvent(userId, profile));
     });
     client.on(Events.MessageDelete, async (message) => { if (!isDirect(message as { guildId?: string | null })) await publish(this.deleteEvent(message as unknown as GatewayMessageLike)); });
-    watchRemovals(client as unknown as RemovalSource, this.config.discordGuildId, publish);
+    watchRemovals(client as unknown as RemovalSource, this.config.discordGuildId, publish, (channelId) => client.channels.cache.has(channelId));
     client.on(Events.MessageReactionAdd, async (reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => { await this.publishReaction(reaction, user, false, publish); });
     client.on(Events.MessageReactionRemove, async (reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => { await this.publishReaction(reaction, user, true, publish); });
     client.on(Events.ThreadCreate, async (thread: AnyThreadChannel, newlyCreated: boolean) => { if (newlyCreated) await this.publishThreadNotice(thread, "created", "🧵 new thread: " + thread.name, publish); });
