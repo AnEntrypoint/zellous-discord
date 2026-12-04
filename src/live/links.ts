@@ -40,7 +40,7 @@ export class MessageLinks {
   private readonly reactions = new Map<string, ReactionLink>();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly path: string | null, private readonly markKey: string | Uint8Array = "message-link") {
+  constructor(private readonly path: string | null, private readonly markKey: string | Uint8Array = "message-link", options: { upgrade?: boolean } = {}) {
     if (!path || !existsSync(path)) return;
     const saved = JSON.parse(readFileSync(path, "utf8")) as { messages?: Array<Partial<MessageLink> & Omit<MessageLink, "name" | "text">>; reactions?: ReactionLink[] };
     let held = false;
@@ -49,7 +49,7 @@ export class MessageLinks {
       this.index(this.marked({ ...link, name: link.name ?? "", text: link.text ?? "" }));
     }
     for (const reaction of saved.reactions ?? []) this.reactions.set(reaction.eventId, reaction);
-    if (held) this.persist();
+    if (held && options.upgrade !== false) this.persist();
   }
 
   private markOf(text: string): string {

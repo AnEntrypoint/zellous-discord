@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Ledger } from "../../src/ledger.js";
+import { Ledger, ownsState } from "../../src/ledger.js";
 import { scrubPayload } from "../../src/ledger-scrub.js";
 import { createCanonicalEvent, recordFromEvent } from "../../src/canonical.js";
 import { MessageLinks, type MessageLink } from "../../src/live/links.js";
@@ -102,4 +102,19 @@ test("a quoted parent is read back from its Discord copy without the bridge's ow
   assert.deepEqual(quoteOfCopy("Ann", "-# ↪ replying to x: y <url>\nthe words", "zellous"), { name: "Ann", text: "the words" });
   assert.deepEqual(quoteOfCopy("Bridge", "[Zed] the words", "zellous"), { name: "Zed", text: "the words" });
   assert.deepEqual(quoteOfCopy("Ann", "[sic] the words", "discord"), { name: "Ann", text: "[sic] the words" });
+});
+
+test("a probe serve reads the state files and rewrites, strips and repairs none of them", () => {
+  assert.deepEqual([ownsState({ ZDBRIDGE_PROBE: "1" }), ownsState({})], [false, true]);
+  const dir = tempDir("probe-");
+  const ledger = join(dir, "ledger.jsonl");
+  const links = join(dir, "message-links.json");
+  const old = JSON.stringify(recordFromEvent(event("message.create", { message }), "message.create")) + "\n{\"torn";
+  const saved = JSON.stringify({ messages: [{ zellousId: "z", discordIds: ["d"], channelId: "c", origin: "discord", authorPubkey: "p", discordUserId: "u", name: CANARY, text: CANARY, createdAt: 1 }], reactions: [] });
+  writeFileSync(ledger, old);
+  writeFileSync(links, saved);
+  new Ledger(ledger, { rewrite: false, repair: false });
+  new MessageLinks(links, "key", { upgrade: false });
+  assert.equal(readFileSync(ledger, "utf8"), old);
+  assert.equal(readFileSync(links, "utf8"), saved);
 });
