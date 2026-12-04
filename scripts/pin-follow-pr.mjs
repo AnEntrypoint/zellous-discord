@@ -77,7 +77,7 @@ async function main() {
   const verdict = decide({ target, pinned, openBranches: open.map(function(item) { return item.headRefName; }), dryRun });
   console.log("PIN_FOLLOW_PR " + verdict.action + ": " + verdict.reason);
   if (verdict.action !== "follow") return;
-  const edit = run("node", ["scripts/pin-follow.mjs", target]);
+  const edit = run("node", ["scripts/pin-follow.mjs", target], { env: { ...process.env, PIN_FOLLOW_ANY: "1" } });
   const files = (/files=([^ ]*)/.exec(edit)?.[1] ?? "").split(",").filter(Boolean);
   const gates = [gate("build", "npm", ["run", "build"])];
   const gateOk = gates.every(function(item) { return item.ok; });

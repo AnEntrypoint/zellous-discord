@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { classifyCompare } from "./lib/wireweave-wire.mjs";
+import { classifyCompare, formatCompare } from "./lib/wireweave-wire.mjs";
 
 const index = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
 const REPOSITORY = "AnEntrypoint/wireweave";
-export const OTHER_MOVE_GRACE_MS = 6 * 3600 * 1000;
+export const LAG_ALERT_MS = 3 * 3600 * 1000;
 
 export function extractPin(indexText) {
   const match = /wireweave@([0-9a-f]{40})/.exec(indexText);
@@ -24,11 +24,12 @@ export function drift(live, pinned) {
 }
 
 export function moveVerdict(compare, manifests, now) {
-  const reasons = classifyCompare(compare, manifests);
-  if (reasons.length > 0) return { class: "protocol", reasons, alert: true, ageMs: null };
-  const dates = (compare.commits ?? []).map((item) => Date.parse(item.commit?.committer?.date)).filter(Number.isFinite);
+  const format = formatCompare(compare);
+  const wire = classifyCompare(compare, manifests);
+  const dates = (compare?.commits ?? []).map((item) => Date.parse(item.commit?.committer?.date)).filter(Number.isFinite);
   const ageMs = dates.length > 0 ? now - Math.min(...dates) : null;
-  return { class: "other", reasons, alert: ageMs === null || ageMs >= OTHER_MOVE_GRACE_MS, ageMs };
+  if (format.length > 0) return { class: "format", reasons: format, alert: true, ageMs };
+  return { class: wire.length > 0 ? "protocol" : "other", reasons: wire, alert: ageMs === null || ageMs >= LAG_ALERT_MS, ageMs };
 }
 
 export async function judgeMove(live, pinned, now = Date.now(), get = fetch) {
@@ -45,8 +46,10 @@ export async function judgeMove(live, pinned, now = Date.now(), get = fetch) {
 }
 
 export function describeMove(verdict) {
-  if (verdict.class === "protocol") return "protocol-affecting move, follow now with the full window: " + verdict.reasons.slice(0, 6).join("; ");
-  return "move outside the wire, follow in a batch with the short check and no restart" + (verdict.ageMs === null ? "" : " (" + String(Math.floor(verdict.ageMs / 60000)) + " min old, alerts after " + String(OTHER_MOVE_GRACE_MS / 3600000) + " h)");
+  const lag = verdict.ageMs === null ? "" : " (" + String(Math.floor(verdict.ageMs / 60000)) + " min behind, alerts after " + String(LAG_ALERT_MS / 3600000) + " h)";
+  if (verdict.class === "format") return "event format change, follow at once with the full window: " + verdict.reasons.slice(0, 6).join("; ");
+  if (verdict.class === "protocol") return "wire files changed, follow to the newest pin within the hour rule, with the full window" + lag + ": " + verdict.reasons.slice(0, 6).join("; ");
+  return "move outside the wire, follow to the newest pin with the short check and no restart" + lag;
 }
 
 function selfTest() {
@@ -61,14 +64,21 @@ function selfTest() {
   if (drift(null, b).ok || drift(a, null).ok) throw new Error("missing pin must fail");
   if (!drift("0".repeat(40), b).message.includes("0".repeat(40))) throw new Error("simulated drift must name the sha");
   const now = Date.parse("2026-12-03T12:00:00Z");
+  const policyOnly = { status: "ahead", total_commits: 1, files: [{ filename: "src/policy/resolve.js", patch: "+const tags = [['d', x]];" }, { filename: "src/chat.js", patch: "+const slowed = 1;" }] };
   const at = (hours) => ({ commit: { committer: { date: new Date(now - hours * 3600000).toISOString() } } });
-  const quiet = { status: "ahead", total_commits: 2, commits: [at(5), at(1)], files: [{ filename: "src/dm.js", patch: "+const a = 1;" }] };
+  const quiet = { status: "ahead", total_commits: 2, commits: [at(2), at(1)], files: [{ filename: "src/dm.js", patch: "+const a = 1;" }] };
   if (moveVerdict(quiet, null, now).alert || moveVerdict(quiet, null, now).class !== "other") throw new Error("a young move outside the wire must wait");
-  if (!moveVerdict({ ...quiet, commits: [at(6), at(1)] }, null, now).alert) throw new Error("a six hour old move must alert");
-  const wire = moveVerdict({ ...quiet, commits: [at(0)], total_commits: 1, files: [{ filename: "src/relay-pool.js", patch: "+x" }] }, null, now);
-  if (!wire.alert || wire.class !== "protocol" || !describeMove(wire).includes("src/relay-pool.js")) throw new Error("a wire move must alert at once");
+  if (!moveVerdict({ ...quiet, commits: [at(3), at(1)] }, null, now).alert) throw new Error("a bridge three hours behind must alert");
+  const inside = moveVerdict({ ...policyOnly, commits: [at(2)] }, null, now);
+  if (inside.alert || inside.class !== "protocol" || !describeMove(inside).includes("src/chat.js")) throw new Error("policy internals must wait for the lag limit");
+  if (!moveVerdict({ ...policyOnly, commits: [at(4)] }, null, now).alert) throw new Error("policy internals must alert once the lag passes three hours");
+  for (const files of [[{ filename: "src/dtag.js", patch: "+x" }], [{ filename: "src/voice-guests-schema.js", patch: "+x" }], [{ filename: "src/chat.js", patch: "+  tags: [['e', root]]," }], [{ filename: "src/policy/index.js", patch: "-export { decide, filters } from './decide.js';\n+export { decide } from './decide.js';" }], [{ filename: "src/chat.js" }]]) {
+    const format = moveVerdict({ ...policyOnly, commits: [at(0)], files }, null, now);
+    if (!format.alert || format.class !== "format") throw new Error("a format change must alert at once: " + JSON.stringify(files));
+  }
+  if (moveVerdict({ ...policyOnly, commits: [at(0)], files: [{ filename: "src/policy/index.js", patch: "-export { decide } from './decide.js';\n+export { decide, slowmodeFor } from './decide.js';" }] }, null, now).class === "format") throw new Error("an added export is not a format change");
   if (!moveVerdict(null, null, now).alert) throw new Error("an unreadable compare must alert");
-  console.log("PIN_DRIFT_SELF_TEST_PASS cases=12");
+  console.log("PIN_DRIFT_SELF_TEST_PASS cases=18");
 }
 
 async function main() {

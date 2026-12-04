@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pinnedIn } from "./pin-drift.mjs";
+import { followRefusal } from "./lib/follow-cadence.mjs";
 import { FOLLOW_RECORD, packageDigest } from "./lib/follow-record.mjs";
 import { packageFiles } from "./lib/wireweave-graph.mjs";
 
@@ -35,6 +36,13 @@ function selfTest() {
   for (const bad of [{ record: null }, { record: { ...record, choice: "full" } }, { pin: "c" }, { basePin: "c" }, { digest: "e" }, { changed: ["src/service.ts"] }, { head: { "src/config.ts": "p=b;x", "package.json": "w#b" } }]) assert.ok(refusals({ ...good, ...bad }).length > 0, JSON.stringify(bad));
   assert.deepEqual(healthProblems({ status: "degraded-idle", gateway: { ready: true }, relays: { connected: [1, 2, 3], quorum: 3 } }), []);
   assert.equal(healthProblems({ status: "stopping", gateway: { ready: false }, relays: { connected: [], quorum: 3 } }).length, 3);
+  const hour = 3600000;
+  const base = { target: "b", live: "b", lastFollowMs: 10 * hour, now: 11 * hour, moveClass: "protocol", anyway: false };
+  assert.equal(followRefusal(base), "");
+  assert.match(followRefusal({ ...base, now: 10.5 * hour }), /follow again after/);
+  assert.equal(followRefusal({ ...base, now: 10.5 * hour, moveClass: "format" }), "");
+  assert.match(followRefusal({ ...base, target: "a" }), /newest pin/);
+  assert.equal(followRefusal({ ...base, target: "a", anyway: true }), "");
   console.log("PIN_CHECK_SELF_TEST_OK");
 }
 
