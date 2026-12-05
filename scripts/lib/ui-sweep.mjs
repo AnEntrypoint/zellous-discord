@@ -37,6 +37,10 @@ export function stillPending(list, removed, seen, now) {
   });
 }
 
+export function ownPostGone(report, marker) {
+  return Boolean(report) && report.removed.includes(marker) && !report.left.includes(marker) && report.unsigned === 0;
+}
+
 export async function sweepMarkers(io, config, list, now = Date.now()) {
   const markers = new Set(list.map(function(item) { return item.marker; }));
   const report = { markers: markers.size, found: 0, relays: {}, unsigned: 0, discordRemoved: 0, removed: [], left: [] };

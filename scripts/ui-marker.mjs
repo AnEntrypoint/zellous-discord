@@ -17,7 +17,7 @@ import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
 import { sweepPending } from "./ui-sweep.mjs";
-import { notePending, pendingPath } from "./lib/ui-sweep.mjs";
+import { notePending, ownPostGone, pendingPath } from "./lib/ui-sweep.mjs";
 import { anchorExists, APP_READY, until, waitFor, stated } from "./lib/wait.mjs";
 import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
@@ -236,7 +236,7 @@ async function main() {
   writeFileSync(join(dir, "ui-marker-result-" + part + ".json"), output, { mode: 0o600 });
   for (const item of reflected) await discordRequest("DELETE", "/channels/" + item.channelId + "/messages/" + item.discordMessageId).catch(function() {});
   const swept = await sweepPending(config);
-  assert.ok(swept && swept.removed.includes(markers[chosen]) && swept.left.length === 0, "a test post was left in Zellous");
+  assert.ok(ownPostGone(swept, markers[chosen]), "a test post was left in Zellous");
   console.log("UI_REFLECTION_PASS channel=" + chosen + " id=" + String(reflected[0].channelId) + " sendPath=live-zellous-ui wrongChannel=0 unknownRootPosts=0 duplicates=0 channelCount=" + String(after.length));
 }
 
