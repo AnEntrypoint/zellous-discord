@@ -27,7 +27,7 @@ window.rig = {
   },
   state() { const v = this.voice; return { hub: v.sfu.hub, peers: [...v.peers].map(([pk, p]) => [pk, p.pc && p.pc.connectionState]), quality: v.roomQuality(), warnings: this.warnings }; },
   async stats() {
-    const out = { at: performance.now(), audioOut: 0, audioIn: 0, videoOut: 0, videoIn: 0, framesDecoded: 0, width: 0, sentWidth: 0, degradation: "", maxBitrate: null, remoteOpus: "" };
+    const out = { at: performance.now(), audioOut: 0, audioIn: 0, videoOut: 0, videoIn: 0, audioOutAt: 0, audioInAt: 0, videoOutAt: 0, videoInAt: 0, framesDecoded: 0, width: 0, sentWidth: 0, degradation: "", maxBitrate: null, remoteOpus: "" };
     for (const [, peer] of this.voice.peers) {
       if (!peer.pc) continue;
       const fmtp = /a=fmtp:\\d+ ([^\\r\\n]*minptime[^\\r\\n]*)/.exec(peer.pc.remoteDescription ? peer.pc.remoteDescription.sdp : "");
@@ -35,8 +35,8 @@ window.rig = {
       for (const sender of peer.pc.getSenders()) if (sender.track && sender.track.kind === "audio") out.maxBitrate = sender.getParameters().encodings[0]?.maxBitrate ?? null;
       for (const sender of peer.pc.getSenders()) if (sender.track && sender.track.kind === "video") out.degradation = sender.getParameters().degradationPreference || out.degradation;
       for (const item of (await peer.pc.getStats()).values()) {
-        if (item.type === "outbound-rtp") { out[item.kind + "Out"] += item.bytesSent; if (item.kind === "video") out.sentWidth = Math.max(out.sentWidth, item.frameWidth || 0); }
-        if (item.type === "inbound-rtp") { out[item.kind + "In"] += item.bytesReceived; if (item.kind === "video") { out.framesDecoded += item.framesDecoded || 0; if (item.framesPerSecond > 0) out.width = Math.max(out.width, item.frameWidth || 0); } }
+        if (item.type === "outbound-rtp") { out[item.kind + "Out"] += item.bytesSent; out[item.kind + "OutAt"] = Math.max(out[item.kind + "OutAt"], item.timestamp); if (item.kind === "video") out.sentWidth = Math.max(out.sentWidth, item.frameWidth || 0); }
+        if (item.type === "inbound-rtp") { out[item.kind + "In"] += item.bytesReceived; out[item.kind + "InAt"] = Math.max(out[item.kind + "InAt"], item.timestamp); if (item.kind === "video") { out.framesDecoded += item.framesDecoded || 0; if (item.framesPerSecond > 0) out.width = Math.max(out.width, item.frameWidth || 0); } }
       }
     }
     return out;
