@@ -46,6 +46,7 @@ export const WIRE = new Set([
   "src/presence.js",
   "src/reactions.js",
   "src/reports.js",
+  "src/relay-compare.js",
   "src/relay-pool.js",
   "src/roles.js",
   "src/servers.js",
