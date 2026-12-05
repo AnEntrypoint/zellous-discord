@@ -43,9 +43,27 @@ test("anything the shared subscription does not cover is asked of the relays as 
   made.subscribe("voice-presence-room", [{ kinds: [30078], "#d": ["zellous-voice:room"], since: 1 }], () => undefined);
   made.subscribe("voice-presence-room", filters, () => undefined, () => undefined);
   made.unsubscribe("voice-signals-room");
-  assert.deepEqual(calls, ["REQ voice-presence-room", "REQ voice-signals-room", "REQ voice-presence-room", "REQ voice-presence-room", "CLOSE voice-signals-room"]);
+  assert.deepEqual(calls, ["REQ voice-presence-room", "CLOSE voice-presence-room", "REQ voice-signals-room", "REQ voice-presence-room", "REQ voice-presence-room", "CLOSE voice-signals-room"]);
   const bare = pool();
   sharePresence(bare.made, () => null);
   bare.made.subscribe("voice-presence-room", filters, () => undefined);
   assert.deepEqual(bare.calls, ["REQ voice-presence-room"]);
+});
+
+test("a room joined before the watch is up moves to the shared subscription when the watch covers it, and back when it stops", async () => {
+  const feed = new PresenceFeed();
+  const { made, calls } = pool();
+  sharePresence(made, () => feed);
+  const seen: string[] = [];
+  made.subscribe("voice-presence-room", filters, (item) => { seen.push(item.id); });
+  assert.deepEqual([calls, feed.shared], [["REQ voice-presence-room"], 0]);
+  feed.cover(["zellous-voice:room"]);
+  feed.publish("zellous-voice:room", event("a", 3));
+  await tick();
+  assert.deepEqual([calls.at(-1), feed.shared, seen.includes("a3")], ["CLOSE voice-presence-room", 1, true]);
+  feed.cover([]);
+  assert.deepEqual([calls.at(-1), feed.shared], ["REQ voice-presence-room", 0]);
+  made.unsubscribe("voice-presence-room");
+  feed.cover(["zellous-voice:room"]);
+  assert.deepEqual([calls.at(-1), feed.shared], ["CLOSE voice-presence-room", 0]);
 });
