@@ -37,6 +37,16 @@ export function relayRequestState(relays: Map<string, unknown> | undefined): Arr
 
 export type DedicatedNamePool = NamePool & { connect(): void; disconnect(): void };
 
+export function policyRelays(pool: DedicatedNamePool) {
+  const paged = pool as unknown as { urls: string[]; subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void, onEose: (url?: string, asked?: number) => void, options?: { only?: string }): unknown };
+  return {
+    get urls(): readonly string[] { return paged.urls; },
+    get relays() { return pool.relays; },
+    subscribe: (id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string, asked?: number) => void, options?: { only?: string }) => paged.subscribe(id, filters, onEvent, onEose ?? (() => undefined), options),
+    unsubscribe: (id: string) => pool.unsubscribe?.(id)
+  };
+}
+
 export function createNameRelays(relays: string[]): DedicatedNamePool {
   const pool = new RelayPool({ relays, verifyEvent, WebSocketImpl: publishMeter.socket(WebSocket), autoRotate: false }) as DedicatedNamePool;
   pool.connect();

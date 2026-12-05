@@ -10,8 +10,10 @@ export interface StaffDeletionPorts {
   serverId: string;
   relays: number;
   pool: {
-    subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string) => void): unknown;
+    subscribe(id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string, asked?: number) => void, options?: { only?: string }): unknown;
     unsubscribe(id: string): unknown;
+    readonly urls?: readonly string[];
+    readonly relays?: ReadonlyMap<string, unknown>;
   };
   now?: () => number;
   waitMs?: number;
@@ -19,7 +21,9 @@ export interface StaffDeletionPorts {
 
 export function pagingPool(pool: StaffDeletionPorts["pool"], relays: number) {
   return {
-    subscribe: (id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string) => void) => pool.subscribe(id, filters, onEvent, onEose),
+    get urls() { return pool.urls; },
+    get relays() { return pool.relays; },
+    subscribe: (id: string, filters: Filter[], onEvent: (event: Event) => void, onEose?: (url?: string, asked?: number) => void, options?: { only?: string }) => pool.subscribe(id, filters, onEvent, onEose, options),
     unsubscribe: (id: string) => pool.unsubscribe(id),
     eoseFromAll: (done: () => void, timeoutMs = 0) => {
       const seen = new Set<string>();
@@ -31,9 +35,9 @@ export function pagingPool(pool: StaffDeletionPorts["pool"], relays: number) {
         done();
       };
       const timer = timeoutMs ? setTimeout(fire, timeoutMs) : null;
-      return (url?: string): void => {
+      return (url?: string, asked?: number): void => {
         seen.add(String(url));
-        if (seen.size >= relays) fire();
+        if (seen.size >= Math.max(1, asked ?? relays)) fire();
       };
     }
   };
