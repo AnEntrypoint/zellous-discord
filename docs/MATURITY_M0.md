@@ -74,3 +74,20 @@ Filters per subscription, active-minute rates, Discord REST calls and relay mess
 | 6 | fewer voice presence publishes while nobody is in a room | 390 an hour today, most of all publishes | the Zellous client drops presence after 30 s, so the interval cannot change while a person is there |
 
 P3 and P4 delete files: not done without a yes.
+
+## After M1 (live on e7bc4c3, measured 2026-12-05 00:37 to 00:44Z, right after window B)
+
+| Measure | Before | After |
+|---|---|---|
+| Ledger text, names, avatars | 17,066 values | none |
+| Message links | name and text kept | ids, signer, keyed digest |
+| Ledger growth | about 25,000 lines and 12 MB a day | about 7,700 lines and 4 MB a day (36 lines in about 7 minutes) |
+| Stale ledger copy and voice-diag.jsonl | 37.7 MB and 0.9 MB | deleted |
+| Received, wire bytes | 264.5 KB a minute | 243.9 KB a minute (Discord 20.9, was 4.1, with window traffic still draining) |
+| snort / primal / nostr.net | 122.1 / 68.8 / 43.7 | 138.5 / 36.5 / 35.3 |
+| sathoarder / kojira / purplerelay | 17.9 / 6.4 / 1.5 | 6.5 / 5.1 / 1.1 |
+| Sent | 44.5 KB a minute | 45.9 KB a minute |
+| CPU, memory | 4.6 percent of a core, 316 to 374 MB | about 3.3 percent, 427 to 443 MB (includes the traffic meter's remembered ids) |
+| No-name warning | 84 percent of log bytes | once an hour for each author |
+
+relay.snort.social is the one relay of the six that does not negotiate permessage-deflate (handshake read 2026-12-05), so its frames arrive at full size, and in the same sample it delivered about twice as many events as each other relay (693 against 162 to 336), almost all of them events it had already sent on this process. That second part is not yet explained and nothing was cut from snort.
