@@ -96,7 +96,8 @@ try {
   await sleep(6000);
   const original = await send(keys.target, 42, [["e", root, "", "root"]], "original " + Date.now());
   await sleep(3000);
-  const round = async (name) => {
+  const arrived = async (done, most = 90000) => { const deadline = Date.now() + most; while (!done() && Date.now() < deadline) await sleep(1000); };
+  const round = async (name, allowed = true) => {
     const mark = name + "-" + String(Date.now());
     const before = live.typed.length;
     const chat = await send(keys.target, 42, [["e", root, "", "root"]], "chat " + mark);
@@ -106,9 +107,10 @@ try {
     await send(keys.target, 1111, [["E", base.id], ["K", "11"], ["e", base.id], ["k", "11"]], "reply " + mark);
     await send(keys.target, 20042, [["e", root, "", "root"]], "");
     const other = await send(keys.other, 42, [["e", root, "", "root"]], "other " + mark);
-    await sleep(10000);
     const got = (event) => live.forwarded.some((item) => item.sourceId === event.id);
     const posted = (text) => live.calls.some((item) => item.text.includes(text));
+    await sleep(10000);
+    await arrived(() => got(other) && (!allowed || (got(chat) && got(edit) && got(reaction) && posted("post " + mark) && posted("reply " + mark) && live.typed.length > before)));
     note(name, { chat: got(chat), edit: got(edit), reaction: got(reaction), forumPost: posted("post " + mark), forumReply: posted("reply " + mark), typing: live.typed.length > before, other: got(other) });
     live.links.removeReaction?.(reaction.id);
   };
@@ -121,14 +123,14 @@ try {
   await round("forged");
   await moderate(keys.admin, "ban");
   await settle();
-  await round("banned");
+  await round("banned", false);
   await moderate(keys.admin, "unban");
   await settle();
   await round("unbanned");
   const expiry = Math.floor(Date.now() / 1000) + 25;
   await moderate(keys.moderator, "timeout", { expiry });
   await settle();
-  await round("timedOut");
+  await round("timedOut", false);
   await sleep(Math.max(0, expiry * 1000 - Date.now()) + 2000);
   await round("expired");
   await moderate(keys.admin, "ban");
@@ -137,7 +139,9 @@ try {
   await live.close();
   closers.length = 0;
   const again = await start("second");
-  await sleep(20000);
+  await sleep(10000);
+  await arrived(() => again.forwarded.some((item) => item.actor.sourceUserId === pub.other));
+  await sleep(10000);
   const authors = again.forwarded.map((item) => item.actor.sourceUserId);
   note("restart", { fromBanned: authors.filter((author) => author === pub.target).length, fromOther: authors.filter((author) => author === pub.other).length });
   judge(result);
