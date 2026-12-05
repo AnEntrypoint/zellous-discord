@@ -25,6 +25,7 @@ const config = loadConfigFromEnvFile();
 const discordRequest = createDiscordRequest(config);
 const serverId = resolveServerId(config, ownerHex(config));
 const names = ["inference", "warez-and-wonders"];
+let posting = null;
 const markers = { inference: "zdb-ui-inference-" + randomUUID(), "warez-and-wonders": "zdb-ui-warez-" + randomUUID() };
 const scratch = scratchRoot();
 const dir = join(scratch, "zellous-discord");
@@ -107,7 +108,7 @@ function browserSteps(guildName) {
     capture("warez", markers["warez-and-wonders"]),
     finalEvidence(guildName)
   ].join(nl);
-  return { first, second };
+  return { first: [first, finalEvidence(guildName)].join(nl), second: [until("app ready again", APP_READY, 9000), join, until("channel listed again", anchorExists("warez-and-wonders"), 8000), cacheName, second].join(nl) };
 }
 
 function rootTag(event) {
@@ -150,8 +151,11 @@ async function main() {
   assert.equal(liveRoots.get(unknownRoot), undefined, "unknown root is mapped to a Discord channel");
   assert.equal(resolveZellousMessage([["e", unknownRoot, "", "root"]], liveRoots, "5db360ba057d70b60bc3514011c3998e77e8d7ddceaab6ce5a77b5b45371097e"), null, "unknown root is not suppressed");
   const steps = browserSteps(guildName);
-  const browser = await playwriter(steps.first, steps.second);
-  const evidence = JSON.parse(browser.evalValues.at(-1));
+  posting = { channels, roots: targets.map(function(target) { return target.root; }) };
+  const inferenceRun = await playwriter(steps.first);
+  const warezRun = await playwriter(steps.second);
+  const browser = { firstSteps: inferenceRun.steps, secondSteps: warezRun.steps, steps: inferenceRun.steps.concat(warezRun.steps) };
+  const evidence = { ...JSON.parse(inferenceRun.evalValues.at(-1)), ...JSON.parse(warezRun.evalValues.at(-1)) };
   assert.equal(evidence.serverName, guildName, "browser cached server name is stale");
   assert.equal(evidence.domServerName, guildName, "browser DOM server name is stale");
   assert.ok(["dom-element", "dom-body-text", "dom-document-class"].includes(evidence.domServerNameSource), "browser DOM server name source is cached-only");
@@ -232,6 +236,7 @@ async function main() {
   writeFileSync(join(dir, "ui-marker-result.json"), output, { mode: 0o600 });
   for (const item of reflected) await discordRequest("DELETE", "/channels/" + item.channelId + "/messages/" + item.discordMessageId).catch(function() {});
   const posted = reflected.map(function(item) { return item.uiEventId; });
+  assert.equal(reflected[1].uiPubkey, reflected[0].uiPubkey, "the two browser sessions posted under different identities");
   await retireBrowserPosts(reflected[0].uiPubkey, posted);
   let removals = [];
   for (let attempt = 0; attempt < 8 && !posted.every(function(id) { return removals.some(function(event) { return event.tags.some(function(tag) { return tag[0] === "e" && tag[1] === id; }); }); }); attempt += 1) {
@@ -243,4 +248,23 @@ async function main() {
   console.log("UI_REFLECTION_PASS inference=" + String(reflected[0].channelId) + " warez=" + String(reflected[1].channelId) + " sendPath=live-zellous-ui roots=" + String(reflected.length) + " wrongChannel=0 unknownRootPosts=0 duplicates=0 channelCount=" + String(after.length));
 }
 
-await main();
+async function removeAfterFailure() {
+  const mine = (await relayEvents(posting.roots)).filter(function(event) { return Object.values(markers).includes(event.content); });
+  for (const pubkey of new Set(mine.map(function(event) { return event.pubkey; }))) await retireBrowserPosts(pubkey, mine.filter(function(event) { return event.pubkey === pubkey; }).map(function(event) { return event.id; }));
+  let removed = 0;
+  for (const channel of posting.channels) {
+    for (const message of await discordRequest("GET", "/channels/" + channel.id + "/messages?limit=50")) {
+      if (!Object.values(markers).some(function(marker) { return String(message.content).includes(marker); })) continue;
+      await discordRequest("DELETE", "/channels/" + channel.id + "/messages/" + message.id).catch(function() {});
+      removed += 1;
+    }
+  }
+  console.log("UI_MARKER_CLEANUP zellousRetired=" + String(mine.length) + " discordRemoved=" + String(removed));
+}
+
+try {
+  await main();
+} catch (error) {
+  if (posting) await removeAfterFailure().catch(function(failure) { console.log("UI_MARKER_CLEANUP_FAILED " + failure.message); });
+  throw error;
+}
