@@ -67,3 +67,12 @@ test("a room joined before the watch is up moves to the shared subscription when
   feed.cover(["zellous-voice:room"]);
   assert.deepEqual([calls.at(-1), feed.shared], ["CLOSE voice-presence-room", 0]);
 });
+
+test("a request for one relay only keeps that option through the wrapper", () => {
+  const options: unknown[] = [];
+  const pool: SharablePool = { subscribe: (id, _filters, _onEvent, _onEose, only) => { options.push(only); return id; }, unsubscribe: () => undefined };
+  sharePresence(pool, () => null);
+  pool.subscribe("policy-page-1", [{ kinds: [30078] }], () => undefined, () => undefined, { only: "wss://one" });
+  pool.subscribe("voice-presence-room", [{ kinds: [30078], "#d": ["zellous-voice:room"] }], () => undefined, undefined, { only: "wss://two" });
+  assert.deepEqual(options, [{ only: "wss://one" }, { only: "wss://two" }]);
+});
