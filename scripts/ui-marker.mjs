@@ -16,7 +16,8 @@ import { channelHash } from "../dist/nostr.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
-import { retireBrowserPosts } from "./lib/ui-retire.mjs";
+import { sweepPending } from "./ui-sweep.mjs";
+import { notePending, pendingPath } from "./lib/ui-sweep.mjs";
 import { anchorExists, APP_READY, until, waitFor, stated } from "./lib/wait.mjs";
 import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
@@ -25,7 +26,9 @@ const config = loadConfigFromEnvFile();
 const discordRequest = createDiscordRequest(config);
 const serverId = resolveServerId(config, ownerHex(config));
 const names = ["inference", "warez-and-wonders"];
-let posting = null;
+const part = process.argv.find(function(item) { return item.startsWith("--channel="); })?.slice(10);
+assert.ok(["inference", "warez"].includes(part), "usage: npm run ui:marker -- --channel=inference|warez");
+const chosen = part === "inference" ? "inference" : "warez-and-wonders";
 const markers = { inference: "zdb-ui-inference-" + randomUUID(), "warez-and-wonders": "zdb-ui-warez-" + randomUUID() };
 const scratch = scratchRoot();
 const dir = join(scratch, "zellous-discord");
@@ -131,6 +134,7 @@ async function main() {
     return { name, id: String(matches[0].id) };
   });
   assert.notEqual(channels[0].id, channels[1].id, "witness channels are not distinct");
+  await sweepPending(config);
   const leftover = [];
   for (const channel of channels) {
     const prior = await discordRequest("GET", "/channels/" + channel.id + "/messages?limit=50");
@@ -150,26 +154,22 @@ async function main() {
   const unknownRoot = channelHash(serverId, "room-" + "9".repeat(18));
   assert.equal(liveRoots.get(unknownRoot), undefined, "unknown root is mapped to a Discord channel");
   assert.equal(resolveZellousMessage([["e", unknownRoot, "", "root"]], liveRoots, "5db360ba057d70b60bc3514011c3998e77e8d7ddceaab6ce5a77b5b45371097e"), null, "unknown root is not suppressed");
-  const steps = browserSteps(guildName);
-  posting = { channels, roots: targets.map(function(target) { return target.root; }) };
-  const inferenceRun = await playwriter(steps.first);
-  const warezRun = await playwriter(steps.second);
-  const browser = { firstSteps: inferenceRun.steps, secondSteps: warezRun.steps, steps: inferenceRun.steps.concat(warezRun.steps) };
-  const evidence = { ...JSON.parse(inferenceRun.evalValues.at(-1)), ...JSON.parse(warezRun.evalValues.at(-1)) };
+  const body = browserSteps(guildName)[part === "inference" ? "first" : "second"];
+  notePending(pendingPath(config), markers[chosen]);
+  const browser = await playwriter(body);
+  const evidence = JSON.parse(browser.evalValues.at(-1));
   assert.equal(evidence.serverName, guildName, "browser cached server name is stale");
   assert.equal(evidence.domServerName, guildName, "browser DOM server name is stale");
   assert.ok(["dom-element", "dom-body-text", "dom-document-class"].includes(evidence.domServerNameSource), "browser DOM server name source is cached-only");
   assert.equal(evidence.domStaleNamePresent, false, "browser DOM shows stale Discord Bridge name");
   assert.ok(String(evidence.url).includes("anentrypoint.github.io/zellous/nostr-chat/"), "witness did not use the live Zellous UI");
-  assert.ok(existsSync(screenshotPath), "browser screenshot missing");
-  assert.ok(browser.firstSteps.includes("type") && browser.firstSteps.includes("press") && browser.firstSteps.includes("screenshot"), "live UI inference typing steps missing");
-  assert.ok(browser.secondSteps.includes("type") && browser.secondSteps.includes("press") && browser.secondSteps.includes("eval"), "live UI warez typing steps missing");
-  assert.ok(browser.steps.includes("type") && browser.steps.includes("press") && browser.steps.includes("screenshot"), "live UI browser steps missing");
+  assert.ok(browser.steps.includes("type") && browser.steps.includes("press") && browser.steps.includes("eval"), "live UI typing steps missing: " + chosen);
+  if (part === "inference") assert.ok(browser.steps.includes("screenshot") && existsSync(screenshotPath), "browser screenshot missing");
+  const posted = targets.filter(function(target) { return target.name === chosen; });
   const ui = {};
   const uiStates = {};
-  for (const target of targets) {
-    const key = target.name === "inference" ? "inference" : "warez";
-    const state = evidence[key];
+  for (const target of posted) {
+    const state = evidence[part];
     assert.ok(state, "missing live Zellous UI evidence for " + target.name);
     assert.equal(state.active, "room-" + target.id, "active-UI channel fallback: " + target.name);
     assert.equal(state.chatActive, "room-" + target.id, "wireweave active channel mismatch: " + target.name);
@@ -185,10 +185,10 @@ async function main() {
   let events = [];
   await waitFor("browser markers on relays", 3000, async function() {
     events = await relayEvents(roots);
-    return targets.every(function(target) { return events.filter(function(event) { return event.content === markers[target.name]; }).length === 1; });
+    return posted.every(function(target) { return events.filter(function(event) { return event.content === markers[target.name]; }).length === 1; });
   }).catch(function(error) { console.log("UI_MARKER_NOTE " + error.message); });
   const relay = {};
-  for (const target of targets) {
+  for (const target of posted) {
     const marker = markers[target.name];
     const found = events.filter(function(event) { return event.content === marker; });
     assert.equal(found.length, 1, "live UI marker missing or duplicated on relays: " + target.name);
@@ -202,14 +202,14 @@ async function main() {
   const finalMessages = new Map();
   await waitFor("browser markers in Discord", 5000, async function() {
     for (const channel of channels) finalMessages.set(channel.id, await discordRequest("GET", "/channels/" + channel.id + "/messages?limit=50"));
-    return targets.every(function(target) { return finalMessages.get(target.id).some(function(message) { return String(message.content).includes(markers[target.name]); }); });
+    return posted.every(function(target) { return finalMessages.get(target.id).some(function(message) { return String(message.content).includes(markers[target.name]); }); });
   }).catch(function(error) { console.log("UI_MARKER_NOTE " + error.message); });
   await sleep(1500);
   const settled = new Map();
   for (const channel of channels) settled.set(channel.id, await discordRequest("GET", "/channels/" + channel.id + "/messages?limit=50"));
   const expectedNames = new Map();
-  for (const target of targets) expectedNames.set(target.name, await lookupExpectedName(config, serverId, ui[target.name].pubkey));
-  const reflected = targets.map(function(target) {
+  for (const target of posted) expectedNames.set(target.name, await lookupExpectedName(config, serverId, ui[target.name].pubkey));
+  const reflected = posted.map(function(target) {
     const marker = markers[target.name];
     const own = settled.get(target.id).filter(function(message) { return String(message.content).includes(marker); });
     const wrong = targets.filter(function(other) { return other.id !== target.id; }).reduce(function(total, other) { return total + settled.get(other.id).filter(function(message) { return String(message.content).includes(marker); }).length; }, 0);
@@ -218,7 +218,7 @@ async function main() {
     const username = expectedNames.get(target.name);
     assertAttribution(own[0], username, marker);
     const state = uiStates[target.name];
-    const stepList = target.name === "inference" ? browser.firstSteps : browser.secondSteps;
+    const stepList = browser.steps;
     return { name: target.name, channelId: target.id, root: target.root, marker, uiEventId: ui[target.name].id, uiPubkey: ui[target.name].pubkey, username, discordMessageId: String(own[0].id), discordContent: visibleDiscordContent(username, marker), discordForm: own[0].webhook_id ? "webhook" : "prefix", ownCount: own.length, wrongChannelCount: wrong, relayCount: 1, relayRoot: relay[target.name].root, syntheticTagCount: relay[target.name].syntheticTagCount, activeChannelId: state.active, placeholder: state.placeholder, domVisible: state.domVisible, typedInDom: state.domVisible, pressedEnter: stepList.includes("press") };
   });
   const unknownPosts = [...settled.values()].reduce(function(total, messages) { return total + messages.filter(function(message) { return String(message.content).includes("zdb-ui-unknown-"); }).length; }, 0);
@@ -230,41 +230,19 @@ async function main() {
   if (health.voiceReflectionComplete) assert.ok(health.voiceTokenCount >= 1 && health.voiceFrameCount > 0, "degraded voice reflection falsely marked complete");
   const fresh = distFresh();
   assert.equal(fresh, true, "stale dist");
-  const result = { ok: true, serverId, sendPath: "live-zellous-ui", syntheticOnly: false, publishChatEventUsed: false, browser: { url: String(evidence.url), domServerName: String(evidence.domServerName), domServerNameSource: String(evidence.domServerNameSource), cachedServerName: String(evidence.serverName), cachedOnly: false, serverNameSource: "playwriter-browser-dom", screenshot: screenshotPath, firstSteps: browser.firstSteps, secondSteps: browser.secondSteps, steps: browser.steps, firstBody: steps.first, secondBody: steps.second }, channels: reflected, unknownRoot: { root: unknownRoot, suppressed: true, discordPostCount: unknownPosts }, activeUiFallback: false, leftoverMarkerCount: leftover.length, channelCount: after.length, liveServiceCount: lines.length, liveServicePid, voiceReflectionComplete: health.voiceReflectionComplete, voiceTokenCount: health.voiceTokenCount, voiceFrameCount: health.voiceFrameCount, distFresh: fresh, secretFound: false };
+  const result = { ok: true, part, head: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), at: Date.now(), serverId, sendPath: "live-zellous-ui", syntheticOnly: false, publishChatEventUsed: false, browser: { url: String(evidence.url), domServerName: String(evidence.domServerName), domServerNameSource: String(evidence.domServerNameSource), cachedServerName: String(evidence.serverName), cachedOnly: false, serverNameSource: "playwriter-browser-dom", screenshot: screenshotPath, steps: browser.steps, body }, channels: reflected, unknownRoot: { root: unknownRoot, suppressed: true, discordPostCount: unknownPosts }, activeUiFallback: false, leftoverMarkerCount: leftover.length, channelCount: after.length, liveServiceCount: lines.length, liveServicePid, voiceReflectionComplete: health.voiceReflectionComplete, voiceTokenCount: health.voiceTokenCount, voiceFrameCount: health.voiceFrameCount, distFresh: fresh, secretFound: false };
   const output = JSON.stringify(result);
   assert.equal(findSecretPattern(output), null, "secret value in output");
-  writeFileSync(join(dir, "ui-marker-result.json"), output, { mode: 0o600 });
+  writeFileSync(join(dir, "ui-marker-result-" + part + ".json"), output, { mode: 0o600 });
   for (const item of reflected) await discordRequest("DELETE", "/channels/" + item.channelId + "/messages/" + item.discordMessageId).catch(function() {});
-  const posted = reflected.map(function(item) { return item.uiEventId; });
-  assert.equal(reflected[1].uiPubkey, reflected[0].uiPubkey, "the two browser sessions posted under different identities");
-  await retireBrowserPosts(reflected[0].uiPubkey, posted);
-  let removals = [];
-  for (let attempt = 0; attempt < 8 && !posted.every(function(id) { return removals.some(function(event) { return event.tags.some(function(tag) { return tag[0] === "e" && tag[1] === id; }); }); }); attempt += 1) {
-    await sleep(1500);
-    const pool = new SimplePool();
-    try { removals = await pool.querySync(config.nostrRelays, { kinds: [5], authors: [reflected[0].uiPubkey], "#e": posted }, { maxWait: 8000 }); } finally { pool.destroy(); }
-  }
-  assert.ok(posted.every(function(id) { return removals.some(function(event) { return event.tags.some(function(tag) { return tag[0] === "e" && tag[1] === id; }); }); }), "a test post was left in Zellous");
-  console.log("UI_REFLECTION_PASS inference=" + String(reflected[0].channelId) + " warez=" + String(reflected[1].channelId) + " sendPath=live-zellous-ui roots=" + String(reflected.length) + " wrongChannel=0 unknownRootPosts=0 duplicates=0 channelCount=" + String(after.length));
-}
-
-async function removeAfterFailure() {
-  const mine = (await relayEvents(posting.roots)).filter(function(event) { return Object.values(markers).includes(event.content); });
-  for (const pubkey of new Set(mine.map(function(event) { return event.pubkey; }))) await retireBrowserPosts(pubkey, mine.filter(function(event) { return event.pubkey === pubkey; }).map(function(event) { return event.id; }));
-  let removed = 0;
-  for (const channel of posting.channels) {
-    for (const message of await discordRequest("GET", "/channels/" + channel.id + "/messages?limit=50")) {
-      if (!Object.values(markers).some(function(marker) { return String(message.content).includes(marker); })) continue;
-      await discordRequest("DELETE", "/channels/" + channel.id + "/messages/" + message.id).catch(function() {});
-      removed += 1;
-    }
-  }
-  console.log("UI_MARKER_CLEANUP zellousRetired=" + String(mine.length) + " discordRemoved=" + String(removed));
+  const swept = await sweepPending(config);
+  assert.ok(swept && swept.removed.includes(markers[chosen]) && swept.left.length === 0, "a test post was left in Zellous");
+  console.log("UI_REFLECTION_PASS channel=" + chosen + " id=" + String(reflected[0].channelId) + " sendPath=live-zellous-ui wrongChannel=0 unknownRootPosts=0 duplicates=0 channelCount=" + String(after.length));
 }
 
 try {
   await main();
 } catch (error) {
-  if (posting) await removeAfterFailure().catch(function(failure) { console.log("UI_MARKER_CLEANUP_FAILED " + failure.message); });
+  await sweepPending(config).catch(function(failure) { console.log("UI_SWEEP_FAILED " + failure.message); });
   throw error;
 }
