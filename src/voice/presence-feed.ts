@@ -43,7 +43,7 @@ export class PresenceFeed {
 }
 
 export interface SharablePool {
-  subscribe(id: string, filters: Filter[], onEvent: PresenceListener, onEose?: (url?: string) => void): unknown;
+  subscribe(id: string, filters: Filter[], onEvent: PresenceListener, onEose?: (url?: string) => void, options?: { only?: string }): unknown;
   unsubscribe(id: string): unknown;
 }
 
@@ -91,11 +91,11 @@ export function sharePresence(pool: SharablePool, feed: () => PresenceFeed | nul
     wanted.delete(id);
     return Boolean(item?.detach);
   };
-  pool.subscribe = (id, filters, onEvent, onEose) => {
+  pool.subscribe = (id, filters, onEvent, onEose, options) => {
     forget(id);
     const source = feed();
-    const dTag = onEose ? null : presenceTag(id, filters);
-    if (!dTag) return subscribe(id, filters, onEvent, onEose);
+    const dTag = onEose || options?.only ? null : presenceTag(id, filters);
+    if (!dTag) return subscribe(id, filters, onEvent, onEose, options);
     if (source && !followed.has(source)) { followed.add(source); source.onCover(place); }
     const item: Wanted = { filters, onEvent, dTag, detach: null };
     wanted.set(id, item);
