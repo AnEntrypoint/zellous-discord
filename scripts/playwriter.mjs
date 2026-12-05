@@ -89,12 +89,22 @@ async function pageModified() {
   }
 }
 
+function reportAges(parsed) {
+  const seconds = function(ms) { return ms === null ? "none" : String(Math.round(ms / 1000)) + "s"; };
+  for (const timing of parsed.timings ?? []) console.log("BROWSER_STEP browser=" + String(timing.browser) + " " + timing.step + " at=" + seconds(timing.startedAtMs) + " took=" + seconds(timing.tookMs) + " engine=" + seconds(timing.engineMs));
+  (parsed.ages ?? []).forEach(function(age, index) { console.log("BROWSER_AGE browser=" + String(index + 1) + " " + seconds(age) + " limit=" + seconds(BROWSER_MAX_AGE_MS)); });
+  const over = (parsed.ages ?? []).filter(function(age) { return age > BROWSER_MAX_AGE_MS; });
+  if (over.length) throw new Error("a browser lived " + seconds(Math.max(...over)) + ", over the " + seconds(BROWSER_MAX_AGE_MS) + " limit");
+}
+
 async function attempt(code, budget, readOnly) {
   for (let tries = 1; ; tries += 1) {
     const offset = logSize();
     const began = new Date().toISOString();
     try {
       const parsed = await dispatch(code, budget);
+      reportAges(parsed);
+      if (parsed.failed) throw new Error("gm codemode failed: " + parsed.failed);
       recordRun("ok", "");
       return parsed;
     } catch (error) {
@@ -129,10 +139,8 @@ async function witnessRun(readOnly, bodies) {
   const blocks = bodies.flatMap(function(body, index) { return browserBlocks(body).map(function(block) { return { owner: index, ...budgeted(block) }; }); });
   const budget = warm.concat(blocks).reduce(function(sum, item) { return sum + item.budget; }, 0);
   const code = browserCode(blocks, warm, blocks.map(function(item) { return item.owner; }), readOnly);
-  const parsed = await attempt(code, budget, readOnly);
+  const parsed = await attempt(code, budget * 3, readOnly);
   console.log("BROWSER_RUN took " + String(Date.now() - started) + "ms of " + String(budget) + "ms budget");
-  console.log("BROWSER_AGE " + String(Math.round(parsed.ageMs / 1000)) + "s limit=" + String(BROWSER_MAX_AGE_MS / 1000) + "s calls=" + String((parsed.laps ?? []).length) + " skipped=" + String(parsed.skipped) + " total/engine_ms=" + (parsed.laps ?? []).map(function(lap) { return lap.join("/"); }).join(" "));
-  assert.ok(parsed.ageMs <= BROWSER_MAX_AGE_MS, "a browser lived " + String(Math.round(parsed.ageMs / 1000)) + " s, over the " + String(BROWSER_MAX_AGE_MS / 1000) + " s limit: split this witness into shorter sessions");
   for (const wait of parsed.waits ?? []) console.log("BROWSER_WAIT " + wait);
   assert.equal(parsed.ok, true, "playwriter browser step failed");
   assert.equal(parsed.exitCode, 0, "playwriter browser exit code");

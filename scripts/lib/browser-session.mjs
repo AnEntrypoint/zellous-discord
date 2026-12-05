@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
-import { bodyBudgetMs, browserBlocks, until } from "./wait.mjs";
+import { BROWSER_BLOCK_CEILING_MS, bodyBudgetMs, browserBlocks, stated, until } from "./wait.mjs";
 
 export const BROWSER_MAX_AGE_MS = 270000;
-export const BROWSER_POST_BY_MS = 180000;
+export const BROWSER_RELAUNCH_MS = 200000;
+export const BROWSER_MOST_RELAUNCHES = 8;
 const nl = String.fromCharCode(10);
 const replyCap = 2000000;
 const MARK = /zdbWaitId=(\d+) zdbSlice=(\d+)/;
+const STATE = /zdbState:([a-z]+)/;
 
 export function budgeted(body) {
   const budget = bodyBudgetMs(body);
@@ -16,59 +18,102 @@ export function budgeted(body) {
   return { raw: "timeout=" + String(budget) + nl + body, budget, continues: lines.length === 1 && opening && Number(opening[2]) > 0 ? opening[1] : null, waits: closing ? closing[1] : null };
 }
 
-function call(name, item, index, extra) {
-  const failed = name === "warm"
-    ? "'browser warmup failed: ' + String(part.error) + ' console=' + JSON.stringify((part.console_events || []).slice(0, 6).map(function(event) { return String(event.text || event.message || '').slice(0, 300); }))"
-    : "'browser steps " + String(index) + " failed: exit_code=' + String(part.exit_code) + ' error=' + String(part.error) + ' detail=' + JSON.stringify(part, function(key, value) { return typeof value === 'string' && value.length > 400 ? value.slice(0, 400) : value; }).slice(0, 1200)";
-  return [
-    item.continues ? "if (met[" + item.continues + "]) { " + (name === "warm" ? "" : "parts.push({skipped:true,pages:[],steps:[]}); ") + "skipped += 1; } else {" : "{",
-    extra,
-    "const part = await gm.browser({raw_body:" + JSON.stringify(item.raw) + ",max_chars:" + String(replyCap) + ",full_response:true,timeout_seconds:" + String(Math.ceil(item.budget / 1000) + 30) + "});",
-    "if (typeof part === 'string') throw new Error('browser " + name + " " + String(index) + " returned text, not an object (reply cut at the character cap?): ' + part.slice(0, 600));",
-    "if (!part.ok || (part.exit_code !== undefined && part.exit_code !== 0)) throw new Error(" + failed + ");",
-    "lap(part);",
-    name === "warm" ? "" : "parts.push(part);",
-    item.waits ? "met[" + item.waits + "] = waitsOf(part).length > 0 && JSON.parse(waitsOf(part).at(-1)).ok === true;" : "",
-    "}"
-  ].filter(Boolean).join(nl);
-}
-
 export function writes(raw) {
   return /(^|\n)(type|press)=|zdbPost/.test(raw);
 }
 
+export function stateUpdates(raw) {
+  const slots = new Map();
+  for (const line of raw.split(nl)) {
+    const found = STATE.exec(line);
+    if (!found) continue;
+    const wait = MARK.exec(line);
+    if (wait && Number(wait[2]) > 0) continue;
+    const slot = slots.get(found[1]) ?? { slot: found[1], replace: false, lines: [] };
+    slot.replace = slot.replace || !wait;
+    slot.lines.push(line);
+    slots.set(found[1], slot);
+  }
+  return [...slots.values()];
+}
+
+function entry(name, item, index, readOnly) {
+  return { name: name + String(index), raw: item.raw, timeout: Math.ceil(item.budget / 1000) + 30, continues: item.continues, waits: item.waits, writes: !readOnly && writes(item.raw), state: name === "warm" ? [] : stateUpdates(item.raw) };
+}
+
 export function browserCode(blocks, warm, owners, readOnly) {
-  const young = readOnly ? "" : "if (Date.now() - openedAt > " + String(BROWSER_POST_BY_MS) + ") throw new Error('browser session too old to post: ' + String(Date.now() - openedAt) + 'ms');";
+  const warmList = warm.map(function(item, index) { return entry("warm", item, index, true); });
+  const stepList = blocks.map(function(item, index) { return entry("step", item, index, readOnly); });
   return [
-    "const startReset = await gm.browser_reset({});",
-    "if (!startReset || startReset.ok !== true) throw new Error('browser start reset failed: ' + String(startReset && startReset.error));",
-    "let result;",
-    "const parts = [];",
-    "const met = {};",
-    "let skipped = 0;",
-    "const isWait = function(page) { return String(page.value).startsWith('{\"zdbWait'); };",
+    "const warm = " + JSON.stringify(warmList) + ";",
+    "const blocks = " + JSON.stringify(stepList) + ";",
+    "const owners = " + JSON.stringify(owners) + ";",
+    "const isWait = function(page) { return String(page.value).startsWith('{\\\"zdbWait'); };",
     "const evals = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval' && !isWait(page); }).map(function(page) { return page.value; }); };",
     "const waitsOf = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval' && isWait(page); }).map(function(page) { return page.value; }); };",
     "const stepsOf = function(part) { return Array.isArray(part.steps) ? part.steps.map(function(step) { return step.action; }) : []; };",
-    "const openedAt = Date.now();",
-    "let lapAt = openedAt;",
-    "const laps = [];",
-    "const lap = function(part) { const now = Date.now(); laps.push([now - lapAt, Number(part && part.duration_ms) || 0]); lapAt = now; };",
+    "const parts = [];",
+    "const timings = [];",
+    "const ages = [];",
+    "const state = {};",
+    "let met = {};",
+    "let openedAt = null;",
+    "let longest = 0;",
+    "let ran = 0;",
+    "let skipped = 0;",
+    "const age = function() { return Date.now() - openedAt; };",
+    "const reset = async function(what) { const done = await gm.browser_reset({}); if (!done || done.ok !== true) throw new Error('browser ' + what + ' reset failed: ' + String(done && done.error)); };",
+    "const send = async function(item) {",
+    "  const startedAt = Date.now();",
+    "  const timing = {browser: ages.length + 1, step: item.name, startedAtMs: age(), tookMs: null, engineMs: null};",
+    "  timings.push(timing);",
+    "  let part;",
+    "  try { part = await gm.browser({raw_body:item.raw,max_chars:" + String(replyCap) + ",full_response:true,timeout_seconds:item.timeout}); }",
+    "  finally { timing.tookMs = Date.now() - startedAt; longest = Math.max(longest, timing.tookMs); }",
+    "  if (typeof part === 'string') throw new Error('browser ' + item.name + ' returned text, not an object (reply cut at the character cap?): ' + part.slice(0, 600));",
+    "  timing.engineMs = Number(part.duration_ms) || 0;",
+    "  if (!part.ok || (part.exit_code !== undefined && part.exit_code !== 0)) throw new Error(item.name.startsWith('warm') ? 'browser warmup failed: ' + String(part.error) + ' console=' + JSON.stringify((part.console_events || []).slice(0, 6).map(function(event) { return String(event.text || event.message || '').slice(0, 300); })) : 'browser steps ' + item.name.slice(4) + ' failed: exit_code=' + String(part.exit_code) + ' error=' + String(part.error) + ' detail=' + JSON.stringify(part, function(key, value) { return typeof value === 'string' && value.length > 400 ? value.slice(0, 400) : value; }).slice(0, 1200));",
+    "  if (item.waits) met[item.waits] = waitsOf(part).length > 0 && JSON.parse(waitsOf(part).at(-1)).ok === true;",
+    "  return part;",
+    "};",
+    "const open = async function() {",
+    "  await reset('start');",
+    "  openedAt = Date.now();",
+    "  ran = 0;",
+    "  met = {};",
+    "  for (const item of warm) { if (item.continues && met[item.continues]) skipped += 1; else await send(item); }",
+    "  const lines = Object.values(state).flat();",
+    "  if (lines.length) await send({name:'restore', raw:'timeout=" + String(BROWSER_BLOCK_CEILING_MS) + "' + String.fromCharCode(10) + lines.join(String.fromCharCode(10)), timeout:" + String(Math.ceil(BROWSER_BLOCK_CEILING_MS / 1000) + 30) + ", waits:null});",
+    "};",
+    "const close = async function() { if (openedAt === null) return; ages.push(age()); openedAt = null; await reset('close'); };",
+    "let result;",
     "try {",
-    warm.map(function(item, index) { return call("warm", item, index, ""); }).join(nl),
-    blocks.map(function(item, index) { return call("steps", item, index, writes(item.raw) ? young : ""); }).join(nl),
-    "const owners = " + JSON.stringify(owners) + ";",
-    "const perBody = function(read) { return Array.from({length: owners[owners.length - 1] + 1}, function(_, body) { return [].concat(...parts.filter(function(_part, index) { return owners[index] === body; }).map(read)); }); };",
-    "const evalValuesByBody = perBody(evals);",
-    "const stepsByBody = perBody(stepsOf);",
-    "const last = parts.filter(function(part) { return !part.skipped; }).at(-1);",
-    "result = {ok:last.ok,exitCode:last.exit_code,evalValues:[].concat(...evalValuesByBody),evalValuesByBody,stepsByBody,firstEvalValues:evalValuesByBody[0],secondEvalValues:evalValuesByBody[1],firstSteps:stepsByBody[0],secondSteps:stepsByBody[1],steps:[].concat(...stepsByBody),waits:[].concat(...parts.map(waitsOf)),laps,skipped};",
-    "result.ageMs = Date.now() - openedAt;",
+    "  await open();",
+    "  for (const item of blocks) {",
+    "    if (item.continues && met[item.continues]) { parts.push({skipped:true,pages:[],steps:[]}); skipped += 1; continue; }",
+    "    while (ran > 0 ? age() + longest > " + String(BROWSER_RELAUNCH_MS) + " : age() > " + String(BROWSER_RELAUNCH_MS) + ") {",
+    "      if (ages.length >= " + String(BROWSER_MOST_RELAUNCHES) + ") throw new Error('no step fits a browser at this load: relaunched ' + String(ages.length) + ' times');",
+    "      const kept = met;",
+    "      await close();",
+    "      await open();",
+    "      met = Object.assign(kept, met);",
+    "    }",
+    "    if (item.writes && age() > " + String(BROWSER_RELAUNCH_MS) + ") throw new Error('browser session too old to post: ' + String(age()) + 'ms');",
+    "    parts.push(await send(item));",
+    "    ran += 1;",
+    "    for (const update of item.state) state[update.slot] = update.replace ? update.lines : (state[update.slot] || []).concat(update.lines);",
+    "  }",
+    "  const perBody = function(read) { return Array.from({length: owners[owners.length - 1] + 1}, function(_, body) { return [].concat(...parts.filter(function(_part, index) { return owners[index] === body; }).map(read)); }); };",
+    "  const evalValuesByBody = perBody(evals);",
+    "  const stepsByBody = perBody(stepsOf);",
+    "  const last = parts.filter(function(part) { return !part.skipped; }).at(-1);",
+    "  result = {ok:last.ok,exitCode:last.exit_code,evalValues:[].concat(...evalValuesByBody),evalValuesByBody,stepsByBody,firstEvalValues:evalValuesByBody[0],secondEvalValues:evalValuesByBody[1],firstSteps:stepsByBody[0],secondSteps:stepsByBody[1],steps:[].concat(...stepsByBody),waits:[].concat(...parts.map(waitsOf))};",
+    "} catch (error) {",
+    "  result = {failed: String(error && error.message || error)};",
     "} finally {",
-    "const endReset = await gm.browser_reset({});",
-    "if (!endReset || endReset.ok !== true) throw new Error('browser close failed: ' + String(endReset && endReset.error));",
+    "  await close();",
     "}",
-    "return result;"
+    "return Object.assign(result, {ages, timings, skipped});"
   ].join(nl);
 }
 
@@ -94,19 +139,28 @@ async function selfTest() {
   assert.equal(quick.sent.length, 4, "slices after a met wait are not sent: warm, first slice, two, three");
   assert.deepEqual(quick.result.evalValuesByBody, [["one", "two"], ["three"]]);
   assert.equal(quick.result.skipped, 4);
-  assert.equal(quick.result.ageMs, 4000);
+  assert.deepEqual(quick.result.ages, [4000]);
   const slow = await drive([body], true, answered(false), 1000);
   assert.equal(slow.sent.length, 7, "an unmet wait keeps every slice");
-  const posting = await drive(["eval=a", "type=x", "eval=b"].map(function(line) { return [line, until(line, "true", 9000)].join(nl); }), false, answered(true), 100000);
-  assert.match(String(posting.error?.message), /too old to post/);
-  assert.ok(!posting.sent.some(function(raw) { return raw.includes("type=x"); }), "nothing is typed into an old browser");
-  assert.equal(posting.resets(), 2, "the browser is closed after a refusal");
-  const reading = await drive(["eval=a", "eval=b", "eval=c"], true, answered(true), 100000);
-  assert.ok(reading.result && reading.result.ageMs > BROWSER_MAX_AGE_MS);
-  const lookingAfter = await drive(["eval=a", "type=x", "eval=late"].map(function(line) { return [line, until(line, "true", 9000)].join(nl); }), false, answered(true), 70000);
-  assert.ok(lookingAfter.result && lookingAfter.result.ageMs > BROWSER_POST_BY_MS, "reading after a post is not refused");
+  const steps = [[stated("server", "eval=join"), until("listed", "true", 9000, { guard: 40000, state: "server" })].join(nl), [stated("view", "eval=open-a"), until("a", "true", 9000, { guard: 40000, state: "view" })].join(nl), [stated("view", "eval=open-b"), until("b", "true", 9000, { guard: 40000, state: "view" })].join(nl), "eval=read"];
+  const clocked = await drive(steps, true, answered(true), 47000);
+  assert.ok(clocked.result.ages.length > 1, "a slow host gets more than one browser");
+  assert.ok(clocked.result.ages.every(function(age) { return age <= BROWSER_MAX_AGE_MS; }), "no browser is over the limit: " + clocked.result.ages.join(" "));
+  assert.deepEqual(clocked.result.evalValuesByBody.map(function(values) { return values.at(-1); }), ["/*zdbState:server*/join", "/*zdbState:view*/open-a", "/*zdbState:view*/open-b", "read"], "restored steps add no values");
+  const restores = clocked.sent.filter(function(raw) { return raw.includes("zdbState") && raw.includes("join") && raw.includes("open-"); });
+  assert.ok(restores.length > 0 && !restores.at(-1).includes("open-a"), "a restore replays the latest view only");
+  assert.equal(clocked.resets(), 2 * clocked.result.ages.length, "each browser is opened and closed");
+  assert.ok(clocked.result.timings.every(function(timing) { return timing.tookMs === 47000 && timing.startedAtMs <= BROWSER_RELAUNCH_MS; }), "every step is timed and none starts late");
+  const posting = await drive([steps[0], steps[1], ["type=x", until("sent", "true", 9000, { guard: 40000 })].join(nl)], false, answered(true), 60000);
+  assert.ok(posting.result.ages.length > 1 && posting.sent.filter(function(raw) { return raw.includes("type=x"); }).length === 1, "a post is typed once and never replayed");
+  const hopeless = await drive(["eval=a", "eval=b"], true, answered(true), 210000);
+  assert.match(String(hopeless.result.failed), /no step fits/);
+  assert.ok(hopeless.result.timings.length > 0, "ages are reported when it gives up");
+  const broken = await drive(["eval=a"], true, function(raw) { return raw.includes("eval=a") ? { ok: false, error: "fetch failed" } : answered(true)(raw); }, 1000);
+  assert.match(String(broken.result.failed), /browser steps 0 failed/);
+  assert.deepEqual(broken.result.ages, [2000]);
   assert.ok(writes("press=Enter") && writes("eval=/*zdbPost*/1") && !writes("eval=1"));
-  console.log("BROWSER_SESSION_SELF_TEST_PASS cases=10");
+  console.log("BROWSER_SESSION_SELF_TEST_PASS cases=14");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await selfTest();

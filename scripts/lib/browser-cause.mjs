@@ -28,7 +28,7 @@ export function browserCause(message, added = "") {
   if (BOOT_ERROR.test(text)) return { cause: "the live page threw while booting", harness: false, retry: false };
   if (text.includes("browser warmup failed") && RELOADED.test(text)) return { cause: "the page reloaded itself during warmup, which zellous boot.js does once when boot takes over 25 s", harness: true, retry: true };
   const reaped = GONE.test(text) ? reapedByGuard(added) : null;
-  if (reaped) return { cause: "the host browser guard (pid " + String(reaped.by) + ") reaped browser pid " + String(reaped.pid) + " at age " + String(reaped.ageSeconds) + " s as untracked-idle while this run was using it", harness: true, retry: false, retryReadOnly: true };
+  if (reaped) return { cause: "the host browser guard (pid " + String(reaped.by) + ") reaped browser pid " + String(reaped.pid) + " at age " + String(reaped.ageSeconds) + " s as untracked-idle while this run was using it", harness: true, retry: false, retryReadOnly: reaped.ageSeconds <= 270 };
   if (GONE.test(text)) return { cause: "the browser or its driver went away mid-run", harness: true, retry: false };
   return { cause: "the witness failed against the live page", harness: false, retry: false };
 }
@@ -47,7 +47,8 @@ function selfTest() {
   const line = "evt: browser-reaped root=/config/.gm/browser-identity/github.com_anentrypoint_zellous-discord pid=1863554 runner_pid=3602757 reason=untracked-idle age_s=313";
   const lost = "browser steps 17 failed: exit_code=1 error=fetch failed detail={}";
   const reaped = browserCause(lost, line);
-  assert.ok(reaped.retryReadOnly && !reaped.retry && /pid 3602757/.test(reaped.cause) && /pid 1863554 at age 313 s/.test(reaped.cause));
+  assert.ok(!reaped.retryReadOnly && !reaped.retry && /pid 3602757/.test(reaped.cause) && /pid 1863554 at age 313 s/.test(reaped.cause));
+  assert.ok(browserCause(lost, line.replace("age_s=313", "age_s=120")).retryReadOnly, "a browser reaped young is retried for a read-only run");
   assert.ok(!browserCause(lost, line.replace("zellous-discord", "zellous")).retryReadOnly, "another project's reaped browser is not this run's");
   assert.ok(!browserCause(lost, line.replace("untracked-idle", "reset")).retryReadOnly);
   assert.ok(!browserCause(lost, "evt: browser-closed root=x pid=1").retryReadOnly);

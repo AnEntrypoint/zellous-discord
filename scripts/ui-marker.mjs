@@ -17,7 +17,7 @@ import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
 import { retireBrowserPosts } from "./lib/ui-retire.mjs";
-import { anchorExists, APP_READY, until, waitFor } from "./lib/wait.mjs";
+import { anchorExists, APP_READY, until, waitFor, stated } from "./lib/wait.mjs";
 import { scratchRoot, serviceLines } from "./lib/env.mjs";
 
 const nl = String.fromCharCode(10);
@@ -86,29 +86,29 @@ function browserSteps(guildName) {
   const cacheName = "eval=(function(){var sid=" + JSON.stringify(serverId) + ";var n=" + JSON.stringify(guildName) + ";var a=JSON.parse(localStorage.getItem('zn_servers')||'[]');var s=a.find(function(x){return x.id===sid});if(!s){a.push({id:sid,name:n})}else{s.name=n}localStorage.setItem('zn_servers',JSON.stringify(a));return 'cached'})()";
   const first = [
     until("app ready", APP_READY, 9000),
-    join,
-    until("channel listed", anchorExists("inference"), 8000),
-    cacheName,
-    channelClick("inference"),
-    until("inference input", inputFor("inference"), 2500),
+    stated("server", join),
+    until("channel listed", anchorExists("inference"), 8000, { state: "server" }),
+    stated("cache", cacheName),
+    stated("view", channelClick("inference")),
+    until("inference input", inputFor("inference"), 2500, { state: "view" }),
     focusInput(),
     "type=" + markers.inference,
     "press=Enter",
-    until("inference marker shown", shownMarker(markers.inference), 3500, { soft: true }),
+    until("inference marker shown", shownMarker(markers.inference), 3500, { soft: true, state: "view" }),
     capture("inference", markers.inference),
     "screenshot=" + screenshotPath
   ].join(nl);
   const second = [
-    channelClick("warez-and-wonders"),
-    until("warez input", inputFor("warez-and-wonders"), 2500),
+    stated("view", channelClick("warez-and-wonders")),
+    until("warez input", inputFor("warez-and-wonders"), 2500, { state: "view" }),
     focusInput(),
     "type=" + markers["warez-and-wonders"],
     "press=Enter",
-    until("warez marker shown", shownMarker(markers["warez-and-wonders"]), 3500, { soft: true }),
+    until("warez marker shown", shownMarker(markers["warez-and-wonders"]), 3500, { soft: true, state: "view" }),
     capture("warez", markers["warez-and-wonders"]),
     finalEvidence(guildName)
   ].join(nl);
-  return { first: [first, finalEvidence(guildName)].join(nl), second: [until("app ready again", APP_READY, 9000), join, until("channel listed again", anchorExists("warez-and-wonders"), 8000), cacheName, second].join(nl) };
+  return { first: [first, finalEvidence(guildName)].join(nl), second: [stated("server", join), until("channel listed again", anchorExists("warez-and-wonders"), 8000, { state: "server" }), stated("cache", cacheName), second].join(nl) };
 }
 
 function rootTag(event) {

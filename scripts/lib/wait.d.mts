@@ -1,7 +1,8 @@
 export function loadFactor(load?: number, cores?: number): number;
 export function guardMs(expectedMs: number, factor?: number): number;
 export function waitFor<T>(label: string, expectedMs: number, check: () => Promise<T> | T, options?: { guard?: number; intervalMs?: number; failed?: () => string | null }): Promise<T>;
-export function until(label: string, expression: string, expectedMs: number, options?: { guard?: number; soft?: boolean }): string;
+export function until(label: string, expression: string, expectedMs: number, options?: { guard?: number; soft?: boolean; state?: string }): string;
+export function stated(slot: string, line: string): string;
 export function bodyBudgetMs(body: string, factor?: number): number;
 export const BROWSER_BLOCK_CEILING_MS: number;
 export const BROWSER_SLICE_MS: number;

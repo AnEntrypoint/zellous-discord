@@ -5,7 +5,7 @@ import { loadConfigFromEnvFile } from "../dist/config.js";
 import { ownerHex, resolveServerId } from "../dist/identity.js";
 import { playwriterReadOnly } from "./playwriter.mjs";
 import { scratchRoot } from "./lib/env.mjs";
-import { until } from "./lib/wait.mjs";
+import { until, stated } from "./lib/wait.mjs";
 
 const nl = String.fromCharCode(10);
 
@@ -50,8 +50,8 @@ async function main() {
   const scratch = join(scratchRoot(), "zellous-discord");
   mkdirSync(scratch, { recursive: true });
   const shot = join(scratch, "voice-rail.png");
-  const first = ["url=https://anentrypoint.github.io/zellous/nostr-chat/", "wait=9000", joinStep, "wait=12000", "screenshot=" + shot].join(nl);
-  const second = [until("voice rail occupants", shows, 20000, { soft: true }), "wait=1000", probe].join(nl);
+  const first = [stated("server", joinStep), "wait=12000", "screenshot=" + shot].join(nl);
+  const second = [until("voice rail occupants", shows, 20000, { soft: true, state: "view" }), "wait=1000", probe].join(nl);
   const browser = await playwriterReadOnly(first, second);
   const value = JSON.parse(browser.secondEvalValues.at(-1));
   const health = await (await fetch(healthUrl, { signal: AbortSignal.timeout(10000) })).json();
