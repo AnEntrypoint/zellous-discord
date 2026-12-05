@@ -104,6 +104,7 @@
     "sb:live": "node scripts/sb-live-prepare.mjs",
     "voice:level": "node scripts/voice-level-probe.mjs",
     "agc:witness": "node scripts/agc-witness.mjs",
+    "older-reply:witness": "node scripts/older-reply-witness.mjs",
     "fidelity:witness": "node scripts/fidelity-witness.mjs",
     "mentions:witness": "node scripts/mentions-witness.mjs",
     "guests:witness": "node scripts/guests-witness.mjs",

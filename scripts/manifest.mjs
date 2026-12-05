@@ -61,6 +61,7 @@ const entries = [
   { name: "audio:quality", windows: ["offline"] },
   { name: "quality:probe", windows: ["offline"] },
   { name: "fidelity:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "older-reply:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "mentions:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "radio:probe", args: ["--self-test"], windows: ["offline"] },
