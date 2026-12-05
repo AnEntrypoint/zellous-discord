@@ -29,7 +29,7 @@ function logSince(offset) {
   return buffer.toString("utf8");
 }
 const CALL_CEILING_MS = 600000;
-const RESET_SECONDS = 180;
+const RESET_SECONDS = 480;
 const REPLY_CAP = 2000000;
 const APP_URL = "https://anentrypoint.github.io/zellous/nostr-chat/";
 

@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { judgeWitness, readFailure, recordRun } from "./live-page.mjs";
 
 const RELOADED = /Inspected target navigated or closed|Execution context was destroyed|Cannot find context with specified id/;
 const GONE = /error=fetch failed|Connection refused \(os error 111\)|gm MCP server exited|gm MCP \S+ gave no answer/;
+const UNANSWERED = /browser driver gave no result for ([a-z0-9 ]+?(?: reset)?):|gm MCP (\S+) gave no answer in (\d+)ms/;
 const BOOT_ERROR = /\[zellous boot\] (?!Took longer than)/;
 const OWN_MODULE = /Failed to fetch dynamically imported module: https:\/\/anentrypoint\.github\.io\/zellous\/b\/[0-9a-f]+\//;
 export const REDEPLOY_WINDOW_S = 900;
@@ -29,8 +34,20 @@ export function browserCause(message, added = "") {
   if (text.includes("browser warmup failed") && RELOADED.test(text)) return { cause: "the page reloaded itself during warmup, which zellous boot.js does once when boot takes over 25 s", harness: true, retry: true };
   const reaped = GONE.test(text) ? reapedByGuard(added) : null;
   if (reaped) return { cause: "the host browser guard (pid " + String(reaped.by) + ") reaped browser pid " + String(reaped.pid) + " at age " + String(reaped.ageSeconds) + " s as untracked-idle while this run was using it", harness: true, retry: false, retryReadOnly: reaped.ageSeconds <= 270 };
+  const silent = UNANSWERED.exec(text);
+  if (silent) return { cause: "driver not answering: " + (silent[1] ? "no result for " + silent[1] : "no answer to " + silent[2] + " in " + silent[3] + " ms"), harness: true, retry: false };
   if (GONE.test(text)) return { cause: "the browser or its driver went away mid-run", harness: true, retry: false };
   return { cause: "the witness failed against the live page", harness: false, retry: false };
+}
+
+function judged(found, said, source) {
+  const dir = mkdtempSync(join(tmpdir(), "zdb-cause-"));
+  try {
+    const paths = { run: join(dir, "run.json"), failure: join(dir, "failure.json") };
+    recordRun(found.harness ? "harness" : "page", found.cause, paths.run);
+    assert.equal(judgeWitness("witness", true, 0, "pin", paths), said);
+    assert.equal(readFailure("pin", paths.failure)?.source ?? null, source, "only a page failure makes the pin urgent");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 function selfTest() {
@@ -63,7 +80,16 @@ function selfTest() {
   assert.equal(redeployedAround(null, at), null);
   const old = browserCause("gm codemode failed: browser session too old to post: 181000ms");
   assert.ok(old.harness && !old.retry && !old.retryReadOnly);
-  console.log("BROWSER_CAUSE_SELF_TEST_PASS cases=18");
+  for (const [message, named] of [["gm codemode failed: browser driver gave no result for the start reset: {\"text\":\"timed out\"}", "no result for the start reset"], ["gm codemode failed: browser driver gave no result for warm0: {}", "no result for warm0"], ["gm MCP tools/call gave no answer in 570000ms", "no answer to tools/call in 570000 ms"]]) {
+    const found = browserCause(message);
+    assert.ok(found.harness && !found.retry && !found.retryReadOnly && found.cause === "driver not answering: " + named, found.cause);
+    judged(found, "not recorded against the live page: " + found.cause, null);
+  }
+  const refused = browserCause("gm codemode failed: browser start reset failed: profile locked");
+  assert.ok(!refused.harness, "a reset the driver answered with an error is not silence");
+  const page = browserCause("browser steps 3 failed: exit_code=1 error=evaluation threw: Error: wait not met");
+  judged(page, "recorded as a live-page failure: " + page.cause, "witness");
+  console.log("BROWSER_CAUSE_SELF_TEST_PASS cases=23");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) selfTest();

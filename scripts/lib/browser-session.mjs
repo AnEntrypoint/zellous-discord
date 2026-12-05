@@ -87,7 +87,8 @@ export async function runSession(gm, bodies, warmBlocks, readOnly, options = {})
   const age = function() { return now() - openedAt; };
   const reset = async function(what) {
     const done = await gm.browser_reset();
-    if (!done || done.ok !== true) throw new Error("browser " + what + " reset failed: " + String(done && done.error));
+    if (!done || done.ok === undefined) throw new Error("browser driver gave no result for the " + what + " reset: " + JSON.stringify(done ?? null).slice(0, 600));
+    if (done.ok !== true) throw new Error("browser " + what + " reset failed: " + String(done.error));
   };
   const send = async function(item) {
     const startedAt = now();
@@ -210,7 +211,10 @@ async function selfTest() {
   const silent = await drive(["eval=a"], true, function(raw) { return raw.includes("eval=a") ? { status: "timed_out" } : answered(true)(raw); }, 1000);
   assert.match(String(silent.result.failed), /driver gave no result for step0/);
   assert.ok(writes("press=Enter") && writes("eval=/*zdbPost*/1") && !writes("eval=1"));
-  console.log("BROWSER_SESSION_SELF_TEST_PASS cases=17");
+  const mute = { browser_reset: async function() { return { text: "timed out" }; }, browser: async function() { throw new Error("no browser after a silent reset"); } };
+  const unopened = await runSession(mute, ["eval=a"], [], true).catch(function(error) { return { failed: error.message }; });
+  assert.match(String(unopened.failed), /driver gave no result for the start reset/);
+  console.log("BROWSER_SESSION_SELF_TEST_PASS cases=18");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await selfTest();
