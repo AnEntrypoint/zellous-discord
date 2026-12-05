@@ -86,6 +86,26 @@ function assertResult(result) {
   assert.equal(result.secretFound, false, "secret value in output");
 }
 
+export function mergeParts(first, second, now = Date.now()) {
+  for (const [value, part] of [[first, "inference"], [second, "warez"]]) {
+    assert.equal(value.part, part, "missing result of the " + part + " witness");
+    assert.equal(value.ok, true, "missing live UI marker");
+    assert.ok(now - value.at < 3 * 3600000, "stale " + part + " result");
+    assert.equal(value.channels.length, 1, "missing live UI marker");
+    assert.equal(value.distFresh, true, "stale dist");
+    assert.equal(value.leftoverMarkerCount, 0, "witness marker left behind");
+    assert.equal(value.secretFound, false, "secret value in output");
+    assert.equal(value.activeUiFallback, false, "active-UI channel fallback");
+    assert.equal(value.unknownRoot?.suppressed, true, "unknown root is not fail-closed");
+    assert.equal(value.unknownRoot?.discordPostCount, 0, "unknown root posted to Discord");
+    assert.equal(value.liveServiceCount, 1, "more than one live service");
+  }
+  assert.equal(first.head, second.head, "the two results come from different trees");
+  assert.equal(first.serverId, second.serverId, "the two results name different servers");
+  assert.equal(first.channelCount, second.channelCount, "changed channel count");
+  return { ...second, browser: { ...first.browser, firstSteps: first.browser.steps, secondSteps: second.browser.steps, steps: first.browser.steps.concat(second.browser.steps), firstBody: first.browser.body, secondBody: second.browser.body }, channels: [first.channels[0], second.channels[0]] };
+}
+
 function selfTest() {
   const serverId = "test-server";
   const pubkey = "5db360ba057d70b60bc3514011c3998e77e8d7ddceaab6ce5a77b5b45371097e";
@@ -153,13 +173,19 @@ function selfTest() {
     try { assertResult(value); } catch { threw = true; }
     assert.ok(threw, label);
   }
-  console.log("UI_MARKER_RED_CHECK_SELF_TEST_PASS cases=" + String(cases.length));
+  const half = function(index, part) { return { ...base, part, head: "h", at: Date.now(), channels: [base.channels[index]], browser: { ...base.browser, steps: base.browser.steps, body: index === 0 ? firstBody : secondBody } }; };
+  assertResult({ ...mergeParts(half(0, "inference"), half(1, "warez")), serverId: base.serverId });
+  assert.throws(function() { mergeParts(half(0, "inference"), half(0, "inference")); }, /missing result of the warez/);
+  assert.throws(function() { mergeParts(half(0, "inference"), { ...half(1, "warez"), head: "other" }); }, /different trees/);
+  assert.throws(function() { mergeParts({ ...half(0, "inference"), at: 1 }, half(1, "warez")); }, /stale inference/);
+  console.log("UI_MARKER_RED_CHECK_SELF_TEST_PASS cases=" + String(cases.length + 4));
 }
 
 if (process.argv.includes("--self-test")) selfTest();
 else {
   const scratch = scratchRoot();
-  const result = JSON.parse(readFileSync(join(scratch, "zellous-discord", "ui-marker-result.json"), "utf8"));
+  const read = function(part) { return JSON.parse(readFileSync(join(scratch, "zellous-discord", "ui-marker-result-" + part + ".json"), "utf8")); };
+  const result = mergeParts(read("inference"), read("warez"));
   assertResult(result);
   console.log("UI_MARKER_RED_CHECK_PASS sendPath=live-zellous-ui channels=2 wrongChannel=0 unknownRootPosts=0");
 }
