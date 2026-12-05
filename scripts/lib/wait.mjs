@@ -40,6 +40,10 @@ function slice(label, expression, guard, soft, mark) {
 
 let waitCount = 0;
 
+export function stated(slot, line) {
+  return line.startsWith("eval=") ? "eval=/*zdbState:" + slot + "*/" + line.slice(5) : line;
+}
+
 export function until(label, expression, expectedMs, options = {}) {
   const guard = options.guard ?? guardMs(expectedMs);
   const slices = Math.max(1, Math.ceil(guard / BROWSER_SLICE_MS));
@@ -47,7 +51,7 @@ export function until(label, expression, expectedMs, options = {}) {
   const id = waitCount;
   return Array.from({ length: slices }, (_, index) => {
     const last = index === slices - 1;
-    return slice(label, expression, last ? guard - BROWSER_SLICE_MS * index : BROWSER_SLICE_MS, last ? options.soft === true : true, "zdbWaitId=" + String(id) + " zdbSlice=" + String(index));
+    return slice(label, expression, last ? guard - BROWSER_SLICE_MS * index : BROWSER_SLICE_MS, last ? options.soft === true : true, "zdbWaitId=" + String(id) + " zdbSlice=" + String(index) + (options.state ? " zdbState:" + options.state : ""));
   }).join("\n");
 }
 

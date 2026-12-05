@@ -9,7 +9,7 @@ import { playwriter } from "./playwriter.mjs";
 
 const nl = String.fromCharCode(10);
 import { probeStep } from "./profile-probe.mjs";
-import { anchorExists, APP_READY, until } from "./lib/wait.mjs";
+import { anchorExists, stated, until } from "./lib/wait.mjs";
 const channelId = "805320534370943016";
 
 export function assertAttribution(row, username, marker) {
@@ -48,8 +48,8 @@ async function main() {
     const join = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const open = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return String(x.getAttribute('title')).split(': published by the bridge')[0]==='warez-and-wonders'});if(!a)return 'missing channel';a.click();return 'clicked'})()";
     const probe = probeStep(marker);
-    const shown = until("attributed row", "String(" + probe.slice(5) + ").indexOf(" + JSON.stringify(username) + ")>=0", 20000, { soft: true });
-    const result = await playwriter(["url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), join, until("channel listed", anchorExists("warez-and-wonders"), 8000), open, shown].join(nl), probe);
+    const shown = until("attributed row", "String(" + probe.slice(5) + ").indexOf(" + JSON.stringify(username) + ")>=0", 20000, { soft: true, state: "view" });
+    const result = await playwriter([stated("server", join), until("channel listed", anchorExists("warez-and-wonders"), 8000, { state: "server" }), stated("view", open), shown].join(nl), probe);
     const row = JSON.parse(result.secondEvalValues.at(-1));
     assertAttribution(row, username, marker);
     const output = JSON.stringify({ username, row });

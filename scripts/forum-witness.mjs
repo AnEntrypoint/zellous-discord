@@ -14,7 +14,7 @@ import { hintFromMember, profileFromParts } from "../dist/live/profile.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { playwriter } from "./playwriter.mjs";
 import { retireBrowserPosts } from "./lib/ui-retire.mjs";
-import { anchorExists, APP_READY, loadFactor, pageGuardMs, until, waitFor } from "./lib/wait.mjs";
+import { anchorExists, APP_READY, loadFactor, pageGuardMs, until, waitFor, stated } from "./lib/wait.mjs";
 
 const nl = String.fromCharCode(10);
 const forumName = "forum-discussion";
@@ -114,8 +114,8 @@ async function main() {
     const create = "eval=(async function(){/*zdbPost*/var s=window.__zellous.state;var ch=s.currentChannelId;var sid=s.currentServerId;window.__zdbForum={};var post=await window.nostrForum.createPost(ch,sid," + JSON.stringify(zTitle) + "," + JSON.stringify(zBody) + ");var reply=await window.nostrForum.reply(post.id,post.pubkey," + JSON.stringify(zReply) + ");window.__zdbForum={post:post.id,reply:reply.id,pubkey:post.pubkey};/*zdbGuard=" + String(pageGuardMs(10000)) + "*/var ww=window.__zellous.wireweave;var held={};ww.pool.subscribe('zdb-forum-own',[{ids:[post.id,reply.id]}],function(e){held[e.id]=true});var from=Date.now();while(!(held[post.id]&&held[reply.id])){if(Date.now()-from>=" + String(pageGuardMs(10000)) + ")throw new Error('the relays never served the forum post and reply back');await new Promise(function(x){setTimeout(x,250)})}return JSON.stringify(window.__zdbForum)})()";
     const sidJoin = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const clear = "eval=(async function(){localStorage.removeItem('zn_servers');localStorage.removeItem('zn_lastServer');var urls=performance.getEntriesByType('resource').map(function(e){return e.name}).filter(function(u){return u.indexOf('anentrypoint.github.io')>=0&&/\\.(js|css|html)(\\?|$)/.test(u)});await Promise.all(urls.map(function(u){return fetch(u,{cache:'reload'}).catch(function(){return null})}));return 'fresh visitor'})()";
-    const listed = until("forum post listed", "JSON.parse(" + rowProbe.slice(5) + ").listed", 8000, { soft: true });
-    const browser = await playwriter([clear, "url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), sidJoin, until("forum listed", anchorExists(forumName), 8000)].join(nl), [openForum, listed, rowProbe, replyProbe].join(nl), create);
+    const listed = until("forum post listed", "JSON.parse(" + rowProbe.slice(5) + ").listed", 8000, { soft: true, state: "view" });
+    const browser = await playwriter([clear, "url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), stated("server", sidJoin), until("forum listed", anchorExists(forumName), 8000, { state: "server" })].join(nl), [stated("view", openForum), listed, rowProbe, replyProbe].join(nl), create);
     const made = JSON.parse(browser.evalValuesByBody[2][0]);
     cleanup.browser = made;
     const mirroredThreads = async function() {
