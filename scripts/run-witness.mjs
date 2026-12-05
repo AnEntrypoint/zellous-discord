@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { entriesNamed, manifest, windowEntries } from "./manifest.mjs";
+import { entriesNamed, limited, manifest, windowEntries } from "./manifest.mjs";
 
 const argv = process.argv.slice(2);
 
@@ -23,7 +23,8 @@ if (argv.includes("--list")) {
   } else {
     for (const entry of selected) {
       console.log("WITNESS " + entry.id);
-      execFileSync(entry.command, entry.commandArgs, { stdio: "inherit", timeout: 1200000 });
+      const limit = limited(entry);
+      execFileSync(limit.command, limit.args, { stdio: "inherit", timeout: (limit.seconds + 60) * 1000 });
     }
   }
 }
