@@ -104,6 +104,7 @@ const entries = [
   { name: "backup:scrub",args: ["--self-test"],windows: ["offline"] },
   { name: "ui:sweep",args: ["--self-test"],windows: ["offline"] },
   { name: "signals:delete",args: ["--self-test"],windows: ["offline"] },
+  { name: "browser:playwright",args: ["--self-test"],windows: ["offline"] },
   { name: "browser:queue",args: ["--self-test"],windows: ["offline"] },
   { name: "git check-ignore -v .env",command: "git",commandArgs: ["check-ignore", "-v", ".env"],windows: ["a"] },
   { name: "discover:query",windows: ["b"],live: true },
