@@ -5,7 +5,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from "nos
 
 const PREFIX = "zellous-rtc";
 const TYPES = ["offer", "answer", "ice", "relay", "bye"];
-export const KEEP_SECONDS = 7 * 86400;
+export const KEEP_SECONDS = 86400;
 export const BATCH = 100;
 const EXTRA_RELAYS = ["wss://relay.damus.io", "wss://nos.lol"];
 const PAGE = 500;
@@ -56,7 +56,7 @@ export async function readPaged(ask, authors, cutoff) {
     const answer = await ask({ kinds: [30078], authors, until, limit: PAGE });
     const before = found.size;
     for (const event of answer.events) found.set(event.id, event);
-    if (!answer.answered) return { events: [...found.values()], complete: false };
+    if (!answer.answered) return { events: [...found.values()], complete: false, cut: answer.cut };
     if (found.size === before) return { events: [...found.values()], complete: true };
     until = Math.min(...answer.events.map(function(event) { return event.created_at; }));
   }
@@ -73,6 +73,10 @@ function selfTest() {
   const d = function(type, from) { return "zellous-rtc:room:" + (from ?? mine) + ":peer:" + type + ":1"; };
   const good = make(key, d("ice"), cutoff - 1, [["p", "peer"], ["r", "room"]]);
   assert.ok(oldSignal(good, authors, cutoff));
+  assert.equal(KEEP_SECONDS, 86400);
+  assert.equal(unreachable({ complete: false, events: [], cut: "connection failed" }), true);
+  assert.equal(unreachable({ complete: false, events: [good], cut: "connection failed" }), false);
+  assert.equal(unreachable({ complete: false, events: [], cut: "rate-limited" }), false);
   for (const refused of [make(key, d("ice"), cutoff), make(other, d("ice", getPublicKey(other)), 1), make(key, d("ice", getPublicKey(other)), 1), make(key, "zellous-ban:server:target", 1), make(key, "zellous-voice:room", 1), make(key, "zellous-rtcx:room:" + mine + ":peer:ice:1", 1), make(key, d("roles"), 1), make(key, d("ice") + ":more", 1), make(key, d("ice"), 1, [["s", "server"]]), make(key, d("ice"), 1, [["t", "x"]]), make(key, d("ice"), 1, [["d", "zellous-ban:x"]]), make(key, d("ice"), 1, [], 5), { ...good, content: "changed" }]) assert.equal(oldSignal(refused, authors, cutoff), false);
   const many = Array.from({ length: 230 }, function(_, index) { return { id: String(index).padStart(64, "0"), pubkey: mine }; });
   const made = removals(many, new Map([[mine, key]]), cutoff);
@@ -80,7 +84,7 @@ function selfTest() {
   assert.ok(made.every(function(item) { return item.event.kind === 5 && verifyEvent(JSON.parse(JSON.stringify(item.event))) && item.event.tags.filter(function(tag) { return tag[0] === "e"; }).length === item.ids.length && item.event.tags[0].join() === "k,30078"; }));
   assert.equal(removals(many, new Map([[getPublicKey(other), other]]), cutoff).length, 0);
   assert.deepEqual(counts([good]), { records: 1, types: { ice: 1 }, rooms: 1, from: "1970-01-12", to: "1970-01-12" });
-  console.log("RTC_SIGNAL_DELETE_SELF_TEST_PASS cases=21");
+  console.log("RTC_SIGNAL_DELETE_SELF_TEST_PASS cases=25");
 }
 
 async function pagingSelfTest() {
@@ -95,6 +99,10 @@ async function pagingSelfTest() {
   assert.equal(reachedEnd([]), false);
 }
 
+export function unreachable(row) {
+  return !row.complete && row.events.length === 0 && /connection (failed|failure|timed out|refused)/.test(row.cut ?? "");
+}
+
 export function reachedEnd(reasons) {
   return reasons.length > 0 && reasons.every(function(item) { return String(item?.reason ?? item).includes("closed automatically on eose"); });
 }
@@ -105,9 +113,9 @@ function asker(relay, SimplePool) {
     return new Promise(function(done) {
       const events = [];
       let finished = false;
-      const end = function(answered) { if (finished) return; finished = true; clearTimeout(timer); pool.destroy(); done({ answered, events }); };
-      const timer = setTimeout(function() { end(false); }, 20000);
-      pool.subscribeManyEose([relay], filter, { maxWait: 15000, onevent: function(event) { events.push(event); }, onclose: function(reasons) { if (!reachedEnd(reasons)) console.log("RTC_SIGNAL_READ_CUT " + relay + " " + reasons.map(function(item) { return String(item?.reason ?? item); }).join(" ").slice(0, 160)); end(reachedEnd(reasons)); } });
+      const end = function(answered, cut) { if (finished) return; finished = true; clearTimeout(timer); pool.destroy(); done({ answered, events, cut }); };
+      const timer = setTimeout(function() { end(false, "no end in 20 s"); }, 20000);
+      pool.subscribeManyEose([relay], filter, { maxWait: 15000, onevent: function(event) { events.push(event); }, onclose: function(reasons) { const cut = reachedEnd(reasons) ? "" : reasons.map(function(item) { return String(item?.reason ?? item); }).join(" ").slice(0, 160); if (cut) console.log("RTC_SIGNAL_READ_CUT " + relay + " " + cut); end(!cut, cut); } });
     });
   };
 }
@@ -116,7 +124,7 @@ async function live(act) {
   const { loadConfigFromEnvFile } = await import("../dist/config.js");
   const identity = await import("../dist/identity.js");
   const { voiceBridgeKey } = await import("../dist/voice/zellous.js");
-  const { publishEach } = await import("./lib/relay-each.mjs");
+  const { publishAll } = await import("./lib/relay-each.mjs");
   const { SimplePool } = await import("nostr-tools");
   const { useWebSocketImplementation } = await import("nostr-tools/pool");
   useWebSocketImplementation(globalThis.WebSocket);
@@ -126,13 +134,13 @@ async function live(act) {
   const secrets = new Map(keys.map(function(item) { return [getPublicKey(item[1]), item[1]]; }));
   const labels = new Map(keys.map(function(item) { return [getPublicKey(item[1]), item[0]]; }));
   const authors = new Set(secrets.keys());
-  const relays = [...new Set(config.nostrRelays.concat(EXTRA_RELAYS))];
+  let relays = [...new Set(config.nostrRelays.concat(EXTRA_RELAYS))];
   const now = Math.floor(Date.now() / 1000);
   const cutoff = now - KEEP_SECONDS;
   const read = async function(until) {
     return Object.fromEntries(await Promise.all(relays.map(async function(relay) {
       const answer = await readPaged(asker(relay, SimplePool), [...authors], until);
-      return [relay, { complete: answer.complete, events: answer.events.filter(function(event) { return oldSignal(event, authors, until); }) }];
+      return [relay, { complete: answer.complete, cut: answer.cut, events: answer.events.filter(function(event) { return oldSignal(event, authors, until); }) }];
     })));
   };
   const before = await read(cutoff);
@@ -140,6 +148,9 @@ async function live(act) {
   console.log("RTC_SIGNAL_CUTOFF older than " + new Date(cutoff * 1000).toISOString());
   for (const relay of relays) console.log("RTC_SIGNAL_RELAY " + relay + " readComplete=" + String(before[relay].complete) + " " + JSON.stringify(counts(before[relay].events)));
   console.log("RTC_SIGNAL_TOTAL " + JSON.stringify(counts(union)));
+  const gone = relays.filter(function(relay) { return unreachable(before[relay]); });
+  if (gone.length) console.log("RTC_SIGNAL_UNREACHABLE " + gone.join(" ") + " not read again and sent nothing");
+  relays = relays.filter(function(relay) { return !gone.includes(relay); });
   for (const pubkey of authors) console.log("RTC_SIGNAL_KEY " + labels.get(pubkey) + " " + pubkey.slice(0, 8) + " records=" + String(union.filter(function(event) { return event.pubkey === pubkey; }).length));
   const younger = await read(now + 60);
   const chosen = new Set(union.map(function(event) { return event.id; }));
@@ -155,7 +166,7 @@ async function live(act) {
   const batches = removals(union, secrets, now);
   const answered = Object.fromEntries(relays.map(function(relay) { return [relay, { accepted: 0, refused: 0, last: "" }]; }));
   for (const [index, batch] of batches.entries()) {
-    const answers = await publishEach(config, relays, batch.event);
+    const answers = await publishAll(config, relays, batch.event);
     for (const relay of relays) {
       const ok = String(answers[relay]).startsWith("accepted");
       answered[relay][ok ? "accepted" : "refused"] += 1;

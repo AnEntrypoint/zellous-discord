@@ -19,6 +19,20 @@ export async function queryEach(relays, filters) {
   return Object.fromEntries(rows);
 }
 
+export async function publishAll(config, relays, event) {
+  useWebSocketImplementation(globalThis.WebSocket);
+  await acquireRelayBudget(config, 1);
+  return Object.fromEntries(await Promise.all(relays.map(async function(relay) {
+    const pool = new SimplePool({ enableReconnect: false });
+    try {
+      const settled = Promise.allSettled(pool.publish([relay], event)).then(function(results) {
+        return results[0].status === "fulfilled" ? "accepted " + String(results[0].value || "") : "refused: " + String(results[0].reason?.message ?? results[0].reason);
+      });
+      return [relay, String(await within(settled, 15000, "no answer in 15 s")).trim()];
+    } finally { pool.destroy(); }
+  })));
+}
+
 export async function publishEach(config, relays, event) {
   useWebSocketImplementation(globalThis.WebSocket);
   const answers = {};

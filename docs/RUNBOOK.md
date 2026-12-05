@@ -293,7 +293,11 @@ When a window witness that drove the browser fails for a cause that is not the h
 
 ### Old voice signals
 
-Signals (kind 30078, d zellous-rtc:...) carry connection addresses in clear and do not expire. npm run signals:delete lists, per relay, those signed by a bridge key and older than seven days; npm run signals:delete -- --delete asks every listed relay to delete them (NIP-09, which a relay may ignore) and counts what is still served. It writes the asked ids to data/rtc-signal-delete-<time>.json (mode 600).
+Signals (kind 30078, d zellous-rtc:...) carry connection addresses in clear and do not expire. Routine (owner dispatcher, 2026-12-05): at the start of a turn, if the newest data/rtc-signal-delete-*.json is older than a day, run the deletion. npm run signals:delete lists, per relay, those signed by a bridge key and older than 24 hours (never younger); a relay that cannot be connected to is noted and sent nothing; npm run signals:delete -- --delete asks every listed relay to delete them (NIP-09, which a relay may ignore) and counts what is still served. It writes the asked ids to data/rtc-signal-delete-<time>.json (mode 600).
+
+### Browser driver queue
+
+Before a window B, run npm run browser:queue through the gate under the label zellous-discord-probe: it asks the host driver for one browser reset and prints how long the request waited before the daemon began it and when it was answered.
 
 ### What hosted CI may check
 
