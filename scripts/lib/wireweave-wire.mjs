@@ -130,6 +130,7 @@ export const BARREL_ONLY = new Set([
   "src/capabilities/records.js",
   "src/feedback-form.js",
   "src/feedback-tools.js",
+  "src/presence-claim.js",
   "src/profile.js",
   "src/store-guest.js",
   "src/store-pairing.js",
