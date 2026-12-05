@@ -99,6 +99,7 @@ const entries = [
   { name: "alert-issues:probe",windows: ["chaos"], live: true },
   { name: "alert:probe",windows: ["a"] },
   { name: "backup:check",windows: ["a"] },
+  { name: "backup:scrub",args: ["--self-test"],windows: ["offline"] },
   { name: "git check-ignore -v .env",command: "git",commandArgs: ["check-ignore", "-v", ".env"],windows: ["a"] },
   { name: "discover:query",windows: ["b"],live: true },
   { name: "live:alignment",windows: ["b"],live: true },

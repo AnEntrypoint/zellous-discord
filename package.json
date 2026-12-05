@@ -51,6 +51,7 @@
     "backup:verify": "node dist/cli.js backup-verify",
     "backup:restore": "node dist/cli.js backup-restore",
     "backup:check": "node dist/cli.js backup-check",
+    "backup:scrub": "node scripts/backup-scrub.mjs",
     "alerts:check": "node dist/cli.js alerts",
     "ledger:compact": "node dist/cli.js ledger-compact",
     "ledger:text-check": "node scripts/ledger-text-check.mjs",
