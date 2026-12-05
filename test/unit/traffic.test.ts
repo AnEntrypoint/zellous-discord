@@ -15,3 +15,24 @@ test("relay frames are counted with what the same relay and other relays already
   assert.deepEqual(Object.keys(view.subscriptions), ["zdb-chat"]);
   assert.deepEqual(view.discordRest.routes, { "GET /channels/:id/messages/:id": 1 });
 });
+
+test("a repeat is told apart: twice for one request, again for a new request, or also on another subscription or connection", () => {
+  const meter = new TrafficMeter();
+  const first = {};
+  const second = {};
+  const url = "wss://a.example";
+  const req = (socket: object, sub: string) => meter.outgoing(url, JSON.stringify(["REQ", sub, {}]), socket);
+  const event = (socket: object, sub: string) => meter.incoming(url, JSON.stringify(["EVENT", sub, { id: "abcdef0123456789" }]), socket);
+  req(first, "chat-live");
+  event(first, "chat-live");
+  event(first, "chat-live");
+  req(first, "chat-live");
+  event(first, "chat-live");
+  req(first, "pages");
+  event(first, "pages");
+  event(second, "chat-live");
+  const pairs = meter.view().pairs["a.example"];
+  assert.deepEqual([pairs["chat-live"].events, pairs["chat-live"].twiceForOneReq, pairs["chat-live"].againForNewReq, pairs["chat-live"].alsoElsewhere, pairs["chat-live"].reqs], [4, 1, 1, 1, 2]);
+  assert.deepEqual([pairs.pages.events, pairs.pages.alsoElsewhere], [1, 1]);
+  assert.equal(meter.view().relays["a.example"].repeats, 4);
+});
