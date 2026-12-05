@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { redeployedAround, browserCause } from "./lib/browser-cause.mjs";
 import { recordRun } from "./lib/live-page.mjs";
 import { APP_READY, browserBlocks, guardMs, until } from "./lib/wait.mjs";
-import { BROWSER_MAX_AGE_MS, browserCode, budgeted } from "./lib/browser-session.mjs";
+import { BROWSER_MAX_AGE_MS, budgeted, runSession } from "./lib/browser-session.mjs";
 
 const gmServer = process.env.GM_MCP_SERVER || "/config/.gm-tools/gm-mcp-server.mjs";
 const repository = fileURLToPath(new URL("..", import.meta.url));
@@ -27,14 +28,17 @@ function logSince(offset) {
   try { readSync(handle, buffer, 0, buffer.length, from); } finally { closeSync(handle); }
   return buffer.toString("utf8");
 }
+const CALL_CEILING_MS = 600000;
+const RESET_SECONDS = 180;
+const REPLY_CAP = 2000000;
 const APP_URL = "https://anentrypoint.github.io/zellous/nostr-chat/";
 
 function warmBody() {
   return ["url=" + APP_URL, until("app ready", APP_READY, 9000)].join(nl);
 }
 
-async function dispatch(code, budget) {
-  const child = spawn(process.execPath, [gmServer], { stdio: ["pipe", "pipe", "ignore"], cwd: browserCwd, env: { ...process.env, ...(process.env.ZDB_SHARED_TMP ? { TMPDIR: process.env.ZDB_SHARED_TMP } : {}), GM_MCP_POLL_TIMEOUT_CEILING_MS: String(budget + 60000) } });
+async function dispatch(bodies, warm, readOnly) {
+  const child = spawn(process.execPath, [gmServer], { stdio: ["pipe", "pipe", "ignore"], cwd: browserCwd, env: { ...process.env, ...(process.env.ZDB_SHARED_TMP ? { TMPDIR: process.env.ZDB_SHARED_TMP } : {}), GM_MCP_POLL_TIMEOUT_CEILING_MS: String(CALL_CEILING_MS) } });
   const rl = createInterface({ input: child.stdout });
   const pending = new Map();
   let gone = null;
@@ -54,7 +58,10 @@ async function dispatch(code, budget) {
       pending.delete(message.id);
     }
   });
-  const request = function(id, method, params, limit) {
+  let sequence = 0;
+  const request = function(method, params, limit) {
+    sequence += 1;
+    const id = sequence;
     return new Promise(function(resolve, reject) {
       if (gone) { reject(new Error(gone)); return; }
       const timer = setTimeout(function() { pending.delete(id); reject(new Error("gm MCP " + method + " gave no answer in " + String(limit) + "ms")); }, limit);
@@ -62,16 +69,25 @@ async function dispatch(code, budget) {
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + nl);
     });
   };
-  try {
-    const init = await request(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "zdb-ui-witness", version: "1" } }, guardMs(5000));
-    assert.ok(init.result, "gm MCP initialize failed");
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + nl);
-    const reply = await request(2, "tools/call", { name: "gm_codemode", arguments: { code, cwd: browserCwd, parsed: true, timeout_seconds: Math.ceil((budget + 30000) / 1000) } }, budget + 60000);
+  const session = "zdb-ui-" + randomUUID();
+  const call = async function(verb, body, timeoutSeconds) {
+    const code = "const reply = await gm." + verb + "(" + JSON.stringify({ ...body, session_id: session, timeout_seconds: timeoutSeconds }) + "); if (!reply || typeof reply !== 'object') return {text: String(reply).slice(0, 600)}; return {ok: reply.ok, exit_code: reply.exit_code, error: reply.error, status: reply.status, task_id: reply.task_id, duration_ms: reply.duration_ms, console_events: (reply.console_events || []).slice(0, 6), steps: (reply.steps || []).map(function(step) { return {action: step.action}; }), pages: (reply.pages || []).map(function(page) { return {op: page.op, value: page.value}; })};";
+    const reply = await request("tools/call", { name: "gm_codemode", arguments: { code, cwd: browserCwd, parsed: true, max_chars: REPLY_CAP, timeout_seconds: timeoutSeconds + 30 } }, (timeoutSeconds + 90) * 1000);
     const text = (reply.result?.content ?? []).find(function(item) { return item.type === "text"; })?.text;
     assert.ok(text, "gm MCP returned no text");
     assert.ok(!text.startsWith("gm-mcp: gm_codemode code threw"), "gm codemode failed: " + text.slice(0, 1500));
     assert.ok(text.trimStart().startsWith("{"), "browser step failed: " + text.slice(0, 1500));
     return JSON.parse(text);
+  };
+  const gm = {
+    browser_reset: function() { return call("browser_reset", {}, RESET_SECONDS); },
+    browser: function(body) { return call("browser", { raw_body: body.raw_body, max_chars: body.max_chars, full_response: true }, body.timeout_seconds); }
+  };
+  try {
+    const init = await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "zdb-ui-witness", version: "1" } }, guardMs(5000));
+    assert.ok(init.result, "gm MCP initialize failed");
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + nl);
+    return await runSession(gm, bodies, warm, readOnly, { say: function(line) { console.log(line); } });
   } finally {
     child.removeAllListeners("exit");
     rl.close();
@@ -89,21 +105,19 @@ async function pageModified() {
   }
 }
 
-function reportAges(parsed) {
-  const seconds = function(ms) { return ms === null ? "none" : String(Math.round(ms / 1000)) + "s"; };
-  for (const timing of parsed.timings ?? []) console.log("BROWSER_STEP browser=" + String(timing.browser) + " " + timing.step + " at=" + seconds(timing.startedAtMs) + " took=" + seconds(timing.tookMs) + " engine=" + seconds(timing.engineMs));
-  (parsed.ages ?? []).forEach(function(age, index) { console.log("BROWSER_AGE browser=" + String(index + 1) + " " + seconds(age) + " limit=" + seconds(BROWSER_MAX_AGE_MS)); });
+function checkAges(parsed) {
+  const seconds = function(ms) { return String(Math.round(ms / 1000)) + "s"; };
   const over = (parsed.ages ?? []).filter(function(age) { return age > BROWSER_MAX_AGE_MS; });
   if (over.length) throw new Error("a browser lived " + seconds(Math.max(...over)) + ", over the " + seconds(BROWSER_MAX_AGE_MS) + " limit");
 }
 
-async function attempt(code, budget, readOnly) {
+async function attempt(bodies, warm, readOnly) {
   for (let tries = 1; ; tries += 1) {
     const offset = logSize();
     const began = new Date().toISOString();
     try {
-      const parsed = await dispatch(code, budget);
-      reportAges(parsed);
+      const parsed = await dispatch(bodies, warm, readOnly);
+      checkAges(parsed);
       if (parsed.failed) throw new Error("gm codemode failed: " + parsed.failed);
       recordRun("ok", "");
       return parsed;
@@ -136,11 +150,8 @@ export function playwriterReadOnly(...bodies) {
 async function witnessRun(readOnly, bodies) {
   const started = Date.now();
   const warm = browserBlocks(warmBody()).map(budgeted);
-  const blocks = bodies.flatMap(function(body, index) { return browserBlocks(body).map(function(block) { return { owner: index, ...budgeted(block) }; }); });
-  const budget = warm.concat(blocks).reduce(function(sum, item) { return sum + item.budget; }, 0);
-  const code = browserCode(blocks, warm, blocks.map(function(item) { return item.owner; }), readOnly);
-  const parsed = await attempt(code, budget * 3, readOnly);
-  console.log("BROWSER_RUN took " + String(Date.now() - started) + "ms of " + String(budget) + "ms budget");
+  const parsed = await attempt(bodies, warm, readOnly);
+  console.log("BROWSER_RUN took " + String(Date.now() - started) + "ms calls=" + String((parsed.timings ?? []).length) + " skipped=" + String(parsed.skipped));
   for (const wait of parsed.waits ?? []) console.log("BROWSER_WAIT " + wait);
   assert.equal(parsed.ok, true, "playwriter browser step failed");
   assert.equal(parsed.exitCode, 0, "playwriter browser exit code");

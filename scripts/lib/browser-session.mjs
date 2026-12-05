@@ -41,95 +41,140 @@ function entry(name, item, index, readOnly) {
   return { name: name + String(index), raw: item.raw, timeout: Math.ceil(item.budget / 1000) + 30, continues: item.continues, waits: item.waits, writes: !readOnly && writes(item.raw), state: name === "warm" ? [] : stateUpdates(item.raw) };
 }
 
-export function browserCode(blocks, warm, owners, readOnly) {
-  const warmList = warm.map(function(item, index) { return entry("warm", item, index, true); });
-  const stepList = blocks.map(function(item, index) { return entry("step", item, index, readOnly); });
-  return [
-    "const warm = " + JSON.stringify(warmList) + ";",
-    "const blocks = " + JSON.stringify(stepList) + ";",
-    "const owners = " + JSON.stringify(owners) + ";",
-    "const isWait = function(page) { return String(page.value).startsWith('{\\\"zdbWait'); };",
-    "const evals = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval' && !isWait(page); }).map(function(page) { return page.value; }); };",
-    "const waitsOf = function(part) { return (Array.isArray(part.pages) ? part.pages : []).filter(function(page) { return page.op === 'eval' && isWait(page); }).map(function(page) { return page.value; }); };",
-    "const stepsOf = function(part) { return Array.isArray(part.steps) ? part.steps.map(function(step) { return step.action; }) : []; };",
-    "const parts = [];",
-    "const timings = [];",
-    "const ages = [];",
-    "const state = {};",
-    "let met = {};",
-    "let openedAt = null;",
-    "let longest = 0;",
-    "let ran = 0;",
-    "let skipped = 0;",
-    "const age = function() { return Date.now() - openedAt; };",
-    "const reset = async function(what) { const done = await gm.browser_reset({}); if (!done || done.ok !== true) throw new Error('browser ' + what + ' reset failed: ' + String(done && done.error)); };",
-    "const send = async function(item) {",
-    "  const startedAt = Date.now();",
-    "  const timing = {browser: ages.length + 1, step: item.name, startedAtMs: age(), tookMs: null, engineMs: null};",
-    "  timings.push(timing);",
-    "  let part;",
-    "  try { part = await gm.browser({raw_body:item.raw,max_chars:" + String(replyCap) + ",full_response:true,timeout_seconds:item.timeout}); }",
-    "  finally { timing.tookMs = Date.now() - startedAt; longest = Math.max(longest, timing.tookMs); }",
-    "  if (typeof part === 'string') throw new Error('browser ' + item.name + ' returned text, not an object (reply cut at the character cap?): ' + part.slice(0, 600));",
-    "  timing.engineMs = Number(part.duration_ms) || 0;",
-    "  if (!part.ok || (part.exit_code !== undefined && part.exit_code !== 0)) throw new Error(item.name.startsWith('warm') ? 'browser warmup failed: ' + String(part.error) + ' console=' + JSON.stringify((part.console_events || []).slice(0, 6).map(function(event) { return String(event.text || event.message || '').slice(0, 300); })) : 'browser steps ' + item.name.slice(4) + ' failed: exit_code=' + String(part.exit_code) + ' error=' + String(part.error) + ' detail=' + JSON.stringify(part, function(key, value) { return typeof value === 'string' && value.length > 400 ? value.slice(0, 400) : value; }).slice(0, 1200));",
-    "  if (item.waits) met[item.waits] = waitsOf(part).length > 0 && JSON.parse(waitsOf(part).at(-1)).ok === true;",
-    "  return part;",
-    "};",
-    "const open = async function() {",
-    "  await reset('start');",
-    "  openedAt = Date.now();",
-    "  ran = 0;",
-    "  met = {};",
-    "  for (const item of warm) { if (item.continues && met[item.continues]) skipped += 1; else await send(item); }",
-    "  const lines = Object.values(state).flat();",
-    "  if (lines.length) await send({name:'restore', raw:'timeout=" + String(BROWSER_BLOCK_CEILING_MS) + "' + String.fromCharCode(10) + lines.join(String.fromCharCode(10)), timeout:" + String(Math.ceil(BROWSER_BLOCK_CEILING_MS / 1000) + 30) + ", waits:null});",
-    "};",
-    "const close = async function() { if (openedAt === null) return; ages.push(age()); openedAt = null; await reset('close'); };",
-    "let result;",
-    "try {",
-    "  await open();",
-    "  for (const item of blocks) {",
-    "    if (item.continues && met[item.continues]) { parts.push({skipped:true,pages:[],steps:[]}); skipped += 1; continue; }",
-    "    while (ran > 0 ? age() + longest > " + String(BROWSER_RELAUNCH_MS) + " : age() > " + String(BROWSER_RELAUNCH_MS) + ") {",
-    "      if (ages.length >= " + String(BROWSER_MOST_RELAUNCHES) + ") throw new Error('no step fits a browser at this load: relaunched ' + String(ages.length) + ' times');",
-    "      const kept = met;",
-    "      await close();",
-    "      await open();",
-    "      met = Object.assign(kept, met);",
-    "    }",
-    "    if (item.writes && age() > " + String(BROWSER_RELAUNCH_MS) + ") throw new Error('browser session too old to post: ' + String(age()) + 'ms');",
-    "    parts.push(await send(item));",
-    "    ran += 1;",
-    "    for (const update of item.state) state[update.slot] = update.replace ? update.lines : (state[update.slot] || []).concat(update.lines);",
-    "  }",
-    "  const perBody = function(read) { return Array.from({length: owners[owners.length - 1] + 1}, function(_, body) { return [].concat(...parts.filter(function(_part, index) { return owners[index] === body; }).map(read)); }); };",
-    "  const evalValuesByBody = perBody(evals);",
-    "  const stepsByBody = perBody(stepsOf);",
-    "  const last = parts.filter(function(part) { return !part.skipped; }).at(-1);",
-    "  result = {ok:last.ok,exitCode:last.exit_code,evalValues:[].concat(...evalValuesByBody),evalValuesByBody,stepsByBody,firstEvalValues:evalValuesByBody[0],secondEvalValues:evalValuesByBody[1],firstSteps:stepsByBody[0],secondSteps:stepsByBody[1],steps:[].concat(...stepsByBody),waits:[].concat(...parts.map(waitsOf))};",
-    "} catch (error) {",
-    "  result = {failed: String(error && error.message || error)};",
-    "} finally {",
-    "  await close();",
-    "}",
-    "return Object.assign(result, {ages, timings, skipped});"
-  ].join(nl);
+function isWait(page) {
+  return String(page.value).startsWith('{"zdbWait');
+}
+
+function pagesOf(part) {
+  return Array.isArray(part.pages) ? part.pages : [];
+}
+
+function evalsOf(part) {
+  return pagesOf(part).filter(function(page) { return page.op === "eval" && !isWait(page); }).map(function(page) { return page.value; });
+}
+
+function waitsOf(part) {
+  return pagesOf(part).filter(function(page) { return page.op === "eval" && isWait(page); }).map(function(page) { return page.value; });
+}
+
+function actionsOf(part) {
+  return Array.isArray(part.steps) ? part.steps.map(function(step) { return step.action; }) : [];
+}
+
+function stepFailure(name, part) {
+  if (part.ok === undefined) return "browser driver gave no result for " + name + ": " + JSON.stringify(part).slice(0, 600);
+  if (name.startsWith("warm")) return "browser warmup failed: " + String(part.error) + " console=" + JSON.stringify((part.console_events || []).slice(0, 6).map(function(event) { return String(event.text || event.message || "").slice(0, 300); }));
+  return "browser steps " + name.slice(4) + " failed: exit_code=" + String(part.exit_code) + " error=" + String(part.error) + " detail=" + JSON.stringify(part, function(key, value) { return typeof value === "string" && value.length > 400 ? value.slice(0, 400) : value; }).slice(0, 1200);
+}
+
+export async function runSession(gm, bodies, warmBlocks, readOnly, options = {}) {
+  const now = options.now ?? Date.now;
+  const say = options.say ?? function() {};
+  const blocks = bodies.flatMap(function(body, owner) { return browserBlocks(body).map(function(block) { return { owner, ...budgeted(block) }; }); });
+  const owners = blocks.map(function(item) { return item.owner; });
+  const warm = warmBlocks.map(function(item, index) { return entry("warm", item, index, true); });
+  const list = blocks.map(function(item, index) { return entry("step", item, index, readOnly); });
+  const parts = [];
+  const timings = [];
+  const ages = [];
+  const state = {};
+  let met = {};
+  let openedAt = null;
+  let longest = 0;
+  let ran = 0;
+  let skipped = 0;
+  const seconds = function(ms) { return String(Math.round(ms / 1000)) + "s"; };
+  const age = function() { return now() - openedAt; };
+  const reset = async function(what) {
+    const done = await gm.browser_reset();
+    if (!done || done.ok !== true) throw new Error("browser " + what + " reset failed: " + String(done && done.error));
+  };
+  const send = async function(item) {
+    const startedAt = now();
+    const timing = { browser: ages.length + 1, step: item.name, startedAtMs: age(), tookMs: null, engineMs: null };
+    timings.push(timing);
+    const label = "browser=" + String(timing.browser) + " " + item.name + " at=" + seconds(timing.startedAtMs);
+    say("BROWSER_STEP_START " + label);
+    let part;
+    try {
+      part = await gm.browser({ raw_body: item.raw, max_chars: replyCap, full_response: true, timeout_seconds: item.timeout });
+    } finally {
+      timing.tookMs = now() - startedAt;
+      timing.engineMs = part ? Number(part.duration_ms) || 0 : null;
+      longest = Math.max(longest, timing.tookMs);
+      say("BROWSER_STEP " + label + " took=" + seconds(timing.tookMs) + " engine=" + (timing.engineMs === null ? "none" : seconds(timing.engineMs)));
+    }
+    if (typeof part !== "object" || part === null) throw new Error("browser " + item.name + " returned text, not an object (reply cut at the character cap?): " + String(part).slice(0, 600));
+    if (!part.ok || (part.exit_code !== undefined && part.exit_code !== 0)) throw new Error(stepFailure(item.name, part));
+    if (item.waits) met[item.waits] = waitsOf(part).length > 0 && JSON.parse(waitsOf(part).at(-1)).ok === true;
+    return part;
+  };
+  const open = async function() {
+    await reset("start");
+    openedAt = now();
+    ran = 0;
+    met = {};
+    for (const item of warm) {
+      if (item.continues && met[item.continues]) skipped += 1;
+      else await send(item);
+    }
+    const lines = Object.values(state).flat();
+    if (lines.length) await send({ name: "restore", raw: ["timeout=" + String(BROWSER_BLOCK_CEILING_MS)].concat(lines).join(nl), timeout: Math.ceil(BROWSER_BLOCK_CEILING_MS / 1000) + 30, waits: null });
+  };
+  const close = async function() {
+    if (openedAt === null) return;
+    const lived = age();
+    ages.push(lived);
+    openedAt = null;
+    say("BROWSER_AGE browser=" + String(ages.length) + " " + seconds(lived) + " limit=" + seconds(BROWSER_MAX_AGE_MS));
+    await reset("close");
+  };
+  let result;
+  try {
+    await open();
+    for (const item of list) {
+      if (item.continues && met[item.continues]) {
+        parts.push({ skipped: true, pages: [], steps: [] });
+        skipped += 1;
+        continue;
+      }
+      while (ran > 0 ? age() + longest > BROWSER_RELAUNCH_MS : age() > BROWSER_RELAUNCH_MS) {
+        if (ages.length >= BROWSER_MOST_RELAUNCHES) throw new Error("no step fits a browser at this load: relaunched " + String(ages.length) + " times");
+        const kept = met;
+        await close();
+        await open();
+        met = Object.assign(kept, met);
+      }
+      if (item.writes && age() > BROWSER_RELAUNCH_MS) throw new Error("browser session too old to post: " + String(age()) + "ms");
+      parts.push(await send(item));
+      ran += 1;
+      for (const update of item.state) state[update.slot] = update.replace ? update.lines : (state[update.slot] || []).concat(update.lines);
+    }
+    const perBody = function(read) { return Array.from({ length: owners.at(-1) + 1 }, function(_, body) { return parts.filter(function(_part, index) { return owners[index] === body; }).flatMap(read); }); };
+    const evalValuesByBody = perBody(evalsOf);
+    const stepsByBody = perBody(actionsOf);
+    const last = parts.filter(function(part) { return !part.skipped; }).at(-1);
+    result = { ok: last.ok, exitCode: last.exit_code, evalValues: evalValuesByBody.flat(), evalValuesByBody, stepsByBody, firstEvalValues: evalValuesByBody[0], secondEvalValues: evalValuesByBody[1], firstSteps: stepsByBody[0], secondSteps: stepsByBody[1], steps: stepsByBody.flat(), waits: parts.flatMap(waitsOf) };
+  } catch (error) {
+    result = { failed: String(error && error.message || error) };
+  } finally {
+    await close().catch(function(error) { result = { failed: result?.failed ?? String(error.message || error) }; });
+  }
+  return Object.assign(result, { ages, timings, skipped });
 }
 
 async function drive(bodies, readOnly, answer, callMs) {
-  const blocks = bodies.flatMap(function(body, index) { return browserBlocks(body).map(function(block) { return { owner: index, ...budgeted(block) }; }); });
-  const warm = browserBlocks("url=https://app/\n" + until("app ready", "true", 9000, { guard: 200000 })).map(budgeted);
+  const warm = browserBlocks("url=https://app/" + nl + until("app ready", "true", 9000, { guard: 200000 })).map(budgeted);
   const sent = [];
+  const said = [];
   let resets = 0;
   let clock = 0;
   const gm = {
     browser_reset: async function() { resets += 1; return { ok: true }; },
     browser: async function(request) { sent.push(request.raw_body); clock += callMs; return answer(request.raw_body); }
   };
-  const run = new (Object.getPrototypeOf(async function() {}).constructor)("gm", "Date", browserCode(blocks, warm, blocks.map(function(item) { return item.owner; }), readOnly));
-  try { return { result: await run(gm, { now: function() { return clock; } }), sent, resets: () => resets }; }
-  catch (error) { return { error, sent, resets: () => resets }; }
+  const result = await runSession(gm, bodies, warm, readOnly, { now: function() { return clock; }, say: function(line) { said.push({ line, sent: sent.length }); } });
+  return { result, sent, said, resets: () => resets };
 }
 
 async function selfTest() {
@@ -159,8 +204,13 @@ async function selfTest() {
   const broken = await drive(["eval=a"], true, function(raw) { return raw.includes("eval=a") ? { ok: false, error: "fetch failed" } : answered(true)(raw); }, 1000);
   assert.match(String(broken.result.failed), /browser steps 0 failed/);
   assert.deepEqual(broken.result.ages, [2000]);
+  const live = await drive(["eval=a"], true, answered(true), 5000);
+  assert.ok(live.said.some(function(item) { return item.line.startsWith("BROWSER_STEP_START browser=1 step0") && item.sent === 1; }), "a step is printed before it is sent");
+  assert.ok(live.said.some(function(item) { return item.line.startsWith("BROWSER_STEP browser=1 step0 ") && item.line.includes("took=5s"); }));
+  const silent = await drive(["eval=a"], true, function(raw) { return raw.includes("eval=a") ? { status: "timed_out" } : answered(true)(raw); }, 1000);
+  assert.match(String(silent.result.failed), /driver gave no result for step0/);
   assert.ok(writes("press=Enter") && writes("eval=/*zdbPost*/1") && !writes("eval=1"));
-  console.log("BROWSER_SESSION_SELF_TEST_PASS cases=14");
+  console.log("BROWSER_SESSION_SELF_TEST_PASS cases=17");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await selfTest();
