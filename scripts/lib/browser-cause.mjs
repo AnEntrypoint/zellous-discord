@@ -4,6 +4,15 @@ import { pathToFileURL } from "node:url";
 const RELOADED = /Inspected target navigated or closed|Execution context was destroyed|Cannot find context with specified id/;
 const GONE = /error=fetch failed|Connection refused \(os error 111\)|gm MCP server exited|gm MCP \S+ gave no answer/;
 const BOOT_ERROR = /\[zellous boot\] (?!Took longer than)/;
+const OWN_MODULE = /Failed to fetch dynamically imported module: https:\/\/anentrypoint\.github\.io\/zellous\/b\/[0-9a-f]+\//;
+export const REDEPLOY_WINDOW_S = 900;
+
+export function redeployedAround(lastModified, failedAt) {
+  const deployed = Date.parse(String(lastModified ?? ""));
+  if (!Number.isFinite(deployed)) return null;
+  const seconds = Math.round((failedAt - deployed) / 1000);
+  return seconds <= REDEPLOY_WINDOW_S ? seconds : null;
+}
 
 const REAPED = /evt: browser-reaped root=\S*zellous-discord pid=(\d+) runner_pid=(\d+) reason=untracked-idle age_s=(\d+)/;
 
@@ -14,6 +23,7 @@ export function reapedByGuard(added) {
 
 export function browserCause(message, added = "") {
   const text = String(message);
+  if (BOOT_ERROR.test(text) && OWN_MODULE.test(text)) return { cause: "the live page threw while booting: it could not load a module of its own build", harness: false, retry: false, retryIfRedeployed: true };
   if (BOOT_ERROR.test(text)) return { cause: "the live page threw while booting", harness: false, retry: false };
   if (text.includes("browser warmup failed") && RELOADED.test(text)) return { cause: "the page reloaded itself during warmup, which zellous boot.js does once when boot takes over 25 s", harness: true, retry: true };
   const reaped = GONE.test(text) ? reapedByGuard(added) : null;
@@ -41,7 +51,15 @@ function selfTest() {
   assert.ok(!browserCause(lost, line.replace("untracked-idle", "reset")).retryReadOnly);
   assert.ok(!browserCause(lost, "evt: browser-closed root=x pid=1").retryReadOnly);
   assert.ok(!browserCause("browser steps 3 failed: error=evaluation threw: Error: wait not met", line).retryReadOnly, "a failed check is not retried because a browser was reaped");
-  console.log("BROWSER_CAUSE_SELF_TEST_PASS cases=11");
+  const swapped = browserCause("browser warmup failed: console=[\"[zellous boot] Uncaught TypeError: Failed to fetch dynamically imported module: https://anentrypoint.github.io/zellous/b/cd16847de45e/js/bridge/modules.js\"]");
+  assert.ok(swapped.retryIfRedeployed && !swapped.retry && !swapped.harness);
+  assert.ok(!threw.retryIfRedeployed, "another boot error is not a redeploy");
+  const at = Date.parse("2026-12-04T23:34:54Z");
+  assert.equal(redeployedAround("Fri, 04 Dec 2026 23:28:47 GMT", at), 367);
+  assert.equal(redeployedAround("Fri, 04 Dec 2026 23:35:20 GMT", at), -26);
+  assert.equal(redeployedAround("Fri, 04 Dec 2026 23:00:00 GMT", at), null);
+  assert.equal(redeployedAround(null, at), null);
+  console.log("BROWSER_CAUSE_SELF_TEST_PASS cases=17");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) selfTest();
