@@ -15,6 +15,7 @@ import { makeRadioSink } from "../radio/sink.js";
 import { applyGain } from "../radio/controller.js";
 import { AudioSettings } from "./audio-settings.js";
 import type { ClipSink } from "../soundboard/player.js";
+import type { PresenceFeed } from "./presence-feed.js";
 import { ZellousVoiceBridge } from "./zellous.js";
 import { ToneInjector } from "./tone.js";
 import { Metrics, type MetricSample } from "../observability.js";
@@ -312,6 +313,10 @@ export class VoiceReflection {
       push: (sourceId, pcm) => { const scaled = applyGain(pcm, this.settings.num("clipGain")); const a = this.toDiscordMixer.pushPcm(sourceId, scaled, true); const b = this.toZellousMixer.pushPcm(sourceId, scaled, true); return a || b; },
       drop: (sourceId) => { this.toDiscordMixer.drop(sourceId); this.toZellousMixer.drop(sourceId); }
     };
+  }
+
+  sharePresenceFeed(feed: PresenceFeed): void {
+    this.zellousBridge.presenceFeed = feed;
   }
 
   zellousVoice() {

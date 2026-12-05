@@ -41,6 +41,7 @@ import { staffOf, type PolicySource } from "../voice/moderation.js";
 import { DiscordAuthors } from "../live/discord-authors.js";
 import { DiscordAdmission } from "../live/discord-admission.js";
 import { ZellousRules } from "../live/room-rules.js";
+import { PresenceFeed } from "../voice/presence-feed.js";
 import { StaffDeletions } from "../live/staff-deletions.js";
 import { BridgeRole, type BridgeRolePorts } from "../live/bridge-role.js";
 
@@ -71,6 +72,8 @@ export class NostrAdapter implements BridgeAdapter {
   private readonly zellousBudget: AuthorBudget;
 
   private readonly nameWarned = new Map<string, number>();
+
+  readonly presenceFeed = new PresenceFeed();
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly mapping: MappingStore, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks = new MessageLinks(null)) {
     if (process.env.ZDBRIDGE_PROBE !== "1") relayBlocks.persistTo(join(config.bridgeStateDir, "relay-blocks.json"), config.nostrRelays);
@@ -422,6 +425,7 @@ export class NostrAdapter implements BridgeAdapter {
       this.sidePool.subscribe("zdb-voice-" + this.serverId, [{ kinds: [30078], "#d": [...byDTag.keys()], since: Math.floor(Date.now() / 1000) - 60 }], (event: Event) => {
         const dTag = (event.tags ?? []).find((tag: string[]) => tag[0] === "d")?.[1];
         const room = byDTag.get(String(dTag));
+        if (room) this.presenceFeed.publish(String(dTag), event);
         if (!room || !this.mapping.carries(String(room.discordId))) return;
         let data: { action?: string; ts?: number; bridge?: boolean } = {};
         try { data = JSON.parse(event.content); } catch { return; }
@@ -431,11 +435,12 @@ export class NostrAdapter implements BridgeAdapter {
         if (action === "leave" || Date.now() - ts <= PRESENCE_LIVE_MS) this.presenceModeration.presence(String(event.pubkey), action, Number(event.created_at));
         emit(tracker.observe(room, String(event.pubkey), action, ts, Date.now()));
       });
+      this.presenceFeed.cover([...byDTag.keys()]);
       this.logger.info("zellous voice presence watched", { rooms: rooms.length });
     };
     attach(0);
     timers.push(setInterval(() => { for (const transition of tracker.sweep(Date.now())) emit(transition); }, 10000));
-    return () => { for (const timer of timers) { clearTimeout(timer); clearInterval(timer); } admission.clear(); };
+    return () => { for (const timer of timers) { clearTimeout(timer); clearInterval(timer); } this.presenceFeed.cover([]); admission.clear(); };
   }
 
   async close(): Promise<void> {
