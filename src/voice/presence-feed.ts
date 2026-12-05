@@ -6,11 +6,17 @@ export class PresenceFeed {
   private covered = new Set<string>();
   private readonly latest = new Map<string, Map<string, Event>>();
   private readonly listeners = new Map<string, Set<PresenceListener>>();
+  private readonly watching = new Set<() => void>();
   shared = 0;
 
   cover(dTags: string[]): void {
     this.covered = new Set(dTags);
     for (const dTag of [...this.latest.keys()]) if (!this.covered.has(dTag)) this.latest.delete(dTag);
+    for (const changed of this.watching) changed();
+  }
+
+  onCover(changed: () => void): void {
+    this.watching.add(changed);
   }
 
   covers(dTag: string): boolean {
@@ -49,29 +55,56 @@ function presenceTag(id: string, filters: Filter[]): string | null {
   return tags.length === 1 ? tags[0] : null;
 }
 
+interface Wanted {
+  filters: Filter[];
+  onEvent: PresenceListener;
+  dTag: string;
+  detach: (() => void) | null;
+}
+
 const sharing = new WeakSet<SharablePool>();
 
 export function sharePresence(pool: SharablePool, feed: () => PresenceFeed | null): void {
   if (sharing.has(pool)) return;
   sharing.add(pool);
-  const attached = new Map<string, () => void>();
+  const wanted = new Map<string, Wanted>();
+  const followed = new WeakSet<PresenceFeed>();
   const subscribe = pool.subscribe.bind(pool);
   const unsubscribe = pool.unsubscribe.bind(pool);
-  const release = (id: string): boolean => {
-    const detach = attached.get(id);
-    detach?.();
-    return attached.delete(id);
+  const place = (): void => {
+    const source = feed();
+    for (const [id, item] of wanted) {
+      const covered = source?.covers(item.dTag) === true;
+      if (covered && !item.detach) {
+        unsubscribe(id);
+        item.detach = source.attach(item.dTag, item.onEvent);
+      } else if (!covered && item.detach) {
+        item.detach();
+        item.detach = null;
+        subscribe(id, item.filters, item.onEvent);
+      }
+    }
+  };
+  const forget = (id: string): boolean => {
+    const item = wanted.get(id);
+    item?.detach?.();
+    wanted.delete(id);
+    return Boolean(item?.detach);
   };
   pool.subscribe = (id, filters, onEvent, onEose) => {
-    const had = release(id);
+    forget(id);
     const source = feed();
     const dTag = onEose ? null : presenceTag(id, filters);
-    if (source && dTag && source.covers(dTag)) {
-      if (!had) unsubscribe(id);
-      attached.set(id, source.attach(dTag, onEvent));
+    if (!dTag) return subscribe(id, filters, onEvent, onEose);
+    if (source && !followed.has(source)) { followed.add(source); source.onCover(place); }
+    const item: Wanted = { filters, onEvent, dTag, detach: null };
+    wanted.set(id, item);
+    if (source?.covers(dTag)) {
+      unsubscribe(id);
+      item.detach = source.attach(dTag, onEvent);
       return id;
     }
-    return subscribe(id, filters, onEvent, onEose);
+    return subscribe(id, filters, onEvent);
   };
-  pool.unsubscribe = (id) => release(id) ? undefined : unsubscribe(id);
+  pool.unsubscribe = (id) => forget(id) ? undefined : unsubscribe(id);
 }
