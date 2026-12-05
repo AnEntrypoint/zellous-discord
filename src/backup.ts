@@ -218,6 +218,24 @@ export function readBackup(dir: string, passphrase?: string): Map<string, Buffer
   return out;
 }
 
+export function writeReplacement(dir: string, target: string, changed: Map<string, Buffer>, passphrase?: string): void {
+  const manifest = JSON.parse(readFileSync(join(dir, "MANIFEST.json"), "utf8")) as BackupManifest;
+  if (manifest.encrypted && !passphrase) throw new Error("this backup is encrypted: set BACKUP_PASSPHRASE");
+  rmSync(target, { recursive: true, force: true });
+  mkdirSync(target, { mode: 0o700 });
+  const files = manifest.files.map((entry) => {
+    const data = changed.get(entry.path);
+    if (!data) {
+      writeFileSync(join(target, entry.stored), readFileSync(join(dir, entry.stored)), { mode: 0o600 });
+      return entry;
+    }
+    const packed = gzipSync(data);
+    writeFileSync(join(target, entry.stored), manifest.encrypted ? encrypt(packed, passphrase ?? "") : packed, { mode: 0o600 });
+    return { ...entry, bytes: data.length, sha256: sha(data) };
+  });
+  writeFileSync(join(target, "MANIFEST.json"), JSON.stringify({ ...manifest, files }, null, 2), { mode: 0o600 });
+}
+
 export function verifyBackup(dir: string, options: { passphrase?: string; liveStateDir?: string } = {}): VerifyResult {
   const files = readBackup(dir, options.passphrase);
   for (const [path, data] of files) if (path.endsWith(".json")) JSON.parse(data.toString("utf8"));
