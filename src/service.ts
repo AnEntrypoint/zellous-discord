@@ -162,6 +162,7 @@ export class BridgeService {
       nostr.metrics = this.metrics;
       this.zellous = nostr;
     }
+    if (this.zellous instanceof NostrAdapter) this.voice.sharePresenceFeed(this.zellous.presenceFeed);
     if (this.discord instanceof DiscordAdapter && this.zellous instanceof NostrAdapter) await this.startCarry(resolvedConfig, mapping, this.discord, this.zellous);
     this.engine = new SyncEngine(this.discord, this.zellous, this.ledger, mapping, this.logger, this.voice!);
     if (this.discord instanceof DiscordAdapter) this.engine.viewable = () => discordViewAccess(resolvedConfig);
@@ -652,6 +653,7 @@ export class BridgeService {
       voiceEvidence: this.voice ? this.voice.evidence() : { source: "none", evidenceAt: null, ageMs: null },
       voiceInvalidTokenCount: this.voice ? this.voice.invalidIdentityCount() : 0,
       zellousVoiceBridge: this.voice ? this.voice.zellousVoice() : null,
+      sharedVoicePresence: this.zellous instanceof NostrAdapter ? this.zellous.presenceFeed.shared : 0,
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
       carry: this.carry ? this.carry.snapshot() : null,

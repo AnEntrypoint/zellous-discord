@@ -16,6 +16,7 @@ import { ModerationGate, type GuestAlias, type ModeratedVoice, type ModerationPo
 import { capAudioBandwidth, OPUS_MAX_KBPS } from "./limits.js";
 import type { WireAudioTrack, WireEvent, WireEventTarget, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
 import { PresencePace, type PacedVoice } from "./presence-pace.js";
+import { sharePresence, type PresenceFeed, type SharablePool } from "./presence-feed.js";
 
 type VoiceListener = (event: WireEvent<Record<string, unknown>>) => void;
 
@@ -141,6 +142,7 @@ export class ZellousVoiceBridge {
   private deadSessions: DeadSessionWatch | null = null;
   private moderation: ModerationGate | null = null;
   linkedBar: (pubkey: string) => "banned" | "timed-out" | null = () => null;
+  presenceFeed: PresenceFeed | null = null;
   private removedFrom: string | null = null;
   private guestAliases: (channelName: string) => GuestAlias[] = () => [];
 
@@ -330,6 +332,7 @@ export class ZellousVoiceBridge {
       roles.addEventListener("updated", () => { if (voice._qualityPending) voice._onQualityEvent?.(voice._qualityPending); this.moderation?.refresh(); });
     }
     const wire = this.ww as unknown as { policy: PolicySource; bans: { _mayModerate(serverId: string, author: string, target: string, action: string): boolean }; roles: { store: Map<string, { admins?: string[]; mods?: string[] }> }; pool: ModerationPool };
+    sharePresence(wire.pool as unknown as SharablePool, () => this.presenceFeed);
     const moderation = new ModerationGate({
       serverId: this.serverId,
       self: voiceBridgePubkey(this.config),
