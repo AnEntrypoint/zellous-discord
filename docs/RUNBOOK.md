@@ -295,9 +295,13 @@ When a window witness that drove the browser fails for a cause that is not the h
 
 Signals (kind 30078, d zellous-rtc:...) carry connection addresses in clear and do not expire. Routine (owner dispatcher, 2026-12-05): at the start of a turn, if the newest data/rtc-signal-delete-*.json is older than a day, run the deletion. npm run signals:delete lists, per relay, those signed by a bridge key and older than 24 hours (never younger); a relay that cannot be connected to is noted and sent nothing; npm run signals:delete -- --delete asks every listed relay to delete them (NIP-09, which a relay may ignore) and counts what is still served. It writes the asked ids to data/rtc-signal-delete-<time>.json (mode 600).
 
-### Browser driver queue
+### Browser driver (2026-12-05)
 
-Before a window B, run npm run browser:queue through the gate under the label zellous-discord-probe: it asks the host driver for one browser reset and prints how long the request waited before the daemon began it and when it was answered.
+Browser witnesses run on this host's Chromium (CHROME_EXE, default /usr/bin/chromium) through the shared playwright at /config/workspace/node_modules/playwright (read only; never install into it; ZDB_PLAYWRIGHT overrides). scripts/lib/playwright-driver.mjs takes the same step bodies as before (url, eval, wait, type, press, screenshot, timeout). The browser profile is data/browser-root (ZDB_BROWSER_ROOT); on first use its local storage is copied from the earlier witness profile so the witness identity stays the same. The age rule and per-step printing are unchanged. Every run prints BROWSER_DRIVER. ZDB_BROWSER_DRIVER=gm goes back to the host daemon. A browser that does not start or dies is "driver not answering"; a failed step counts against the page. npm run browser:playwright is the offline check.
+
+### Browser driver queue (gm fallback)
+
+Before a window B on the gm fallback, run npm run browser:queue through the gate under the label zellous-discord-probe: it asks the host driver for one browser reset and prints how long the request waited before the daemon began it and when it was answered.
 
 ### What hosted CI may check
 

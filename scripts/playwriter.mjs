@@ -8,6 +8,7 @@ import { redeployedAround, browserCause } from "./lib/browser-cause.mjs";
 import { recordRun } from "./lib/live-page.mjs";
 import { APP_READY, browserBlocks, guardMs, until } from "./lib/wait.mjs";
 import { BROWSER_MAX_AGE_MS, budgeted, runSession } from "./lib/browser-session.mjs";
+import { createDriver, openChromium } from "./lib/playwright-driver.mjs";
 
 const gmServer = process.env.GM_MCP_SERVER || "/config/.gm-tools/gm-mcp-server.mjs";
 const repository = fileURLToPath(new URL("..", import.meta.url));
@@ -96,6 +97,16 @@ async function dispatch(bodies, warm, readOnly) {
 }
 
 const REDEPLOY_WAIT_MS = 90000;
+export const DRIVER = process.env.ZDB_BROWSER_DRIVER || "playwright";
+
+async function dispatchPlaywright(bodies, warm, readOnly) {
+  const driver = createDriver(openChromium);
+  try {
+    return await runSession(driver, bodies, warm, readOnly, { say: function(line) { console.log(line); } });
+  } finally {
+    await driver.browser_reset();
+  }
+}
 
 async function pageModified() {
   try {
@@ -112,17 +123,19 @@ function checkAges(parsed) {
 }
 
 async function attempt(bodies, warm, readOnly) {
+  assert.ok(DRIVER === "playwright" || DRIVER === "gm", "ZDB_BROWSER_DRIVER must be playwright or gm");
+  console.log("BROWSER_DRIVER " + DRIVER);
   for (let tries = 1; ; tries += 1) {
-    const offset = logSize();
+    const offset = DRIVER === "gm" ? logSize() : 0;
     const began = new Date().toISOString();
     try {
-      const parsed = await dispatch(bodies, warm, readOnly);
+      const parsed = await (DRIVER === "gm" ? dispatch : dispatchPlaywright)(bodies, warm, readOnly);
       checkAges(parsed);
-      if (parsed.failed) throw new Error("gm codemode failed: " + parsed.failed);
+      if (parsed.failed) throw new Error(DRIVER + " browser failed: " + parsed.failed);
       recordRun("ok", "");
       return parsed;
     } catch (error) {
-      const added = logSince(offset);
+      const added = DRIVER === "gm" ? logSince(offset) : "";
       const found = browserCause(error.message, added);
       console.log("BROWSER_CAUSE " + found.cause);
       console.log("BROWSER_LIFE dispatched=" + began + " failed=" + new Date().toISOString() + " lived=" + String(Math.round((Date.now() - Date.parse(began)) / 1000)) + "s " + added.split(nl).filter(function(line) { return line.includes("evt: browser-"); }).map(function(line) { return line.replace(/root=\S+ /, ""); }).join(" | "));
