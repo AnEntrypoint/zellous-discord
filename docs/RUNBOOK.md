@@ -299,6 +299,10 @@ Signals (kind 30078, d zellous-rtc:...) carry connection addresses in clear and 
 
 Browser witnesses run on this host's Chromium (CHROME_EXE, default /usr/bin/chromium) through the shared playwright at /config/workspace/node_modules/playwright (read only; never install into it; ZDB_PLAYWRIGHT overrides). scripts/lib/playwright-driver.mjs takes the same step bodies as before (url, eval, wait, type, press, screenshot, timeout). The browser profile is data/browser-root (ZDB_BROWSER_ROOT); on first use its local storage is copied from the earlier witness profile so the witness identity stays the same. The age rule and per-step printing are unchanged. Every run prints BROWSER_DRIVER. ZDB_BROWSER_DRIVER=gm goes back to the host daemon. A browser that does not start or dies is "driver not answering"; a failed step counts against the page. npm run browser:playwright is the offline check.
 
+### serve:check expectations (2026-12-05)
+
+scripts/serve-health.mjs starts a short-lived read-only instance with voice joins off. It waits up to 90 s until /health shows exactly what that instance cannot have (message-content, presence and member-list while privileged intents are off, per-user-voice-reflection while no proof is carried) and a first successful policy read. Any other degraded feature fails the check by name, a missing expected one fails too, and so does a policy read that never succeeds (scripts/lib/serve-expect.mjs, npm run serve:expect -- --self-test).
+
 ### Browser driver queue (gm fallback)
 
 Before a window B on the gm fallback, run npm run browser:queue through the gate under the label zellous-discord-probe: it asks the host driver for one browser reset and prints how long the request waited before the daemon began it and when it was answered.

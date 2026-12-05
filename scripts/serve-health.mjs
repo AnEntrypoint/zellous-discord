@@ -2,18 +2,18 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { findSecretPattern, redactText } from "../dist/redaction.js";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { loadConfigFromEnvFile } from "../dist/config.js";
 import { emptyVoiceProof, mergeVoiceProof, voiceReadiness } from "../dist/voice/readiness.js";
 import { loadEvidence } from "../dist/voice/evidence.js";
 import { tolerate } from "./lib/env.mjs";
+import { expectedDegraded, serveFailure, settle } from "./lib/serve-expect.mjs";
 
 function findSecretPatternName(value) {
   return redactText(value);
 }
 
 const port = 8790;
+const SETTLE_MS = 90000;
 const child = spawn(process.execPath, ["dist/cli.js", "serve"], {
   env: { ...process.env, ZDBRIDGE_PROBE: "1", HEALTH_PORT: String(port), DISCORD_PRIVILEGED_INTENTS: "false", ZDBRIDGE_READ_ONLY: "1", VOICE_JOINS: "false", VOICE_PROBE_HZ: "0", VOICE_TEST_TONE_HZ: "0" },
   stdio: ["ignore", "pipe", "pipe"]
@@ -34,19 +34,21 @@ if (!response) {
   child.kill("SIGTERM");
   throw new Error("health fetch failed; redacted service output: " + findSecretPatternName(output).slice(0, 2000));
 }
-const health = await response.json();
-const expectedConfig = loadConfigFromEnvFile(".env", { ...process.env, DISCORD_PRIVILEGED_INTENTS: "false", HEALTH_PORT: String(port) });
 assert.equal(response.status, 200);
+const expectedConfig = loadConfigFromEnvFile(".env", { ...process.env, DISCORD_PRIVILEGED_INTENTS: "false", HEALTH_PORT: String(port) });
+const carried = loadEvidence(expectedConfig.bridgeStateDir);
+const readiness = voiceReadiness(expectedConfig, mergeVoiceProof(emptyVoiceProof(), carried ? carried.proof : null));
+const expected = expectedDegraded({ privileged: expectedConfig.privilegedIntentsEnabled, voiceComplete: readiness.complete });
+const began = Date.now();
+const { health, judged } = await settle(async function() { return await (await fetch("http://127.0.0.1:" + String(port) + "/health", { signal: AbortSignal.timeout(5000) })).json(); }, expected, { waitMs: SETTLE_MS, stepMs: 2000 });
+const settledMs = Date.now() - began;
+assert.equal(serveFailure(judged), null, serveFailure(judged) + " after " + String(settledMs) + " ms; output: " + findSecretPatternName(output).slice(-1500));
 assert.ok(["ok", "degraded", "degraded-idle"].includes(health.status));
 assert.equal(health.privilegedIntentsEnabled, expectedConfig.privilegedIntentsEnabled, "privileged-intent source of truth mismatch");
 assert.equal(health.gatewayIntents.includes("32768"), expectedConfig.privilegedIntentsEnabled, "gateway intent mismatch");
-for (const feature of ["message-content", "presence", "member-list"]) assert.ok(health.degradedFeatures.includes(feature), "hidden privileged-intent failure");
 assert.equal(health.voiceTokenCount, 2);
 assert.equal(health.ledgerHygiene.rewrittenAtStart, 0, "a probe serve rewrote the ledger it only reads");
 assert.equal(health.startup.channelListReads, 1, "startup read the Discord channel list " + String(health.startup.channelListReads) + " times");
-const proofPath = join(expectedConfig.bridgeStateDir, "voice-proof.json");
-const carried = loadEvidence(expectedConfig.bridgeStateDir);
-const readiness = voiceReadiness(expectedConfig, mergeVoiceProof(emptyVoiceProof(), carried ? carried.proof : null));
 assert.equal(health.voiceReflectionComplete, readiness.voiceReflectionComplete);
 assert.equal(health.voiceTokenCount, readiness.voiceTokenCount);
 assert.equal(health.voiceReadinessReason, readiness.reason);
@@ -80,4 +82,4 @@ if (child.exitCode === null) {
   }
 }
 
-console.log("SERVE_HEALTH_PASS pid=" + String(pid) + " status=" + health.status + " degraded=" + health.degradedFeatures.join(",") + " tokenExposure=false");
+console.log("SERVE_HEALTH_PASS pid=" + String(pid) + " status=" + health.status + " expectedOnly=" + health.degradedFeatures.join(",") + " policyRead=" + health.policyReads.health + " settledMs=" + String(settledMs) + " tokenExposure=false");
