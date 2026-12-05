@@ -23,6 +23,7 @@ export function reapedByGuard(added) {
 
 export function browserCause(message, added = "") {
   const text = String(message);
+  if (text.includes("browser session too old to post")) return { cause: "the browser was too old to post into and nothing was posted by that step", harness: true, retry: false };
   if (BOOT_ERROR.test(text) && OWN_MODULE.test(text)) return { cause: "the live page threw while booting: it could not load a module of its own build", harness: false, retry: false, retryIfRedeployed: true };
   if (BOOT_ERROR.test(text)) return { cause: "the live page threw while booting", harness: false, retry: false };
   if (text.includes("browser warmup failed") && RELOADED.test(text)) return { cause: "the page reloaded itself during warmup, which zellous boot.js does once when boot takes over 25 s", harness: true, retry: true };
@@ -59,7 +60,9 @@ function selfTest() {
   assert.equal(redeployedAround("Fri, 04 Dec 2026 23:35:20 GMT", at), -26);
   assert.equal(redeployedAround("Fri, 04 Dec 2026 23:00:00 GMT", at), null);
   assert.equal(redeployedAround(null, at), null);
-  console.log("BROWSER_CAUSE_SELF_TEST_PASS cases=17");
+  const old = browserCause("gm codemode failed: browser session too old to post: 181000ms");
+  assert.ok(old.harness && !old.retry && !old.retryReadOnly);
+  console.log("BROWSER_CAUSE_SELF_TEST_PASS cases=18");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) selfTest();

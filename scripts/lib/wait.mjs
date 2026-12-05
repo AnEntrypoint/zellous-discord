@@ -34,16 +34,20 @@ export async function waitFor(label, expectedMs, check, options = {}) {
   }
 }
 
-function slice(label, expression, guard, soft) {
-  return "eval=(async function(){/*zdbGuard=" + String(guard) + "*/var s=Date.now(),last='';for(;;){var v=false;try{v=await (async function(){return (" + expression + ")})()}catch(e){last=String(e&&e.message||e)}if(v)return JSON.stringify({zdbWait:" + JSON.stringify(label) + ",ok:true,ms:Date.now()-s});if(Date.now()-s>=" + String(guard) + "){var r={zdbWait:" + JSON.stringify(label) + ",ok:false,ms:Date.now()-s,error:last};if(" + String(soft) + ")return JSON.stringify(r);throw new Error('wait not met: '+JSON.stringify(r)+' page='+String(document.body&&document.body.innerText||'').slice(0,200))}await new Promise(function(x){setTimeout(x,250)})}})()";
+function slice(label, expression, guard, soft, mark) {
+  return "eval=(async function(){/*zdbGuard=" + String(guard) + "*//*" + mark + "*/var s=Date.now(),last='';for(;;){var v=false;try{v=await (async function(){return (" + expression + ")})()}catch(e){last=String(e&&e.message||e)}if(v)return JSON.stringify({zdbWait:" + JSON.stringify(label) + ",ok:true,ms:Date.now()-s});if(Date.now()-s>=" + String(guard) + "){var r={zdbWait:" + JSON.stringify(label) + ",ok:false,ms:Date.now()-s,error:last};if(" + String(soft) + ")return JSON.stringify(r);throw new Error('wait not met: '+JSON.stringify(r)+' page='+String(document.body&&document.body.innerText||'').slice(0,200))}await new Promise(function(x){setTimeout(x,250)})}})()";
 }
+
+let waitCount = 0;
 
 export function until(label, expression, expectedMs, options = {}) {
   const guard = options.guard ?? guardMs(expectedMs);
   const slices = Math.max(1, Math.ceil(guard / BROWSER_SLICE_MS));
+  waitCount += 1;
+  const id = waitCount;
   return Array.from({ length: slices }, (_, index) => {
     const last = index === slices - 1;
-    return slice(label, expression, last ? guard - BROWSER_SLICE_MS * index : BROWSER_SLICE_MS, last ? options.soft === true : true);
+    return slice(label, expression, last ? guard - BROWSER_SLICE_MS * index : BROWSER_SLICE_MS, last ? options.soft === true : true, "zdbWaitId=" + String(id) + " zdbSlice=" + String(index));
   }).join("\n");
 }
 
