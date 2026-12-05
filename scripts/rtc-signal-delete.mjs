@@ -54,9 +54,9 @@ export async function readPaged(ask, authors, cutoff) {
   let until = cutoff;
   for (let page = 0; page < MOST_PAGES; page += 1) {
     const answer = await ask({ kinds: [30078], authors, until, limit: PAGE });
-    if (!answer.answered) return { events: [...found.values()], complete: false };
     const before = found.size;
     for (const event of answer.events) found.set(event.id, event);
+    if (!answer.answered) return { events: [...found.values()], complete: false };
     if (found.size === before) return { events: [...found.values()], complete: true };
     until = Math.min(...answer.events.map(function(event) { return event.created_at; }));
   }
@@ -80,7 +80,7 @@ function selfTest() {
   assert.ok(made.every(function(item) { return item.event.kind === 5 && verifyEvent(JSON.parse(JSON.stringify(item.event))) && item.event.tags.filter(function(tag) { return tag[0] === "e"; }).length === item.ids.length && item.event.tags[0].join() === "k,30078"; }));
   assert.equal(removals(many, new Map([[getPublicKey(other), other]]), cutoff).length, 0);
   assert.deepEqual(counts([good]), { records: 1, types: { ice: 1 }, rooms: 1, from: "1970-01-12", to: "1970-01-12" });
-  console.log("RTC_SIGNAL_DELETE_SELF_TEST_PASS cases=18");
+  console.log("RTC_SIGNAL_DELETE_SELF_TEST_PASS cases=21");
 }
 
 async function pagingSelfTest() {
@@ -88,7 +88,15 @@ async function pagingSelfTest() {
   const ask = async function(filter) { return { answered: true, events: rows.filter(function(row) { return row.created_at <= filter.until; }).reverse().slice(0, 100) }; };
   const all = await readPaged(ask, ["a"], 1000);
   assert.ok(all.complete && all.events.length === 250);
-  assert.equal((await readPaged(async function() { return { answered: false, events: [] }; }, ["a"], 1000)).complete, false);
+  const cut = await readPaged(async function() { return { answered: false, events: rows.slice(0, 3) }; }, ["a"], 1000);
+  assert.ok(!cut.complete && cut.events.length === 3);
+  assert.equal(reachedEnd([{ url: "wss://a", reason: "closed automatically on eose" }]), true);
+  assert.equal(reachedEnd([{ url: "wss://a", reason: "rate-limited" }]), false);
+  assert.equal(reachedEnd([]), false);
+}
+
+export function reachedEnd(reasons) {
+  return reasons.length > 0 && reasons.every(function(item) { return String(item?.reason ?? item).includes("closed automatically on eose"); });
 }
 
 function asker(relay, SimplePool) {
@@ -99,7 +107,7 @@ function asker(relay, SimplePool) {
       let finished = false;
       const end = function(answered) { if (finished) return; finished = true; clearTimeout(timer); pool.destroy(); done({ answered, events }); };
       const timer = setTimeout(function() { end(false); }, 20000);
-      pool.subscribeManyEose([relay], filter, { maxWait: 15000, onevent: function(event) { events.push(event); }, onclose: function(reasons) { end(!reasons.some(function(reason) { return !String(reason).includes("closed automatically"); })); } });
+      pool.subscribeManyEose([relay], filter, { maxWait: 15000, onevent: function(event) { events.push(event); }, onclose: function(reasons) { end(reachedEnd(reasons)); } });
     });
   };
 }
