@@ -200,11 +200,11 @@ export class PublishMeter {
       constructor(...args: unknown[]) {
         super(...args);
         const listening = this as unknown as { addEventListener?(type: string, listener: (event: { data: unknown }) => void): void };
-        listening.addEventListener?.("message", (event) => { trafficMeter.incoming(this.url, event.data); });
+        listening.addEventListener?.("message", (event) => { trafficMeter.incoming(this.url, event.data, this); });
       }
 
       override send(data: unknown, ...rest: never[]): unknown {
-        trafficMeter.outgoing(this.url, data);
+        trafficMeter.outgoing(this.url, data, this);
         meter.frame(this.url, data);
         return super.send(data, ...rest);
       }
