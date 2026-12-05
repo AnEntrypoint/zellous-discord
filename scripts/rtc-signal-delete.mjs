@@ -107,7 +107,7 @@ function asker(relay, SimplePool) {
       let finished = false;
       const end = function(answered) { if (finished) return; finished = true; clearTimeout(timer); pool.destroy(); done({ answered, events }); };
       const timer = setTimeout(function() { end(false); }, 20000);
-      pool.subscribeManyEose([relay], filter, { maxWait: 15000, onevent: function(event) { events.push(event); }, onclose: function(reasons) { end(reachedEnd(reasons)); } });
+      pool.subscribeManyEose([relay], filter, { maxWait: 15000, onevent: function(event) { events.push(event); }, onclose: function(reasons) { if (!reachedEnd(reasons)) console.log("RTC_SIGNAL_READ_CUT " + relay + " " + reasons.map(function(item) { return String(item?.reason ?? item); }).join(" ").slice(0, 160)); end(reachedEnd(reasons)); } });
     });
   };
 }
@@ -142,8 +142,12 @@ async function live(act) {
   console.log("RTC_SIGNAL_TOTAL " + JSON.stringify(counts(union)));
   for (const pubkey of authors) console.log("RTC_SIGNAL_KEY " + labels.get(pubkey) + " " + pubkey.slice(0, 8) + " records=" + String(union.filter(function(event) { return event.pubkey === pubkey; }).length));
   const younger = await read(now + 60);
-  const all = new Set(Object.values(younger).flatMap(function(row) { return row.events; }).map(function(event) { return event.id; }));
-  console.log("RTC_SIGNAL_KEPT_YOUNGER " + String(all.size - union.filter(function(event) { return all.has(event.id); }).length));
+  const chosen = new Set(union.map(function(event) { return event.id; }));
+  const kept = [...new Map(Object.values(younger).flatMap(function(row) { return row.events; }).filter(function(event) { return !chosen.has(event.id); }).map(function(event) { return [event.id, event]; })).values()];
+  console.log("RTC_SIGNAL_KEPT_YOUNGER " + String(kept.length));
+  const days = {};
+  for (const event of kept) { const key = labels.get(event.pubkey) + " " + new Date(event.created_at * 1000).toISOString().slice(0, 10); days[key] = (days[key] ?? 0) + 1; }
+  for (const key of Object.keys(days).sort()) console.log("RTC_SIGNAL_KEPT_DAY " + key + " " + String(days[key]));
   if (!act) { console.log("RTC_SIGNAL_DRY_RUN batches=" + String(removals(union, secrets, now).length) + " nothing published"); return; }
   const record = join(config.bridgeStateDir, "rtc-signal-delete-" + String(now) + ".json");
   writeFileSync(record, JSON.stringify({ at: now, cutoff, ids: union.map(function(event) { return event.id; }) }), { mode: 0o600 });
