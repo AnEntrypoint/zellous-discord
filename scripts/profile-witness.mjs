@@ -329,9 +329,12 @@ async function main() {
     mirrored = await waitFor("bot message mirrored", 10000, async function() { const seen = await relayEvents(config, root, botMarker); return seen.length > 0 ? seen : null; }, { intervalMs: 2000 });
     const joinStep = "eval=(async function(){var sid=" + JSON.stringify(serverId) + ";await window.__zellous.servers.join(sid);await window.__zellous.servers.switchTo(sid);return 'ready'})()";
     const open = "eval=(function(){var a=Array.from(document.querySelectorAll('a[title]')).find(function(x){return String(x.getAttribute('title')).split(': published by the bridge')[0]==='warez-and-wonders'});if(!a)return 'missing channel';a.click();return 'clicked'})()";
-    const shown = cases.map(function(item) { return until("row " + item.label, "(function(){var r=JSON.parse(" + probeStep(item.marker).slice(5) + ");return String(r.text).indexOf(" + JSON.stringify(item.expected.name) + ")>=0&&r.images.indexOf(" + JSON.stringify(item.expected.avatarUrl) + ")>=0})()", 15000, { soft: true, guard: guardMs(4000) }); });
-    const result = await playwriterReadOnly(["url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), joinStep, until("channel listed", anchorExists("warez-and-wonders"), 8000), open].join(nl), shown.join(nl), cases.map(function(item) { return probeStep(item.marker); }).join(nl));
-    const rows = result.evalValuesByBody[2].slice(-cases.length).map(function(value) { return JSON.parse(value); });
+    const probed = "[" + cases.map(function(item) { return probeStep(item.marker).slice(5); }).join(",") + "].map(function(text){return JSON.parse(text)})";
+    const wanted = JSON.stringify(cases.map(function(item) { return [item.expected.name, item.expected.avatarUrl]; }));
+    const shown = until("rows", "(function(){var rows=" + probed + ";return " + wanted + ".every(function(want,index){return String(rows[index].text).indexOf(want[0])>=0&&rows[index].images.indexOf(want[1])>=0})})()", 15000, { soft: true, guard: guardMs(4000) });
+    const result = await playwriterReadOnly(["url=https://anentrypoint.github.io/zellous/nostr-chat/", until("app ready", APP_READY, 9000), joinStep, until("channel listed", anchorExists("warez-and-wonders"), 8000), open].join(nl), shown, "eval=JSON.stringify(" + probed + ")");
+    const rows = JSON.parse(result.evalValuesByBody[2].at(-1));
+    assert.equal(rows.length, cases.length, "the browser did not answer for every case");
     const failures = [];
     const evidence = [];
     cases.forEach(function(item, index) {
