@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateSecretKey, finalizeEvent, getPublicKey, verifyEvent } from "nostr-tools/pure";
-import { notePending, pendingPath, readPending, sweepMarkers, writePending } from "./lib/ui-sweep.mjs";
+import { notePending, ownPostGone, pendingPath, readPending, sweepMarkers, writePending } from "./lib/ui-sweep.mjs";
 
 const NAMES = ["inference", "warez-and-wonders"];
 
@@ -66,7 +66,11 @@ async function selfTest() {
     const refused = await sweepMarkers({ ...io, secret: function() { return null; } }, config, [{ marker: mine, at: now }], now);
     assert.deepEqual(refused.left, [mine], "a post that cannot be signed stays pending");
     assert.equal(refused.unsigned, 1);
-    console.log("UI_SWEEP_SELF_TEST_PASS cases=9");
+    assert.equal(ownPostGone(refused, mine), false);
+    assert.equal(ownPostGone({ ...report, left: [unseen] }, mine), true, "another run's marker that never reached a relay does not fail this run");
+    assert.equal(ownPostGone({ ...report, left: [mine] }, mine), false);
+    assert.equal(ownPostGone(null, mine), false);
+    console.log("UI_SWEEP_SELF_TEST_PASS cases=13");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
