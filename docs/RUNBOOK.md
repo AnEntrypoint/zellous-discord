@@ -291,6 +291,10 @@ The driver (scripts/playwriter.mjs) names a cause for every failed browser run (
 
 When a window witness that drove the browser fails for a cause that is not the harness's, scripts/final-window.mjs records it in data/live-page-failure.json, which turns pin-drift red if the bridge lags and allows an early follow; the same witness passing clears it.
 
+### Old voice signals
+
+Signals (kind 30078, d zellous-rtc:...) carry connection addresses in clear and do not expire. npm run signals:delete lists, per relay, those signed by a bridge key and older than seven days; npm run signals:delete -- --delete asks every listed relay to delete them (NIP-09, which a relay may ignore) and counts what is still served. It writes the asked ids to data/rtc-signal-delete-<time>.json (mode 600).
+
 ### What hosted CI may check
 
 Hosted CI builds the runtime image with its npm cache and runs the pin monitor. Checks run on this host through the gate. One exception, decided by the owner on 2026-12-03: the two image inspection steps in .github/workflows/ci.yml stay in CI, because they need a docker daemon this host lacks. They assert that the image runs unprivileged and holds no secrets or state (no .env, ledger, tests or docs), and that it declares the /ready health check. Nothing else that this host can run is added to CI.
