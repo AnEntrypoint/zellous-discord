@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { browserCause } from "./lib/browser-cause.mjs";
+import { redeployedAround, browserCause } from "./lib/browser-cause.mjs";
 import { recordRun } from "./lib/live-page.mjs";
 import { APP_READY, bodyBudgetMs, browserBlocks, guardMs, until } from "./lib/wait.mjs";
 
@@ -119,6 +119,16 @@ async function dispatch(code, budget) {
   }
 }
 
+const REDEPLOY_WAIT_MS = 90000;
+
+async function pageModified() {
+  try {
+    return (await fetch("https://anentrypoint.github.io/zellous/nostr-chat/", { method: "HEAD", signal: AbortSignal.timeout(15000) })).headers.get("last-modified");
+  } catch {
+    return null;
+  }
+}
+
 async function attempt(code, budget, readOnly) {
   for (let tries = 1; ; tries += 1) {
     const offset = logSize();
@@ -133,6 +143,12 @@ async function attempt(code, budget, readOnly) {
       console.log("BROWSER_CAUSE " + found.cause);
       console.log("BROWSER_LIFE dispatched=" + began + " failed=" + new Date().toISOString() + " " + added.split(nl).filter(function(line) { return line.includes("evt: browser-"); }).map(function(line) { return line.replace(/root=\S+ /, ""); }).join(" | "));
       if ((found.retry || (readOnly && found.retryReadOnly)) && tries === 1) { console.log("BROWSER_RETRY once: " + found.cause); continue; }
+      const redeployed = readOnly && found.retryIfRedeployed && tries === 1 ? redeployedAround(await pageModified(), Date.now()) : null;
+      if (redeployed !== null) {
+        console.log("BROWSER_RETRY once in " + String(REDEPLOY_WAIT_MS / 1000) + " s: " + found.cause + ", and the page was redeployed " + String(redeployed) + " s before");
+        await new Promise(function(resolve) { setTimeout(resolve, REDEPLOY_WAIT_MS); });
+        continue;
+      }
       recordRun(found.harness ? "harness" : "page", found.cause + ": " + String(error.message).slice(0, 300));
       throw error;
     }
