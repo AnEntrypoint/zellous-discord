@@ -51,7 +51,8 @@ function browserSteps(serverId, scratchDir, forumNames) {
   const forumA = forumSteps.slice(0, half).join(nl);
   const forumB = forumSteps.slice(half).join(nl);
   const third = [explore, until("discover card", "(function(){var r=JSON.parse(" + card.slice(5) + ");return r.found&&!!r.logoSrc})()", 7000, { soft: true }), card].join(nl);
-  return { first, second, forumA, forumB, third, screenshot };
+  const rejoin = [joinStep, until("channels listed again", requiredChannelNames.map(anchorExists).join("&&"), 9000, { soft: true })].join(nl);
+  return { first, second, rejoin, forumA, forumB, third, screenshot };
 }
 
 function tagValue(event, name) {
@@ -110,16 +111,18 @@ async function main() {
   const forumNames = discordChannels.filter(function(channel) { return channel.type === 15; }).map(function(channel) { return String(channel.name); }).sort();
   assert.ok(forumNames.length >= 2, "fewer than two public forum channels to open");
   const steps = browserSteps(serverId, scratchDir, forumNames);
-  const browser = await playwriterReadOnly(steps.first, steps.second, steps.forumA, steps.forumB, steps.third);
+  const browser = await playwriterReadOnly(steps.first, steps.second);
+  const forums = await playwriterReadOnly(steps.rejoin, steps.forumA, steps.forumB);
+  const discover = await playwriterReadOnly(steps.rejoin, steps.third);
   const evidence = JSON.parse(browser.secondEvalValues[0]);
-  const discoverCard = JSON.parse(browser.evalValuesByBody.at(-1).at(-1));
-  const forumOpen = [...browser.evalValuesByBody[2], ...browser.evalValuesByBody[3]].map(function(value) { try { return JSON.parse(value); } catch { return null; } }).filter(function(value) { return value && value.forumProbe; }).map(function(value) { return { name: value.name, type: value.type, opened: value.expectedId !== "" && value.currentId === value.expectedId, headerShowsName: value.headerShowsName, errors: value.errors }; });
+  const discoverCard = JSON.parse(discover.evalValuesByBody[1].at(-1));
+  const forumOpen = [...forums.evalValuesByBody[1], ...forums.evalValuesByBody[2]].map(function(value) { try { return JSON.parse(value); } catch { return null; } }).filter(function(value) { return value && value.forumProbe; }).map(function(value) { return { name: value.name, type: value.type, opened: value.expectedId !== "" && value.currentId === value.expectedId, headerShowsName: value.headerShowsName, errors: value.errors }; });
   evidence.browserPid = liveServicePid;
-  evidence.browserSteps = browser.steps;
+  evidence.browserSteps = [browser, forums, discover].flatMap(function(run) { return run.steps; });
   evidence.browserFirstSteps = browser.firstSteps;
   evidence.browserSecondSteps = browser.secondSteps;
   evidence.browserFirstBody = steps.first;
-  evidence.browserSecondBody = [steps.second, steps.forumA, steps.forumB, steps.third].join(nl);
+  evidence.browserSecondBody = [steps.second, steps.rejoin, steps.forumA, steps.forumB, steps.third].join(nl);
   evidence.browserSendPath = "live-zellous-ui";
   evidence.browserCachedOnly = false;
   assert.ok(String(evidence.url).includes("anentrypoint.github.io/zellous/nostr-chat/"), "witness did not use the live Zellous UI");
