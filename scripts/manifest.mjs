@@ -102,12 +102,13 @@ const entries = [
   { name: "alert:probe",windows: ["a"] },
   { name: "backup:check",windows: ["a"] },
   { name: "backup:scrub",args: ["--self-test"],windows: ["offline"] },
+  { name: "ui:sweep",args: ["--self-test"],windows: ["offline"] },
   { name: "git check-ignore -v .env",command: "git",commandArgs: ["check-ignore", "-v", ".env"],windows: ["a"] },
   { name: "discover:query",windows: ["b"],live: true },
   { name: "live:alignment",windows: ["b"],live: true },
   { name: "hidden-list:witness",windows: ["b"],live: true },
-  { name: "source:truth",windows: ["b"],live: true,browserEvidence: true },
-  { name: "voice:rail-witness",windows: ["b"],live: true },
+  { name: "source:truth",windows: ["b"],live: true,browser: true,browserEvidence: true },
+  { name: "voice:rail-witness",windows: ["b"],live: true,browser: true },
   { name: "source:red-check",windows: ["b"],live: true },
   { name: "presence:red-check",windows: ["b"],live: true },
   { name: "snapshot:reconcile",windows: ["b"],live: true },
@@ -116,14 +117,15 @@ const entries = [
   { name: "snapshot:red-check",windows: ["b"],live: true },
   { name: "channel-root:red-check",windows: ["b"],live: true },
   { name: "cleanup:red-check",windows: ["b"],live: true },
-  { name: "attribution:witness",windows: ["b"],live: true },
-  { name: "profile:witness",windows: ["b"],live: true },
+  { name: "attribution:witness",windows: ["b"],live: true,browser: true },
+  { name: "profile:witness",windows: ["b"],live: true,browser: true },
   { name: "tag:witness",windows: ["b"],live: true },
-  { name: "forum:witness",windows: ["b"],live: true },
+  { name: "forum:witness",windows: ["b"],live: true,browser: true },
   { name: "restart:resume",windows: ["b"],live: true },
   { name: "text:marker",windows: ["b"],live: true },
   { name: "text:red-check",windows: ["b"],live: true },
-  { name: "ui:marker",windows: ["b"],live: true },
+  { name: "ui:marker",args: ["--channel=inference"],windows: ["b"],live: true,browser: true,sweep: "ui:sweep" },
+  { name: "ui:marker",args: ["--channel=warez"],windows: ["b"],live: true,browser: true,sweep: "ui:sweep" },
   { name: "removal:witness",windows: ["b"],live: true },
   { name: "ui:marker-red-check",windows: ["b"],live: true },
   { name: "ledger:text-check",args: ["--clean"],windows: ["b"],live: true },
@@ -136,6 +138,14 @@ export const manifest = entries.map(function(entry) {
   const commandArgs = entry.commandArgs ?? ["run", entry.name, ...(args.length ? ["--", ...args] : [])];
   return { ...entry, args, command, commandArgs, id: [entry.name, ...args].join(" ") + " [" + entry.windows.join(",") + "]" };
 });
+
+export const WITNESS_LIMIT_S = 1200;
+export const BROWSER_WITNESS_LIMIT_S = 2400;
+
+export function limited(entry) {
+  const seconds = entry.browser ? BROWSER_WITNESS_LIMIT_S : WITNESS_LIMIT_S;
+  return { command: "timeout", args: ["--kill-after=30", String(seconds), entry.command, ...entry.commandArgs], seconds };
+}
 
 export function windowEntries(part) {
   const wanted = part === "a" ? ["offline", "a"] : [part];

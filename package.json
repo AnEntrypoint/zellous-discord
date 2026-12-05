@@ -63,6 +63,7 @@
     "channel-root:red-check": "node scripts/channel-root-red-check.mjs",
     "ui:marker": "node scripts/ui-marker.mjs",
     "ui:marker-red-check": "node scripts/ui-marker-red-check.mjs",
+    "ui:sweep": "node scripts/ui-sweep.mjs",
     "text:marker": "node scripts/text-marker.mjs",
     "text:red-check": "node scripts/text-red-check.mjs",
     "voice:red-check": "node scripts/voice-red-check.mjs",

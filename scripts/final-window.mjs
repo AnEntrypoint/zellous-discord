@@ -5,7 +5,7 @@ import { scratchRoot } from "./lib/env.mjs";
 import { readLivePin, runStartPin } from "./lib/live-pin.mjs";
 import { leftoverMessage, runInTmp } from "./lib/run-tmp.mjs";
 import { judgeWitness } from "./lib/live-page.mjs";
-import { windowEntries } from "./manifest.mjs";
+import { limited, windowEntries } from "./manifest.mjs";
 
 const evidencePath = join(scratchRoot(), "zellous-discord", "discover-evidence.txt");
 const part = process.argv.includes("--part=b") ? "b" : process.argv.includes("--part=offline") ? "offline" : "a";
@@ -52,8 +52,12 @@ try {
   for (const entry of commands) {
     console.log("WITNESS " + entry.command + " " + entry.commandArgs.join(" "));
     running = { name: entry.name, since: Date.now() };
-    const result = runInTmp(entry.command, entry.commandArgs, { timeout: 1200000 });
-    if (result.status !== 0 || result.error) throw Object.assign(new Error("Command failed: " + entry.command + " " + entry.commandArgs.join(" ") + (result.error ? " " + result.error.message : "")), { status: result.status || 1 });
+    const limit = limited(entry);
+    const result = runInTmp(limit.command, limit.args, { timeout: (limit.seconds + 60) * 1000 });
+    if (result.status !== 0 || result.error) {
+      if (entry.sweep) console.log("WITNESS_SWEEP " + entry.sweep + " exit=" + String(runInTmp("timeout", ["--kill-after=30", "600", "npm", "run", entry.sweep], { timeout: 660000 }).status));
+      throw Object.assign(new Error("Command failed: " + entry.command + " " + entry.commandArgs.join(" ") + (result.status === 124 ? " stopped at its " + String(limit.seconds) + " s limit" : "") + (result.error ? " " + result.error.message : "")), { status: result.status || 1 });
+    }
     if (result.left.length > 0) {
       console.log(leftoverMessage(entry.name, result.left));
       if (process.env.ZDB_TMP_REPORT_ONLY !== "1") throw new Error("temporary entries left behind by " + entry.name);
