@@ -24,7 +24,7 @@ import { PRESENCE_LIVE_MS, VoicePresenceTracker, zellousVoiceRoomId, type Presen
 import { VoiceAdmission } from "../voice/admission.js";
 import { join } from "node:path";
 import { watchAuthors, ZellousNames } from "../live/names.js";
-import { createNameRelays, createSecondLookup, relayRequestState, type DedicatedNamePool, type SecondLookup } from "../live/name-sources.js";
+import { createNameRelays, createSecondLookup, policyRelays, relayRequestState, type DedicatedNamePool, type SecondLookup } from "../live/name-sources.js";
 import { BRIDGE_TAG, resolveZellousMessage, rootChannelMap, editTarget } from "../live/source.js";
 import { InboundLanes } from "../live/lanes.js";
 import { mentionTagsOf } from "../live/mentions.js";
@@ -88,10 +88,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.staffDeletions = new StaffDeletions({
       serverId,
       relays: config.nostrRelays.length,
-      pool: {
-        subscribe: (id, filters, onEvent, onEose) => this.moderationRelays.subscribe(id, filters, onEvent, onEose ?? (() => undefined)),
-        unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id)
-      }
+      pool: policyRelays(this.moderationRelays)
     });
     this.writer.staff = this.staffDeletions;
     this.discordAdmission = new DiscordAdmission({
