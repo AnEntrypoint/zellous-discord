@@ -5,6 +5,8 @@ function judge(result) {
   assert.ok(result.maxPreset.sentKbps >= 400 && result.maxPreset.heardKbps >= 400 && result.maxPreset.toBridgeKbps >= 400, "the Max preset did not reach the other person and the bridge at its bitrate");
   assert.ok(result.fullQuality === "maintain-resolution", "a viewer asking for Full video did not reach the sender through the bridge hub");
   assert.ok(result.mutedPeer.rebuilds === 0, "a muted person's connection was rebuilt");
+  assert.ok(result.sealing.fromBridge > 0 && result.sealing.toBridge > 0 && result.sealing.plain === 0, "a voice signal to or from the bridge was not sealed");
+  assert.ok(result.sealing.stayKey && !result.sealing.clearAddress, "the bridge presence carries no stay key, or names an address in clear");
   assert.ok(result.lostJoin.bytes > 20000 && result.lostJoin.ms <= 40000, "a reloaded page whose join never reached the bridge got no audio through");
   assert.ok(result.screenSound.quietRms < 200 && result.screenSound.sharingRms > 500 && result.screenSound.mutedRms < 200, "shared screen sound did not reach the bridge, or muting did not silence it");
   assert.ok(result.hubClaim.effectiveKbps === 192 && result.hubClaim.hubKbps === 510, "the bridge hub claims a ceiling it does not apply");
@@ -18,11 +20,24 @@ function judge(result) {
   assert.ok(result.limits.hub === "bridge" && result.limits.videoRelays >= 1 && result.limits.discordVideo === false, "the published limits do not match what was measured");
 }
 
+function wireSealing(events, bridgeKey, roomId) {
+  const address = (event) => String(event.tags.find((tag) => tag[0] === "d")?.[1] ?? "");
+  const content = (event) => JSON.parse(event.content);
+  const signals = events.filter((event) => address(event).startsWith("zellous-rtc:"));
+  const toBridge = signals.filter((event) => event.tags.some((tag) => tag[0] === "p" && tag[1] === bridgeKey));
+  const fromBridge = signals.filter((event) => event.pubkey === bridgeKey);
+  const sealed = (event) => content(event).enc === "nip44-stay" && /^zellous-rtc:[^:]+:[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{16}$/.test(address(event)) && event.tags.some((tag) => tag[0] === "expiration");
+  const presence = events.find((event) => event.pubkey === bridgeKey && address(event) === "zellous-voice:" + roomId);
+  const shown = presence ? content(presence) : {};
+  return { fromBridge: fromBridge.filter(sealed).length, toBridge: toBridge.filter(sealed).length, plain: fromBridge.concat(toBridge).filter((event) => !sealed(event)).length, stayKey: /^[0-9a-f]{64}$/.test(String(shown.vk ?? "")), clearAddress: Array.isArray(shown.reflexive) && shown.reflexive.length > 0 };
+}
+
 if (process.argv.includes("--self-test")) {
-  const good = { mutedPeer: { rebuilds: 0 }, lostJoin: { ms: 14000, bytes: 30000 }, maxPreset: { sentKbps: 505, heardKbps: 500, toBridgeKbps: 500 }, fullQuality: "maintain-resolution", screenSound: { quietRms: 0, mutedRms: 0, sharingRms: 4000 }, audio: { sentKbps: 192, heardKbps: 190, toBridgeKbps: 192 }, hubClaim: { effectiveKbps: 192, hubKbps: 510 }, camera: { width: 1280, frames: 90, kbps: 580 }, lateViewer: { frames: 60 }, lowData: { oneAsksWidth: 1280, allAskWidth: 426, backWidth: 1280 }, codec: { warned: true, frames: 40 }, screen: { frames: 20 }, policy: { underKbps: 62, limitsKbps: 64, afterKbps: 190 }, limits: { hub: "bridge", videoRelays: 2, discordVideo: false } };
+  const good = { sealing: { fromBridge: 4, toBridge: 4, plain: 0, stayKey: true, clearAddress: false }, mutedPeer: { rebuilds: 0 }, lostJoin: { ms: 14000, bytes: 30000 }, maxPreset: { sentKbps: 505, heardKbps: 500, toBridgeKbps: 500 }, fullQuality: "maintain-resolution", screenSound: { quietRms: 0, mutedRms: 0, sharingRms: 4000 }, audio: { sentKbps: 192, heardKbps: 190, toBridgeKbps: 192 }, hubClaim: { effectiveKbps: 192, hubKbps: 510 }, camera: { width: 1280, frames: 90, kbps: 580 }, lateViewer: { frames: 60 }, lowData: { oneAsksWidth: 1280, allAskWidth: 426, backWidth: 1280 }, codec: { warned: true, frames: 40 }, screen: { frames: 20 }, policy: { underKbps: 62, limitsKbps: 64, afterKbps: 190 }, limits: { hub: "bridge", videoRelays: 2, discordVideo: false } };
   judge(good);
   judge({ ...good, lowData: { ...good.lowData, oneAsksWidth: 960, backWidth: 960 } });
   assert.throws(() => judge({ ...good, lowData: { ...good.lowData, backWidth: 427 } }));
+  for (const sealing of [{ plain: 1 }, { fromBridge: 0 }, { toBridge: 0 }, { stayKey: false }, { clearAddress: true }]) assert.throws(() => judge({ ...good, sealing: { ...good.sealing, ...sealing } }));
   for (const bad of [{ mutedPeer: { rebuilds: 1 } }, { lostJoin: { ms: 40000, bytes: 0 } }, { maxPreset: { sentKbps: 193, heardKbps: 193, toBridgeKbps: 193 } }, { fullQuality: "balanced" }, { screenSound: { quietRms: 0, mutedRms: 0, sharingRms: 0 } }, { screenSound: { quietRms: 0, mutedRms: 4000, sharingRms: 4000 } }, { audio: { ...good.audio, heardKbps: 1 } }, { hubClaim: { effectiveKbps: 128, hubKbps: 128 } }, { camera: { ...good.camera, frames: 0 } }, { lateViewer: { frames: 0 } }, { lowData: { ...good.lowData, oneAsksWidth: 426 } }, { lowData: { ...good.lowData, allAskWidth: 1280 } }, { codec: { warned: false, frames: 40 } }, { screen: { frames: 0 } }, { policy: { ...good.policy, underKbps: 190 } }, { limits: { ...good.limits, discordVideo: true } }]) assert.throws(() => judge({ ...good, ...bad }));
   console.log("AV_WITNESS_SELF_TEST_PASS");
   process.exit(0);
@@ -165,6 +180,7 @@ try {
   const reloadedAt = Date.now();
   await join("A", sender.secret, true);
   note("lostJoin", await until(async () => { const bytes = (heard.get(sender.key) ?? 0) - heardBefore; return { done: bytes > 20000, value: { ms: Date.now() - reloadedAt, bytes } }; }, 40000));
+  note("sealing", wireSealing(await pool.querySync([rig.relayUrl], { kinds: [30078], limit: 5000 }), bridge.ww.auth.pubkey, roomId));
   judge(result);
   console.log("AV_WITNESS_PASS isolated relay, headless browsers with a fake camera and microphone; nothing reached the live room");
 } catch (error) {
