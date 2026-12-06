@@ -48,7 +48,7 @@ import { setRadioResampler } from "./radio/decoder.js";
 import { setClipLimits } from "./soundboard/media.js";
 import { guildChannels } from "./discord-channels.js";
 import { QualityPolicy } from "./voice/quality-policy.js";
-import { channelListReads, discordRequestWithToken, onDiscordRateLimit } from "./discord-rest.js";
+import { channelListReads, discordRequestWithToken, onDiscordRateLimit, writeSamples } from "./discord-rest.js";
 import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, SOUND_COMMANDS, type SbRegistration } from "./soundboard/register.js";
@@ -283,6 +283,7 @@ export class BridgeService {
     }
     return [
       ...this.metrics.samples(),
+      ...writeSamples(),
       ...backup,
       ...(this.voice ? this.voice.metricSamples() : []),
       ...(this.voice ? this.voice.zellousForwardingSamples() : []),

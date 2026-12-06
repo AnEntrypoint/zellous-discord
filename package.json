@@ -69,6 +69,8 @@
     "browser:queue": "node scripts/browser-queue.mjs",
     "ui:sweep": "node scripts/ui-sweep.mjs",
     "text:marker": "node scripts/text-marker.mjs",
+    "carry:count": "node scripts/carry-count.mjs",
+    "post:once": "node scripts/post-once-witness.mjs",
     "text:red-check": "node scripts/text-red-check.mjs",
     "voice:red-check": "node scripts/voice-red-check.mjs",
     "relay:heal": "node scripts/relay-heal.mjs",
