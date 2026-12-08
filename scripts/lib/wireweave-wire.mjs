@@ -3,6 +3,7 @@ export const WIRE = new Set([
   "src/bans.js",
   "src/appeals.js",
   "src/link-outcomes.js",
+  "src/voice-carry.js",
   "src/chat-sealed.js",
   "src/policy/bots.js",
   "src/private-session.js",
