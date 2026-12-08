@@ -1,35 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CandidateHold, careForIce, CONNECT_PATIENCE_MS, embedCandidates, IceCare, summarize, type Attempt, type CaredPeer, type CaredVoice } from "../../src/voice/ice-care.js";
+import { careForIce, embedCandidates, IceCare, summarize, type Attempt, type CaredPeer, type CaredVoice } from "../../src/voice/ice-care.js";
 
 const description = (fragment: string) => ({ type: "answer", sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:" + fragment + "\r\n" });
 
-function connection() {
-  const added: string[] = [];
-  const pc = {
-    connectionState: "connecting",
-    remoteDescription: null as { sdp: string } | null,
-    addIceCandidate: async (candidate?: { candidate?: string; usernameFragment?: string | null }) => {
-      if (candidate?.usernameFragment && !pc.remoteDescription?.sdp.includes(candidate.usernameFragment)) throw new Error("No media section matched the ICE usernameFragment");
-      added.push(String(candidate?.candidate));
-    },
-    setRemoteDescription: async (value: { sdp?: string }) => { pc.remoteDescription = { sdp: String(value.sdp) }; }
-  };
-  return { pc, added };
-}
-
-test("a candidate of another negotiation is held and given to the connection that gets its description", async () => {
-  const hold = new CandidateHold();
-  const old = connection();
-  careForIce(old.pc, hold);
-  await old.pc.setRemoteDescription(description("aaaa"));
-  await old.pc.addIceCandidate({ candidate: "new-one", usernameFragment: "bbbb" });
-  await old.pc.addIceCandidate({ candidate: "current", usernameFragment: "aaaa" });
-  assert.deepEqual(old.added, ["current"]);
-  const next = connection();
-  careForIce(next.pc, hold);
-  await next.pc.setRemoteDescription(description("bbbb"));
-  assert.deepEqual(next.added, ["new-one"]);
+test("candidates from trickle and from the description are both tallied", async () => {
+  const pc = careForIce({ addIceCandidate: async () => undefined, setRemoteDescription: async () => undefined, zdbIce: undefined as { received: string[] } | undefined }, () => 1);
+  await (pc.addIceCandidate as (value: unknown) => Promise<unknown>)({ candidate: "candidate:1 1 udp 1 a 1 typ host" });
+  await (pc.setRemoteDescription as (value: unknown) => Promise<unknown>)({ sdp: "a=candidate:2 1 udp 1 b 2 typ srflx\r\n" });
+  assert.equal(summarize(pc.zdbIce?.received ?? []).srflx, 1);
+  assert.equal(summarize(pc.zdbIce?.received ?? []).host, 1);
 });
 
 test("gathered candidates travel inside the description of the same negotiation only", () => {
@@ -44,36 +24,30 @@ test("the candidate summary counts kinds and the distinct public ports a peer sh
   assert.deepEqual([summary.host, summary.mdns, summary.srflx, summary.srflxPorts, summary.tcp], [2, 1, 2, 2, 1]);
 });
 
-test("restarts wait for slow checks, redials back off and each attempt is reported once", () => {
+test("redials back off even when the closer redials at once, and the library's signal extras are kept", () => {
   let now = 100000;
-  const restarted: string[] = [];
   const dialled: string[] = [];
   const reports: Attempt[] = [];
+  const published: unknown[][] = [];
   const peers = new Map<string, CaredPeer>();
   const voice: CaredVoice = {
     peers,
-    _doIceRestart: (_peer, key) => { restarted.push(key); },
-    _maybeConnect: (key) => { dialled.push(key); peers.set(key, { pc: { connectionState: "connecting", zdbIce: { createdAt: now, received: [], held: 0, released: 0 } } }); }
+    _closePeer: (key) => { peers.delete(key); },
+    _maybeConnect: (key) => { dialled.push(key); peers.set(key, { pc: { connectionState: "connecting", zdbIce: { createdAt: now, received: [] } } }); },
+    _publishSignal: (...parts) => { published.push(parts); }
   };
   const care = new IceCare(() => voice, (attempt) => reports.push(attempt), () => now);
   care.install(voice);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     voice._maybeConnect?.("peer");
     care.tick();
-    const peer = peers.get("peer") as CaredPeer;
-    now += 8000;
-    voice._doIceRestart?.(peer, "peer", null);
-    if (peer.connectTimer) clearTimeout(peer.connectTimer);
-    now += CONNECT_PATIENCE_MS;
-    voice._doIceRestart?.(peer, "peer", null);
-    peers.delete("peer");
-    care.tick();
+    now += 17000;
+    voice._closePeer?.("peer");
   }
-  assert.equal(restarted.length, 3);
-  assert.equal(care.restartsDeferred, 3);
-  assert.equal(reports.filter((item) => item.outcome === "ended-never-connected").length, 3);
-  voice._maybeConnect?.("peer");
   assert.equal(dialled.length, 3);
+  assert.equal(reports.filter((item) => item.outcome === "ended-never-connected").length, 3);
   voice._maybeConnect?.("peer", true);
   assert.equal(dialled.length, 4);
+  voice._publishSignal?.("peer", "answer", { type: "answer", sdp: "v=0\r\n" }, { re: "abcd" });
+  assert.deepEqual(published[0][3], { re: "abcd" });
 });

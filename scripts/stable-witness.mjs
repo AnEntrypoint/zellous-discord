@@ -6,14 +6,13 @@ export function judgeStable(result) {
   assert.equal(result.iceAddFailures, 0, "a candidate was refused");
   assert.equal(result.rebuilds, 0, "the bridge rebuilt the connection");
   assert.ok(result.stalls === 0 && result.toBridgeBytes > 0 && result.toClientBytes > 0, "media did not flow both ways for the whole window");
-  assert.ok(result.heldReleased, "an injected candidate of another negotiation was not held");
 }
 
 if (process.argv.includes("--self-test")) {
-  const good = { seconds: 300, attempts: 1, iceAddFailures: 0, rebuilds: 0, stalls: 0, toBridgeBytes: 1, toClientBytes: 1, heldReleased: true };
+  const good = { seconds: 300, attempts: 1, iceAddFailures: 0, rebuilds: 0, stalls: 0, toBridgeBytes: 1, toClientBytes: 1 };
   judgeStable(good);
-  for (const bad of [{ seconds: 60 }, { attempts: 2 }, { iceAddFailures: 1 }, { rebuilds: 1 }, { stalls: 1 }, { toClientBytes: 0 }, { heldReleased: false }]) assert.throws(() => judgeStable({ ...good, ...bad }));
-  console.log("STABLE_WITNESS_SELF_TEST_PASS cases=8");
+  for (const bad of [{ seconds: 60 }, { attempts: 2 }, { iceAddFailures: 1 }, { rebuilds: 1 }, { stalls: 1 }, { toClientBytes: 0 }]) assert.throws(() => judgeStable({ ...good, ...bad }));
+  console.log("STABLE_WITNESS_SELF_TEST_PASS cases=7");
   process.exit(0);
 }
 
@@ -50,11 +49,6 @@ try {
   const connected = () => log.some((line) => line.message === "zellous voice connection" && line.meta.outcome === "connected");
   for (let at = 0; at < 120 && !connected(); at += 1) await sleep(500);
   assert.ok(connected(), "the labelled client never connected");
-  const connection = [...bridge.ww.voice.peers.values()][0].pc;
-  const fragment = /a=ice-ufrag:(\S+)/.exec(connection.remoteDescription.sdp)[1];
-  const early = { candidate: "candidate:9 1 udp 1 192.0.2.9 9 typ host", sdpMid: "0", sdpMLineIndex: 0, usernameFragment: fragment + "x" };
-  await connection.addIceCandidate(early);
-  const heldReleased = connection.zdbIce.held >= 1 && bridge.iceCare.candidates.take(fragment + "x").length === 1;
   const startedAt = Date.now();
   const first = await page.evaluate("rig.stats()");
   let previous = { client: first.audioIn, bridge: toBridgeBytes };
@@ -75,8 +69,7 @@ try {
     rebuilds: log.filter((line) => line.message === "zellous voice peer rebuilt").length + ends.length,
     stalls,
     toBridgeBytes: toBridgeBytes - baseBridge,
-    toClientBytes: last.audioIn - first.audioIn,
-    heldReleased
+    toClientBytes: last.audioIn - first.audioIn
   };
   console.log("STABLE_CONNECTION " + JSON.stringify(log.find((line) => line.message === "zellous voice connection").meta));
   console.log("STABLE_RESULT " + JSON.stringify(result));

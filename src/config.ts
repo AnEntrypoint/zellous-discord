@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { LogLevel } from "./logger.js";
 import { parseMentionMap } from "./live/render.js";
 
-export const LIVE_WIREWEAVE_PIN = "d4405dc3ef3f6659043bb0739013970684fca1cc";
+export const LIVE_WIREWEAVE_PIN = "00f13e1b9ec1de6046553075d6b7ccacf31bc7e0";
 export const DEVELOPMENT_WIREWEAVE_PIN = "4508d66ff4cd3fde31959cc8b998810f367be321";
 export const LIVE_PAGES_URL = "https://anentrypoint.github.io/zellous/";
 export const OWNER_NPUB = "npub1nz90wez9p4cj3csw35csqnhmw9lazz4l6709wgjyvkrrmq2xsugsx4cz42";
@@ -60,6 +60,7 @@ export interface Config {
   voiceTestToneHz: number;
   voiceProbeHz: number;
   voiceDiag: boolean;
+  voiceUdpPortRange: [number, number] | null;
   voiceKeepalive: boolean;
   voiceStableHub: boolean;
   voiceJoins: boolean;
@@ -116,6 +117,7 @@ const schema = z.object({
   VOICE_STABLE_HUB: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_KEEPALIVE: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_DIAG: z.enum(["true", "false", "1", "0"]).default("false"),
+  VOICE_UDP_PORT_RANGE: z.string().regex(/^$|^[0-9]{4,5}-[0-9]{4,5}$/).default(""),
   VOICE_PROBE_HZ: z.coerce.number().min(0).max(20000).default(0),
   DISCORD_WEBHOOKS: z.enum(["true", "false", "1", "0"]).default("true"),
   BRIDGE_MENTION_MAP: z.string().default(""),
@@ -219,6 +221,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     voiceAgcMaxGain: parsed.VOICE_AGC_MAX_GAIN,
     voiceProbeHz: parsed.VOICE_PROBE_HZ,
     voiceDiag: parsed.VOICE_DIAG === "true" || parsed.VOICE_DIAG === "1",
+    voiceUdpPortRange: parsed.VOICE_UDP_PORT_RANGE ? parsed.VOICE_UDP_PORT_RANGE.split("-").map(Number) as [number, number] : null,
     voiceKeepalive: parsed.VOICE_KEEPALIVE === "true" || parsed.VOICE_KEEPALIVE === "1",
     voiceStableHub: parsed.VOICE_STABLE_HUB === "true" || parsed.VOICE_STABLE_HUB === "1",
     voiceJoins: parsed.VOICE_JOINS === "true" || parsed.VOICE_JOINS === "1",

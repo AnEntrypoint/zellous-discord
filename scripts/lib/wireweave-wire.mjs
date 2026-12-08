@@ -62,6 +62,8 @@ export const WIRE = new Set([
   "src/voice-quality.js",
   "src/voice-room-id.js",
   "src/voice-seal.js",
+  "src/voice-negotiation.js",
+  "src/restart-ice.js",
   "src/voice-segment-frames.js",
   "src/voice-settings.js",
   "src/voice-stats.js",
