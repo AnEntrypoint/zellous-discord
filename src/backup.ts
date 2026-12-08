@@ -66,7 +66,7 @@ function sha(data: Buffer): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
-function encrypt(data: Buffer, passphrase: string): Buffer {
+export function encrypt(data: Buffer, passphrase: string): Buffer {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", scryptSync(passphrase, salt, 32), iv);
@@ -74,7 +74,7 @@ function encrypt(data: Buffer, passphrase: string): Buffer {
   return Buffer.concat([MAGIC, salt, iv, cipher.getAuthTag(), body]);
 }
 
-function decrypt(data: Buffer, passphrase: string): Buffer {
+export function decrypt(data: Buffer, passphrase: string): Buffer {
   if (!data.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error("backup file is not encrypted with this format");
   const salt = data.subarray(5, 21);
   const iv = data.subarray(21, 33);
@@ -84,7 +84,7 @@ function decrypt(data: Buffer, passphrase: string): Buffer {
   return Buffer.concat([decipher.update(data.subarray(49)), decipher.final()]);
 }
 
-function listFiles(stateDir: string): string[] {
+export function listFiles(stateDir: string): string[] {
   const found: string[] = [];
   for (const name of BACKUP_FILES) if (existsSync(join(stateDir, name))) found.push(name);
   const walk = (directory: string): void => {

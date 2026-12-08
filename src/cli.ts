@@ -8,6 +8,7 @@ import { voiceSmoke } from "./live/voice.js";
 import { cleanupDuplicateChannels, rollbackCleanup } from "./live/cleanup.js";
 import { BridgeService } from "./service.js";
 import { compactLedgerFile } from "./ledger-compact.js";
+import { ARCHIVE_DIR, archiveNames, makeArchive, restoreArchive } from "./archive.js";
 import { createBackup, resolveBackup, restoreBackup, runBackupCycle, verifyBackup } from "./backup.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,6 +38,18 @@ async function main(): Promise<void> {
     const result = await publishRoomSnapshot(config, serverId);
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === "archive-make" || command === "archive-restore") {
+    const config = loadConfigFromEnvFile();
+    const directory = process.env.ARCHIVE_DIR ?? ARCHIVE_DIR;
+    if (command === "archive-make") console.log(JSON.stringify(makeArchive(config.bridgeStateDir, ".env", directory, process.env.BACKUP_PASSPHRASE)));
+    else {
+      const [which, target] = [process.argv[3], process.argv[4]];
+      if (!which || !target) throw new Error("usage: archive-restore <file|latest> <new directory>");
+      const file = which === "latest" ? join(directory, archiveNames(directory)[0] ?? "none") : which;
+      console.log(JSON.stringify({ restored: restoreArchive(file, target, process.env.BACKUP_PASSPHRASE), target }));
+    }
     return;
   }
   if (command === "backup" || command === "backup-run" || command === "backup-verify" || command === "backup-restore" || command === "backup-check") {
