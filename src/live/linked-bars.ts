@@ -1,10 +1,8 @@
-import { nip19 } from "nostr-tools";
 import type { MetricSample } from "../observability.js";
 import type { ServerBar } from "./text-moderation.js";
 
 export const LINKED_REFRESH_MS = 60000;
 export const LINKED_FIRST_WAIT_MS = 5000;
-const PUBKEY = /^[0-9a-f]{64}$/;
 
 export interface DiscordAnswer {
   status: number;
@@ -37,24 +35,6 @@ export interface LinkedBarView {
   withheld: number;
 }
 
-export function linkedAccountMap(mentionMap: Map<string, string>): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const [alias, discordId] of mentionMap) {
-    let key = PUBKEY.test(alias) ? alias : "";
-    if (!key && alias.startsWith("npub1")) {
-      try {
-        const decoded = nip19.decode(alias);
-        if (decoded.type === "npub") key = decoded.data as string;
-      } catch { key = ""; }
-    }
-    if (!key) continue;
-    const ids = out.get(key) ?? [];
-    if (!ids.includes(discordId)) ids.push(discordId);
-    out.set(key, ids);
-  }
-  return out;
-}
-
 export class LinkedBars {
   private readonly accounts = new Map<string, Account>();
   private readonly now: () => number;
@@ -66,7 +46,13 @@ export class LinkedBars {
 
   constructor(private readonly ports: LinkedBarPorts) {
     this.now = ports.now ?? Date.now;
-    for (const ids of ports.accounts.values()) for (const id of ids) this.accounts.set(id, { timeoutUntil: null, banned: null, said: null });
+    this.sync();
+  }
+
+  sync(): void {
+    const wanted = new Set([...this.ports.accounts.values()].flat());
+    for (const id of wanted) if (!this.accounts.has(id)) this.accounts.set(id, { timeoutUntil: null, banned: null, said: null });
+    for (const id of [...this.accounts.keys()]) if (!wanted.has(id)) this.accounts.delete(id);
   }
 
   start(): void {
@@ -102,6 +88,7 @@ export class LinkedBars {
   }
 
   private async readAll(): Promise<void> {
+    this.sync();
     const guild = "/guilds/" + this.ports.guildId;
     if (this.accounts.size === 0) { this.noteBanRead((await this.ask(guild + "/bans?limit=1")).status); return; }
     for (const [id, account] of this.accounts) {

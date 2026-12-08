@@ -2,7 +2,6 @@ import type { BudgetOptions } from "./live/author-budget.js";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { LogLevel } from "./logger.js";
-import { parseMentionMap } from "./live/render.js";
 
 export const LIVE_WIREWEAVE_PIN = "548a18c12f165045a10bf90c24f4742b2e471ccd";
 export const DEVELOPMENT_WIREWEAVE_PIN = "4508d66ff4cd3fde31959cc8b998810f367be321";
@@ -66,7 +65,6 @@ export interface Config {
   voiceJoins: boolean;
   voiceGuests: boolean;
   discordWebhooks: boolean;
-  mentionMap: Map<string, string>;
   zellousBudget: BudgetOptions;
   voiceAgcTargetRms: number;
   voiceAgcMaxGain: number;
@@ -120,7 +118,6 @@ const schema = z.object({
   VOICE_UDP_PORT_RANGE: z.string().regex(/^$|^[0-9]{4,5}-[0-9]{4,5}$/).default(""),
   VOICE_PROBE_HZ: z.coerce.number().min(0).max(20000).default(0),
   DISCORD_WEBHOOKS: z.enum(["true", "false", "1", "0"]).default("true"),
-  BRIDGE_MENTION_MAP: z.string().default(""),
   VOICE_GUESTS: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_AGC_TARGET_RMS: z.coerce.number().min(0).max(12000).default(4500),
   VOICE_AGC_MAX_GAIN: z.coerce.number().min(1).max(8).default(3),
@@ -215,7 +212,6 @@ export function loadConfig(environment: Record<string, string>): Config {
     privilegedIntentsEnabled: parsed.DISCORD_PRIVILEGED_INTENTS === "true" || parsed.DISCORD_PRIVILEGED_INTENTS === "1",
     voiceTestToneHz: parsed.VOICE_TEST_TONE_HZ,
     discordWebhooks: parsed.DISCORD_WEBHOOKS === "true" || parsed.DISCORD_WEBHOOKS === "1",
-    mentionMap: parseMentionMap(parsed.BRIDGE_MENTION_MAP ?? ""),
     voiceGuests: parsed.VOICE_GUESTS === "true" || parsed.VOICE_GUESTS === "1",
     voiceAgcTargetRms: parsed.VOICE_AGC_TARGET_RMS,
     voiceAgcMaxGain: parsed.VOICE_AGC_MAX_GAIN,

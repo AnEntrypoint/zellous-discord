@@ -616,7 +616,6 @@ What a user sees, both directions:
 | Discord mentions, channels, roles, custom emoji, commands, timestamps | readable text (@name, #channel, @role, :emoji:, /command, UTC time) |
 | Discord member mention | @server-display-name plus the mention tag ["p", pubkey, "", "mention", name] (format: wireweave docs-mentions.md, wireweave 9b62001) for that member's bridged identity and for a linked Zellous account; the member's kind 0 profile is published so the client can name it. A reply to a Zellous message carries a plain p tag for its author, which is not a mention. Authors are no longer p-tagged on their own messages |
 | Zellous @name | a real ping when the name is a member's server display name, global name or username, matched longest first (names may contain spaces), case-insensitive, ending at a space or punctuation. A mention tag for a bridged identity or linked account pings that member (added at the end when the text lacks the name, except in replies) and settles a name two members share; a mention tag naming any other Zellous pubkey keeps that name plain even if a member shares it; p tags without the mention marker are ignored. Ambiguous and unknown names, @everyone, @here, roles, typed raw ids and text inside code or links never ping; at most 20 pings a message; allowed_mentions lists only the matched members |
-| BRIDGE_MENTION_MAP | optional, comma separated: alias=discordUserId adds an extra @alias; zellousPubkeyHex=discordUserId links a Zellous account to a Discord user in both directions |
 | Reactions | both directions, additions and removals; custom emoji keep name and id (NIP-30 emoji tag). The Zellous client shows one reaction per user per message and does not yet apply another user's removal (client side) |
 | Long Zellous text | split under 2000 characters on a line or word boundary |
 | Bridging failed | a ⚠️ reaction on the author's own message, on the side it came from |
@@ -700,7 +699,7 @@ Owner steps:
 2. In Zellous as the server owner, right-click (long-press) the server icon, choose "Bridge keys", paste the state publishing npub and press "Give the Bridge role". The voice npub is optional.
 3. Run `npm run bridge-role:plan` again: it ends with "Nothing to do: the role key already signs". No restart is needed.
 
-Instead of step 2, `npm run bridge-role:assign` prints the two exact events unsigned, and `npm run bridge-role:assign -- --publish` signs them with the server owner key configured on this host and publishes them. It is the one step that needs the owner's signature; the owner runs it.
+Instead of step 2, `npm run bridge-role:assign` prints the exact event for the state publishing key unsigned (`--voice` adds the voice key, which gains nothing needed while screening is off and by the plan loses voice-video and screen-share; that effect on the forwarded camera is untested), and `npm run bridge-role:assign -- --publish` signs it with the server owner key configured on this host and publishes them. It is the one step that needs the owner's signature; the owner runs it.
 
 Undo: "Bridge keys", "Remove" beside the key; the bridge falls back to the owner key at once while that key is on the host. The Bridge role replaces any other role the key holds and its everyone permissions with the bridge ones; channel overrides can only take from it.
 
@@ -730,17 +729,17 @@ Policy events are read on every bridge relay, which includes the four the client
 
 Bot keys (2026-12-04, wireweave 7a8c670): a Zellous bot post reaches Discord only if the grant covering that channel at the time of the post says bridge, the engine allows the bot then (nothing posted after the last good policy read while it is stale) and it is within the grant's rate per minute (src/live/room-rules.ts, test/unit/bot-gate.test.ts). Reactions and typing from a bot never cross. The ordinary send decision allows every bot key, so this gate is what holds them back. Refusals appear in /health zellousRules.byReason as bot-not-bridged, bot-not-granted, bot-rate or bot-post-only.
 
-## 20. Linked accounts: Discord bans and timeouts (2026-12-04)
+## 20. Linked accounts: Discord bans and timeouts (2026-12-08)
 
-A link says that one Zellous key and one Discord account are the same person. It is one BRIDGE_MENTION_MAP entry whose alias is the key, as 64 hex characters or an npub: `BRIDGE_MENTION_MAP=<key>=<discordUserId>` (comma separated; entries with a plain name as alias only make mentions and restrict nothing).
+A link says that one Zellous key and one Discord account are the same person. There is no static map: each person proves it from both sides. In Discord they run `/link key:<their npub>`; the answer, visible only to them, is a code naming their Discord id. They put that code in the About text of that Zellous profile within 30 minutes. The bridge reads the profile (kind 0, signed by that key) every 15 s while a code is waiting and stores the pair in data/identity-links.json (ids and keys only, in the backup). The code can then be removed. A link also makes @mentions resolve both ways.
 
-Who vouches: the person who edits .env, that is the owner. The bridge asks for no proof: a link gives the key and the account nothing they lacked, apart from mentions of that account resolving to that key; its power is to stop that key's crossing while the account is banned or timed out. A wrong link therefore silences the wrong key's crossing or lets the right one through, and nothing else. Where the owner wants proof before adding an entry: ask the person, in Discord, to post a word the owner chose from that Zellous key in a bridged channel; the line arrives in Discord under that key's name, and the bridge log names the key's first eight characters. Compare them with the key the person gave.
+Revoking: `/unlink` in Discord, or the text `discord-unlink:<discord id>` in the Zellous profile (read every 5 minutes). Neither removes a link whose Discord account is banned or timed out. One account may hold five keys.
 
 While a linked account is timed out or banned, that key's messages, reactions, forum posts, typing, voice audio and voice presence are not carried into Discord. It stays connected in Zellous and still hears Discord. The bridge writes no Zellous moderation record. A kick is not honoured.
 
 Reads: every 60 s by REST for linked ids, plus ban events (GUILD_MODERATION, not privileged) and, with privileged intents on, member updates. Timeouts need no extra permission. Bans need Ban Members on the bot: without it /health shows linkedAccounts.banReads "forbidden", and with at least one linked account the degraded feature linked-bans-need-ban-members. A read that fails keeps the last known state; an account never read refuses nothing and shows linked-bans-unread. With no linked account only the ban permission is probed (one request for one ban, the answer discarded) and nothing degrades.
 
-Owner steps: (1) Server Settings, Roles, the bot's role, switch on Ban Members; (2) add the entries to .env; (3) npm run backup:run, then npm run live:restart; (4) /health linkedAccounts shows accounts, banReads "ok" and who is barred (Discord id and reason).
+Steps: (1) Server Settings, Roles, the bot's role, switch on Ban Members; (2) people link themselves with /link; (3) /health identityLinks counts links and codes waiting, and linkedAccounts shows accounts, banReads "ok" and who is barred (Discord id and reason).
 
 ## 21. /reports (2026-12-04)
 

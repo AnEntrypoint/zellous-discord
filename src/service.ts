@@ -53,6 +53,8 @@ import { ClipPlayer } from "./soundboard/player.js";
 import { SbCommands, type SbInteraction } from "./soundboard/commands.js";
 import { registerSbCommands, SOUND_COMMANDS, type SbRegistration } from "./soundboard/register.js";
 import { REPORTS_COMMAND, ReportsCommand, type ReportInteraction } from "./reports/command.js";
+import { identityLinks } from "./live/identity-links.js";
+import { handleLink, LINK_COMMAND, UNLINK_COMMAND, type LinkInteraction } from "./live/link-command.js";
 import { RadioCommand } from "./radio/command.js";
 import { chimePcm, VoiceFeedback } from "./voice/feedback.js";
 import { Welcome, WELCOME_HEADING, welcomeText } from "./live/welcome.js";
@@ -600,13 +602,16 @@ export class BridgeService {
     if (this.voice) this.voice.linkedBar = (pubkey) => zellous.linkedBars.bar(pubkey);
     this.reports = new ReportsCommand({ guildId: config.discordGuildId, read: () => zellous.reportReader.read(), copyOf: (eventId) => zellous.reportedCopy(eventId), zellousLink: zellousJoinLink(resolveServerId(config)) });
     const reports = this.reports;
+    const probe = process.env.ZDBRIDGE_PROBE === "1";
+    if (!probe) zellous.watchLinks();
     discord.interactionHandler = async (interaction) => {
       const incoming = interaction as unknown as SbInteraction;
       if (incoming.commandName === REPORTS_COMMAND.name) await reports.handle(interaction as unknown as ReportInteraction);
+      else if (incoming.commandName === LINK_COMMAND.name || incoming.commandName === UNLINK_COMMAND.name) { if (!probe) await handleLink(identityLinks(config.bridgeStateDir), config.discordGuildId, interaction as unknown as LinkInteraction); }
       else await this.soundInteraction?.(incoming);
     };
-    const commands = [...(this.soundInteraction ? SOUND_COMMANDS : []), REPORTS_COMMAND];
-    if (process.env.ZDBRIDGE_PROBE !== "1") void registerSbCommands(config.discordToken.reveal(), config.discordGuildId, undefined, commands).then((result) => { this.sbRegistration = result; if (result.registered) this.logger?.info("slash commands registered", { commands: commands.map((command) => command.name) }); else this.logger?.warn("slash commands not registered", { error: result.error }); });
+    const commands = [...(this.soundInteraction ? SOUND_COMMANDS : []), REPORTS_COMMAND, LINK_COMMAND, UNLINK_COMMAND];
+    if (!probe) void registerSbCommands(config.discordToken.reveal(), config.discordGuildId, undefined, commands).then((result) => { this.sbRegistration = result; if (result.registered) this.logger?.info("slash commands registered", { commands: commands.map((command) => command.name) }); else this.logger?.warn("slash commands not registered", { error: result.error }); });
   }
 
   snapshot(): Record<string, unknown> {
@@ -649,6 +654,7 @@ export class BridgeService {
       traffic: trafficMeter.view(),
       ledgerHygiene: { unscrubbedAtLoad: this.ledger?.unscrubbed ?? 0, rewrittenAtStart: this.ledger?.rewritten ?? 0, unchangedPresenceNotWritten: this.engine?.unchangedPresence ?? 0 },
       linkedAccounts: this.zellous instanceof NostrAdapter ? this.zellous.linkedBars.view() : null,
+      identityLinks: this.config ? identityLinks(this.config.bridgeStateDir).view() : null,
       reports: this.reports ? { reads: this.reports.reads, refused: this.reports.refused } : null,
       textModeration: this.zellous instanceof NostrAdapter ? { withheld: this.zellous.textModeration.withheld, unanswered: this.zellous.textModeration.unanswered } : null,
       voiceProof: this.voice ? this.voice.acceptedVoiceProof() : null,

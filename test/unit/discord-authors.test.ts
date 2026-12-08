@@ -39,7 +39,7 @@ function rig(bridgeKey: Uint8Array | null = null, dir = tempDir("zdb-authors-"))
   const listeners = new Set<(status: { detail?: unknown }) => void>();
   const pool = { publish: (event: Event) => { published.push(event); queueMicrotask(() => { for (const listener of listeners) listener({ detail: { id: event.id, state: "sent" } }); }); }, addEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.add(listener); }, removeEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.delete(listener); }, subscribe: () => undefined, unsubscribe: () => undefined };
   const echo = new BridgeEchoStore(dir);
-  const config = { bridgeStateDir: dir, mentionMap: new Map<string, string>() } as Config;
+  const config = { bridgeStateDir: dir } as Config;
   const writer = new ZellousWriter(config, server, pool as never, echo, new MessageLinks(null), { info: () => undefined, warn: () => undefined } as never);
   const blocked: string[] = [];
   const admission = new DiscordAdmission({ serverId: server, store: staff.policyStore(), signer: () => bridgeKey, publish: async (event) => { published.push(event); return true; }, log: () => undefined });

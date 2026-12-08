@@ -89,7 +89,7 @@ test("a message deleted while it waits for a relay is dropped quietly, and an ed
   const listeners = new Set<(status: { detail?: unknown }) => void>();
   const pool = { publish: (item: Event) => { published.push(item); if (answer) queueMicrotask(() => { for (const listener of listeners) listener({ detail: { id: item.id, state: "sent" } }); }); }, addEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.add(listener); }, removeEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.delete(listener); } } as unknown as WirePool;
   const links = new MessageLinks(join(dir, "message-links.json"));
-  const writer = new ZellousWriter({ bridgeStateDir: dir, mentionMap: new Map<string, string>() } as Config, "server", pool, new BridgeEchoStore(dir), links, { info: () => undefined, warn: () => undefined } as never);
+  const writer = new ZellousWriter({ bridgeStateDir: dir } as Config, "server", pool, new BridgeEchoStore(dir), links, { info: () => undefined, warn: () => undefined } as never);
   const message = (id: string, content: string): MessageRecord => ({ messageId: "message-" + id, discordId: id, zellousEventId: null, roomId: "room-805320534370943016", author: { source: "discord", sourceUserId: "123456789012345678", bridgePubkey: null, displayName: "ann", avatarUrl: null }, content, createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 });
   try {
     await writer.message(message("1000000000000000001", "first"), false);

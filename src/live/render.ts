@@ -136,16 +136,6 @@ export function withAttachmentUrls(content: string, attachments: Array<{ url: st
   return [content.trim() === "" ? "" : content, ...missing].filter(Boolean).join("\n");
 }
 
-export function parseMentionMap(raw: string): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const entry of raw.split(",").map((item) => item.trim()).filter(Boolean)) {
-    const [alias, id, extra] = entry.split("=").map((part) => part.trim());
-    if (!alias || extra !== undefined || !/^\d{17,20}$/.test(id ?? "") || !/^[\w.-]{1,64}$/.test(alias)) throw new Error("BRIDGE_MENTION_MAP entries are alias=discordUserId, got " + entry.slice(0, 40));
-    map.set(alias.toLowerCase(), id);
-  }
-  return map;
-}
-
 export function reactionForZellous(emoji: { name: string; id: string | null; animated: boolean }): { content: string; tags: string[][] } | null {
   if (!emoji.name && !emoji.id) return null;
   if (!emoji.id) return { content: emoji.name, tags: [] };

@@ -38,7 +38,7 @@ const WORD = /[\p{L}\p{N}_]/u;
 const NEVER = new Set(["everyone", "here"]);
 
 export function linkedPubkeys(map: Map<string, string>, userId: string): string[] {
-  return [...map].filter(([alias, id]) => id === userId && PUBKEY.test(alias)).map(([alias]) => alias);
+  return [...map].filter(([key, id]) => id === userId).map(([key]) => key);
 }
 
 interface Named {

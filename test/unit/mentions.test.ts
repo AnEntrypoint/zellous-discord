@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { nip19, type Event } from "nostr-tools";
 import { MemberDirectory, mentionTagsOf, resolveMentions, type DirectoryMember } from "../../src/live/mentions.js";
-import { parseMentionMap } from "../../src/live/render.js";
+import { identityLinks } from "../../src/live/identity-links.js";
 import { MessageLinks } from "../../src/live/links.js";
 import { ZellousWriter } from "../../src/live/zellous-writer.js";
 import { discordMessagePubkey } from "../../src/live/source.js";
@@ -52,10 +52,9 @@ test("only marked p tags are mentions", () => {
 });
 
 test("configured aliases and linked Zellous accounts ping the mapped Discord user", () => {
-  const map = parseMentionMap("boss=" + long.id + "," + key("a") + "=" + three.id);
+  const map = new Map([["boss", long.id], [key("a"), three.id]]);
   assert.deepEqual(resolveMentions("@boss", plain, members, map).users, [long.id]);
   assert.deepEqual(resolveMentions("yo", { ...plain, tags: [tag(key("a"), "Boss")] }, members, map).users, [three.id]);
-  assert.throws(() => parseMentionMap("ann=nope"));
 });
 
 test("a typed raw id never pings and pings are capped", () => {
@@ -91,7 +90,8 @@ test("a Discord mention reaches Zellous as a p tag for the mentioned user's brid
     const published: Event[] = [];
     const listeners = new Set<(status: { detail?: unknown }) => void>();
     const pool = { publish: (event: Event) => { published.push(event); queueMicrotask(() => { for (const listener of listeners) listener({ detail: { id: event.id, state: "sent" } }); }); }, addEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.add(listener); }, removeEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.delete(listener); }, subscribe: () => null } as unknown as WirePool;
-    const config = { bridgeStateDir: dir, mentionMap: parseMentionMap(key("a") + "=" + longDong.id) } as Config;
+    const config = { bridgeStateDir: dir } as Config;
+    identityLinks(dir).mentions.set(key("a"), longDong.id);
     const writer = new ZellousWriter(config, "server", pool, new BridgeEchoStore(dir), new MessageLinks(null), { info: () => undefined, warn: () => undefined } as never);
     const message: MessageRecord = { messageId: "m", discordId: "1000000000000000001", zellousEventId: null, roomId: "room-805320534370943016", author: { source: "discord", sourceUserId: "400000000000000001", bridgePubkey: key("b"), displayName: "Ann", avatarUrl: null }, content: "hi @long dong", createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [longDong.id], mentionRefs: [{ userId: longDong.id, name: "long dong", avatarUrl: null }], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 };
     await writer.message(message, false);

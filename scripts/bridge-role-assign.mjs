@@ -11,7 +11,7 @@ import { voiceBridgePubkey } from "../dist/voice/zellous.js";
 const publish = process.argv.includes("--publish");
 const config = loadConfigFromEnvFile();
 const serverId = resolveServerId(config, ownerHex(config));
-const keys = [publicKeyHex(bridgeStateKey(config)), voiceBridgePubkey(config)];
+const keys = [publicKeyHex(bridgeStateKey(config)), ...(process.argv.includes("--voice") ? [voiceBridgePubkey(config)] : [])];
 const now = Math.floor(Date.now() / 1000);
 const unsigned = keys.map(function(key) {
   return { kind: policy.POLICY_KIND, created_at: now, tags: [["d", MEMBER_PREFIX + serverId + ":" + key], ["s", serverId]], content: JSON.stringify({ roles: [BRIDGE_ROLE] }) };

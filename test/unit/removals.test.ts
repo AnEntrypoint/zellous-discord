@@ -26,7 +26,7 @@ function rig() {
   const listeners = new Set<(status: { detail?: unknown }) => void>();
   const pool = { publish: (event: Event) => { published.push(event); queueMicrotask(() => { for (const listener of listeners) listener({ detail: { id: event.id, state: "sent" } }); }); }, addEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.add(listener); }, removeEventListener: (_name: string, listener: (status: { detail?: unknown }) => void) => { listeners.delete(listener); } } as unknown as WirePool;
   const links = new MessageLinks(join(dir, "message-links.json"));
-  const writer = new ZellousWriter({ bridgeStateDir: dir, mentionMap: new Map<string, string>() } as Config, "server", pool, new BridgeEchoStore(dir), links, { info: () => undefined, warn: () => undefined } as never);
+  const writer = new ZellousWriter({ bridgeStateDir: dir } as Config, "server", pool, new BridgeEchoStore(dir), links, { info: () => undefined, warn: () => undefined } as never);
   const message = (discordId: string, userId: string, content: string): MessageRecord => ({ messageId: "message-" + discordId, discordId, zellousEventId: null, roomId: "room-" + CHANNEL, author: { source: "discord", sourceUserId: userId, bridgePubkey: null, displayName: "n" + userId.slice(0, 2), avatarUrl: null }, content, createdAt: Date.now(), editedAt: null, replyTo: null, mentions: [], attachments: [], reactions: [], previews: [], announcement: false, correctionOf: null, deleted: false, contentVersion: 1 });
   const of = (kind: number) => published.filter((event) => event.kind === kind);
   const targets = (event: Event) => event.tags.filter((tag) => tag[0] === "e").map((tag) => tag[1]);

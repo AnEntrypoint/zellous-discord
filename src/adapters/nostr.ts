@@ -1,12 +1,13 @@
 import { relayStateFrom, type RelayState } from "../connectivity.js";
 import { discordFetch } from "../discord-rest.js";
-import { linkedAccountMap, LinkedBars } from "../live/linked-bars.js";
+import { LinkedBars } from "../live/linked-bars.js";
+import { CHECK_MS, identityLinks } from "../live/identity-links.js";
 import { ReportReader } from "../reports/queue.js";
 import { relayBlocks, type RelayBlock } from "../relay-blocks.js";
 import { BRIDGE_RELAY_QUORUM } from "../config.js";
 import { Metrics } from "../observability.js";
 import type { ListedChannel } from "../live/carry.js";
-import type { Event, Filter } from "nostr-tools";
+import { SimplePool, type Event, type Filter } from "nostr-tools";
 import type { Wireweave, WireDetail, WirePool } from "../wireweave-types.js";
 import { createCanonicalEvent } from "../canonical.js";
 import { channelHash } from "../nostr.js";
@@ -55,6 +56,23 @@ export class NostrAdapter implements BridgeAdapter {
   readonly writer: ZellousWriter;
   readonly textModeration: TextModeration;
   readonly linkedBars: LinkedBars;
+  private linkTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly linkPool = new SimplePool();
+
+  watchLinks(): void {
+    const links = identityLinks(this.config.bridgeStateDir);
+    let reading = false;
+    this.linkTimer = setInterval(() => {
+      const authors = links.watched();
+      if (reading || authors.length === 0) return;
+      reading = true;
+      this.linkPool.querySync(this.config.nostrRelays, { kinds: [0], authors }, { maxWait: 5000 })
+        .then((events) => links.read(events))
+        .catch((error: unknown) => this.logger.warn("identity link read failed", { message: error instanceof Error ? error.message : String(error) }))
+        .finally(() => { reading = false; });
+    }, CHECK_MS);
+    this.linkTimer.unref?.();
+  }
   readonly reportReader: ReportReader;
   private readonly presenceModeration: TextModeration;
   private readonly moderatorNicks: ModeratorNicks;
@@ -138,7 +156,7 @@ export class NostrAdapter implements BridgeAdapter {
     wire.roles.subscribe(this.serverId);
     this.linkedBars = new LinkedBars({
       guildId: config.discordGuildId,
-      accounts: linkedAccountMap(config.mentionMap),
+      accounts: identityLinks(config.bridgeStateDir).accounts,
       get: async (path) => {
         const response = await discordFetch(config.discordToken.reveal(), "GET", path, undefined, { attempts: 3 });
         return { status: response.status, body: response.ok ? await response.json() : null };
@@ -146,6 +164,9 @@ export class NostrAdapter implements BridgeAdapter {
       changed: () => { this.textModeration.refresh(); this.presenceModeration.refresh(); },
       report: (discordId, state) => this.logger.info("linked discord account restriction", { discordId, state: state ?? "lifted" })
     });
+    const people = identityLinks(config.bridgeStateDir);
+    people.barred = (pubkey) => this.linkedBars.bar(pubkey);
+    people.changed = () => { void this.linkedBars.refresh(); };
     const moderationPorts = {
       serverId: this.serverId,
       linked: this.linkedBars,
@@ -446,6 +467,8 @@ export class NostrAdapter implements BridgeAdapter {
     this.names.close();
     this.textModeration.close();
     this.linkedBars.close();
+    if (this.linkTimer) clearInterval(this.linkTimer);
+    this.linkPool.destroy();
     this.presenceModeration.close();
     this.moderatorNicks.close();
     this.staffDeletions.close();

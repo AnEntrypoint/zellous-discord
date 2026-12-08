@@ -4,7 +4,7 @@ Status: B1 and B2 approved and built 2026-12-04; B3 (Ban Members on the bot) is 
 
 ## Intent
 
-Where BRIDGE_MENTION_MAP links a Discord account to a Zellous key, a Discord ban or timeout of that person should not be walked round by posting from the Zellous side. While it lasts, the bridge stops carrying that key's messages, reactions, forum posts, typing and voice into Discord.
+Where a person has linked a Discord account to a Zellous key (docs/RUNBOOK.md section 20), a Discord ban or timeout of that person should not be walked round by posting from the Zellous side. While it lasts, the bridge stops carrying that key's messages, reactions, forum posts, typing and voice into Discord.
 
 ## What the bridge reads
 
@@ -17,7 +17,7 @@ Linked ids only, read every 60 s and on the gateway events. A read that fails ke
 
 ## Limits
 
-- Only linked accounts. The map is the owner's statement of who is who; an unlinked second key is untouched.
+- Only linked accounts. A link is the person's own proof from both sides; an unlinked second key is untouched.
 - One direction. It stops what crosses into Discord; the person stays free in Zellous.
 - Without Ban Members the ban half cannot be read: health says so, timeouts still apply.
 - A kick is not honoured: it ends when the person may rejoin, which Discord allows at once.
@@ -31,8 +31,8 @@ Recommended: no. A Zellous ban or timeout is a moderation record of that server,
 | Case | Bound |
 |---|---|
 | a Discord moderator times someone out to silence their Zellous side | only the crossing into Discord stops, which their Discord authority already covers |
-| a wrong link in the map | the owner edits the map; the refusal count names the Discord id |
-| the person unlinks | the map is owner-only configuration |
+| someone is talked into putting another person's code in their profile | the code names the Discord id it links, and either side revokes |
+| the person unlinks while barred | refused until the ban or timeout ends |
 | Discord API failure | last known state is kept; nothing new is refused |
 
 ## Red checks

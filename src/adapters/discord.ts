@@ -1,3 +1,4 @@
+import { identityLinks } from "../live/identity-links.js";
 import { trafficMeter } from "../traffic.js";
 import { guestVoiceState, type GuestVoiceStateOut } from "../guests/voice-state.js";
 import { forgetGuildChannels, guildChannels } from "../discord-channels.js";
@@ -201,7 +202,7 @@ export class DiscordAdapter implements BridgeAdapter {
     const body = withAttachmentUrls(message.content, message.attachments);
     const mentionTags = message.mentionTags ?? [];
     const wanted = mentionTags.length > 0 || /@|nostr:npub1/.test(body);
-    const mentions = wanted ? resolveMentions(body, { tags: mentionTags, reply: Boolean(message.replyTo), author: message.author.sourceUserId, bridgePubkeys: [publicKeyHex(bridgeSecretKey(this.config))] }, await this.members.list(), this.config.mentionMap) : { content: body, users: [] as string[] };
+    const mentions = wanted ? resolveMentions(body, { tags: mentionTags, reply: Boolean(message.replyTo), author: message.author.sourceUserId, bridgePubkeys: [publicKeyHex(bridgeSecretKey(this.config))] }, await this.members.list(), identityLinks(this.config.bridgeStateDir).mentions) : { content: body, users: [] as string[] };
     let text = mentions.content;
     const parent = message.replyTo ? this.links.byZellous(message.replyTo) : null;
     const threadId = parent?.threadId && await this.openThread(parent.threadId) ? parent.threadId : undefined;

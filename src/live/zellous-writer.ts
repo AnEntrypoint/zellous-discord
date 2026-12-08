@@ -1,3 +1,4 @@
+import { identityLinks } from "./identity-links.js";
 import { join } from "node:path";
 import type { DiscordAuthors } from "./discord-authors.js";
 import { withWork } from "./work.js";
@@ -120,7 +121,7 @@ export class ZellousWriter {
     const tagged = new Set<string>();
     const mention = (pubkey: string) => { if (pubkey && !tagged.has(pubkey)) { tagged.add(pubkey); extra.push(["p", pubkey]); } };
     for (const ref of message.mentionRefs ?? []) {
-      for (const pubkey of [publicKeyHex(this.keyFor(ref.userId)), ...linkedPubkeys(this.config.mentionMap, ref.userId)]) extra.push(mentionTag(pubkey, ref.name));
+      for (const pubkey of [publicKeyHex(this.keyFor(ref.userId)), ...linkedPubkeys(identityLinks(this.config.bridgeStateDir).mentions, ref.userId)]) extra.push(mentionTag(pubkey, ref.name));
       this.publishProfile(ref.userId, ref.name, ref.avatarUrl);
     }
     let content = correction && !existing ? message.content + " (edited)" : message.content;

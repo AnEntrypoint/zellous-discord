@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getPublicKey, nip19 } from "nostr-tools";
-import { linkedAccountMap, LinkedBars, type DiscordAnswer } from "../../src/live/linked-bars.js";
+import { getPublicKey } from "nostr-tools";
+import { LinkedBars, type DiscordAnswer } from "../../src/live/linked-bars.js";
 import { TextModeration } from "../../src/live/text-moderation.js";
 import { VoiceModeration } from "../../src/voice/moderation.js";
 import { BASE_INTENTS, PRIVILEGED_INTENTS } from "../../src/adapters/discord.js";
@@ -25,9 +25,16 @@ function discord() {
   return { state, bars };
 }
 
-test("mention map entries that are keys, hex or npub, become linked accounts and names do not", () => {
-  const map = linkedAccountMap(new Map([[key, userId], [nip19.npubEncode(other), "222222222222222222"], ["alice", "333333333333333333"]]));
-  assert.deepEqual([...map], [[key, [userId]], [other, ["222222222222222222"]]]);
+test("an account linked after the start is read, and an unlinked one is forgotten", async () => {
+  const accounts = new Map<string, string[]>();
+  const bars = new LinkedBars({ guildId: "g", accounts, get: async () => ({ status: 200, body: {} }) });
+  assert.equal(bars.view().accounts, 0);
+  accounts.set(key, [userId]);
+  await bars.refresh();
+  assert.equal(bars.bar(key), "banned");
+  accounts.delete(key);
+  bars.sync();
+  assert.equal(bars.view().accounts, 0);
 });
 
 test("a timed out linked account is refused until the timeout ends, and nobody else is", async () => {
