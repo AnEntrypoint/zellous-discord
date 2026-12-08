@@ -39,7 +39,7 @@ const presence = new GuestPresence((channelId) => ROOMS[channelId] ?? null, publ
 presence.start();
 const handle = guestVoiceHandler(presence, (userId, hint) => profileFromParts(GUILD, userId, hint));
 
-const member = { nickname: "Pika Nick", avatar: null, user: { id: "491339737274253346", bot: false, username: "pika", globalName: "Pika", avatar: "abc123" } };
+const member = { nickname: "Pika Nick", avatar: null, user: { id: "400000000000000098", bot: false, username: "pika", globalName: "Pika", avatar: "abc123" } };
 const voice = (channelId, flags = {}) => ({ id: member.user.id, channelId, selfMute: false, selfDeaf: false, serverMute: false, serverDeaf: false, member, ...flags });
 let previous = null;
 const feed = (next) => { const state = guestVoiceState(next, previous); previous = next && next.channelId ? next : null; if (state) handle(state); return Date.now(); };

@@ -14,12 +14,13 @@ import { ATTRIBUTION_PREFIX, parseAttribution, visibleDiscordContent } from "../
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
 import { scratchRoot, serviceLines } from "./lib/env.mjs";
+import { testChannelId } from "./lib/test-channel.mjs";
 
 const config = loadConfigFromEnvFile();
 const discordRequest = createDiscordRequest(config);
 const owner = ownerHex(config);
 const serverId = resolveServerId(config, owner);
-const channelId = "805320534370943016";
+const channelId = testChannelId();
 const zellousChannelId = "room-" + channelId;
 const root = channelHash(serverId, zellousChannelId);
 const discordMarker = "zdb-discord-" + randomUUID();

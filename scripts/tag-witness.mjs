@@ -8,8 +8,9 @@ import { hintFromMember, profileFromParts } from "../dist/live/profile.js";
 import { channelRoot, discordMessagePubkey } from "../dist/live/source.js";
 import { findSecretPattern } from "../dist/redaction.js";
 import { createDiscordRequest, sleep } from "./discord-rest.mjs";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const channelId = "805320534370943016";
+const channelId = testChannelId();
 const raw = "https://raw.githubusercontent.com/AnEntrypoint/wireweave/";
 
 export function clientContract(chatSource, accountSource) {

@@ -3,8 +3,9 @@ import { randomBytes } from "node:crypto";
 import { SimplePool, verifyEvent } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const CHANNEL = "805320534370943016";
+const CHANNEL = testChannelId();
 const SETTLE_MS = 45000;
 
 export function judgeCarry(cases) {

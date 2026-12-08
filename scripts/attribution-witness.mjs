@@ -10,7 +10,8 @@ import { playwriter } from "./playwriter.mjs";
 const nl = String.fromCharCode(10);
 import { probeStep } from "./profile-probe.mjs";
 import { anchorExists, stated, until } from "./lib/wait.mjs";
-const channelId = "805320534370943016";
+import { testChannelId } from "./lib/test-channel.mjs";
+const channelId = testChannelId();
 
 export function assertAttribution(row, username, marker) {
   assert.ok(String(row.text).includes(marker), "marker not shown in the live Zellous channel");

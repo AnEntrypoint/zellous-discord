@@ -3,8 +3,9 @@ import { randomBytes } from "node:crypto";
 import { SimplePool, verifyEvent } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const CHANNEL = "805320534370943016";
+const CHANNEL = testChannelId();
 
 function judge(result) {
   assert.ok(result.posts.length >= 5, "a cold, warm or owner post is missing");

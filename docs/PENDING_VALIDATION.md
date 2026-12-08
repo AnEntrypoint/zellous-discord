@@ -1,6 +1,6 @@
 # PENDING_VALIDATION.md
 
-Rows 1 to 109 (release 1, 2026-11-25 to the morning of 2026-11-29) are archived in docs/archive/PENDING_VALIDATION-release-1.md. New rows continue the numbering.
+Rows 1 to 109 (release 1, 2026-11-25 to the morning of 2026-11-29) are in the git history. New rows continue the numbering.
 
 | Row | Commit scope | Files | Witness | Red check |
 |---|---|---|---|---|
@@ -334,3 +334,9 @@ Open note: the idle and alert code is pushed after the 20:19Z restart and loads 
 | 420 | owner report 2026-12-06: one Zellous participant's voice connection cycles and never connects | src/voice/ice-care.ts (candidate hold by ufrag, candidates inside offer and answer, batched trickle, patient restart, redial backoff, per-attempt log); CONNECT_WITHIN_MS 25 s | unit ice-care 4 cases; stable:witness 300 s: 1 connection, 0 refused candidates, 0 rebuilds, media both ways; offline set exit 0 | window A; live per-attempt lines for the failing participant | RUNBOOK section 23 |
 | 421 | pin 00f13e1 (voice negotiation ids and waits) follows row 420; duplicate bridge code removed; redial backoff now counted at close; VOICE_UDP_PORT_RANGE | src/voice/ice-care.ts, dead-session CONNECT_WITHIN_MS 35 s, config | unit ice-care; stable:witness; offline set | window A, B | RUNBOOK section 23 |
 | 419 | window B on 68be082 stopped at forum:witness: the Zellous forum row was listed before its author name rendered (2.5 s later in the rerun) | scripts/forum-witness.mjs waits until the row lists with the author before reading it; the false live-page failure record it wrote was removed | forum:witness passed alone after the change, wait 2533 ms for the author | window B on the new tree | the page itself was fine; the witness read a row mid-render |
+| 422 | voice connection counters in health, inbound UDP read in serve:check | src/voice/ice-care.ts, scripts/lib/udp-publish.mjs | npm run udp:publish, npm run serve:check |
+| 423 | one voice token, one-step Bridge role command | scripts/bridge-role-assign.mjs, scripts/config-check.mjs | npm run config:check, npm run bridge-role:assign |
+| 424 | /link and /unlink replace the static mention map | src/live/identity-links.ts, src/live/link-command.ts | test/unit/identity-links.test.ts |
+| 425 | /radio and /reports through the interaction path | src/probe-faults.ts, scripts/commands-witness.mjs | npm run commands:witness |
+| 426 | one-file encrypted archive | src/archive.ts | npm run archive:check, test/unit/archive.test.ts |
+| 427 | test channel from configuration, release 1 archives removed | scripts/lib/test-channel.mjs | window A |

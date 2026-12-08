@@ -24,9 +24,10 @@ import { chooseExpectedName, lookupExpectedName } from "./lib/zellous-name.mjs";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { dtag } from "../dist/nostr.js";
 import { visibleDiscordContent } from "../dist/live/source.js";
+import { testChannelId } from "./lib/test-channel.mjs";
 
 const nl = String.fromCharCode(10);
-const channelId = "805320534370943016";
+const channelId = testChannelId();
 
 export function expectedProfile(config, userId, member) {
   return profileFromParts(config.discordGuildId, userId, hintFromMember(member));
@@ -140,13 +141,13 @@ async function namesStage(config, rest, serverId, root) {
 function selfTest() {
   const nameCases = nameSelfTest();
   const config = { discordGuildId: "367741339393327104" };
-  const member = { nick: "Nick", avatar: "g1", user: { id: "371753800874065920", username: "user", global_name: "Global", avatar: "u1" } };
+  const member = { nick: "Nick", avatar: "g1", user: { id: "400000000000000099", username: "user", global_name: "Global", avatar: "u1" } };
   const nick = expectedProfile(config, member.user.id, member);
   assert.equal(nick.name, "Nick");
-  assert.match(nick.avatarUrl, /guilds\/367741339393327104\/users\/371753800874065920\/avatars\/g1/);
+  assert.match(nick.avatarUrl, /guilds\/367741339393327104\/users\/400000000000000099\/avatars\/g1/);
   const plain = expectedProfile(config, member.user.id, { nick: null, avatar: null, user: member.user });
   assert.equal(plain.name, "Global");
-  assert.match(plain.avatarUrl, /avatars\/371753800874065920\/u1/);
+  assert.match(plain.avatarUrl, /avatars\/400000000000000099\/u1/);
   const marker = "zdb-profile-x";
   assertProfileRow({ text: "Nick 10:00 " + marker, images: [nick.avatarUrl] }, nick, marker);
   const cases = [

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const CHANNEL = "805320534370943016";
+const CHANNEL = testChannelId();
 
 function judge(result) {
   assert.ok(result.public.copies === 1 && result.public.named && result.public.marked && result.public.linked, "a public thread message did not arrive once with the author name, the thread mark and a link back");

@@ -3,8 +3,9 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const TEXT_CHANNEL = "805320534370943016";
+const TEXT_CHANNEL = testChannelId();
 
 function judge(result) {
   assert.equal(result.presence, "3:Zellous, /sb help", "Discord does not report the bot as watching Zellous");

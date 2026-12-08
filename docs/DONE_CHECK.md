@@ -17,7 +17,7 @@ Each Done condition of specs/discord-live-reflection.md read against live eviden
 | 6 Public main equals local HEAD, no secret in history, .env mode 600 and ignored, cleanup reversible | proven | origin equals local after each push; SECRET_SCAN_PASS history=clean; .env mode 600 and ignored by .gitignore:1; CLEANUP_RED_CHECK_PASS and SNAPSHOT_RED_CHECK_PASS |
 | 7 Dispatcher verification | not mine | |
 
-Release 1 evidence (the condition 4 evidence log, the final read of 2026-11-28 and the restart evidence of 2026-11-29 up to the audit run) is archived in docs/archive/DONE_CHECK-release-1.md.
+Release 1 evidence (the condition 4 evidence log, the final read of 2026-11-28 and the restart evidence of 2026-11-29 up to the audit run) is in the git history.
 
 ## Owner ear evidence on 2026-11-29 (condition 4)
 

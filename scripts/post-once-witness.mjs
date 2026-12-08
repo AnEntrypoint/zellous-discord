@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const CHANNEL = "805320534370943016";
+const CHANNEL = testChannelId();
 
 export function judgePostOnce(result) {
   assert.ok(result.slowBot.copies === 1, "a bot post whose answer timed out was carried " + String(result.slowBot.copies) + " times");

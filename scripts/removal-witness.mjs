@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { SimplePool, verifyEvent } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const CHANNEL = "805320534370943016";
+const CHANNEL = testChannelId();
 const FORUM = "forum-discussion";
 const targets = (event) => event.tags.filter((tag) => tag[0] === "e").map((tag) => tag[1]);
 

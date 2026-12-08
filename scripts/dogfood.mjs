@@ -3,8 +3,9 @@ import { randomBytes } from "node:crypto";
 import { SimplePool, verifyEvent } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const CHANNEL = "805320534370943016";
+const CHANNEL = testChannelId();
 const SLOW_MS = 4000;
 const WAIT_MS = 45000;
 const TYPING_KIND = 20042;

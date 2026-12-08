@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { SimplePool, verifyEvent } from "nostr-tools";
 import { useWebSocketImplementation } from "nostr-tools/pool";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { testChannelId } from "./lib/test-channel.mjs";
 
-const CHANNEL = "805320534370943016";
+const CHANNEL = testChannelId();
 const replyTag = (event) => event.tags.find((tag) => tag[0] === "e" && tag[3] === "reply")?.[1];
 const quoteLine = (content) => String(content).split("\n")[0];
 

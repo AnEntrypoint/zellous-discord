@@ -9,6 +9,7 @@ import { loadConfigFromEnvFile } from "../dist/config.js";
 import { createDiscordRequest } from "./discord-rest.mjs";
 import { redactText } from "../dist/redaction.js";
 import { tolerate } from "./lib/env.mjs";
+import { testChannelId } from "./lib/test-channel.mjs";
 
 const HEALTH_PORT = 8793;
 const sleep = function(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); };
@@ -116,14 +117,14 @@ async function main() {
     const mirror = async function(label) {
       const marker = "zdb-chaos-" + label + "-" + randomUUID();
       const begin = Date.now();
-      const created = await rest("POST", "/channels/805320534370943016/messages", { content: marker, allowed_mentions: { parse: [] } });
+      const created = await rest("POST", "/channels/" + testChannelId() + "/messages", { content: marker, allowed_mentions: { parse: [] } });
       try {
         while (Date.now() - begin < 45000) {
           if (relays.some(function(relay) { return relay.events.some(function(event) { return event.kind === 42 && event.content === marker; }); })) return Date.now() - begin;
           await sleep(500);
         }
         throw new Error("a Discord message posted after the " + label + " fault never reached the relays");
-      } finally { await rest("DELETE", "/channels/805320534370943016/messages/" + created.id).catch(function() { return null; }); }
+      } finally { await rest("DELETE", "/channels/" + testChannelId() + "/messages/" + created.id).catch(function() { return null; }); }
     };
     const before = await counters();
     heal.mirrorBefore = await mirror("baseline");
