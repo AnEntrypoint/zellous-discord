@@ -47,7 +47,8 @@ assert.equal(serveFailure(judged), null, serveFailure(judged) + " after " + Stri
 assert.ok(["ok", "degraded", "degraded-idle"].includes(health.status));
 assert.equal(health.privilegedIntentsEnabled, expectedConfig.privilegedIntentsEnabled, "privileged-intent source of truth mismatch");
 assert.equal(health.gatewayIntents.includes("32768"), expectedConfig.privilegedIntentsEnabled, "gateway intent mismatch");
-assert.equal(health.voiceTokenCount, 2);
+assert.ok(health.voiceTokenCount >= 1, "no voice token configured");
+assert.equal(health.voiceTokenCount, expectedConfig.voiceTokens.length);
 assert.equal(health.ledgerHygiene.rewrittenAtStart, 0, "a probe serve rewrote the ledger it only reads");
 assert.equal(health.startup.channelListReads, 1, "startup read the Discord channel list " + String(health.startup.channelListReads) + " times");
 assert.equal(health.voiceReflectionComplete, readiness.voiceReflectionComplete);

@@ -15,7 +15,7 @@ const hosted = Boolean(process.env.CI);
 if (!hosted) {
   const live = loadConfigFromEnvFile();
   assert.equal(live.privilegedIntentsEnabled, true);
-  assert.equal(live.voiceTokens.length, 2);
+  assert.ok(live.voiceTokens.length >= 1, "the live configuration has no voice token");
 }
 assert.equal(LIVE_WIREWEAVE_PIN, "548a18c12f165045a10bf90c24f4742b2e471ccd");
 assert.equal(OWNER_HEX, "988af764450d7128e20e8d31004efb717fd10abfd79e57224465863d81468711");
@@ -28,4 +28,4 @@ assert.equal(override.relaySource, "ZELLOUS_RELAYS");
 const privileged = loadConfig({ ...base, DISCORD_PRIVILEGED_INTENTS: "true" });
 assert.equal(privileged.privilegedIntentsEnabled, true);
 
-console.log("CONFIG_CHECK_PASS relays=4 overrideRelays=2 defaultPrivilegedOptIn=false livePrivilegedOptIn=" + (hosted ? "skipped" : "true") + " voiceTokenCount=" + (hosted ? "skipped" : "2"));
+console.log("CONFIG_CHECK_PASS relays=4 overrideRelays=2 defaultPrivilegedOptIn=false livePrivilegedOptIn=" + (hosted ? "skipped" : "true") + " liveVoiceToken=" + (hosted ? "skipped" : "true"));

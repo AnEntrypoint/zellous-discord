@@ -700,6 +700,8 @@ Owner steps:
 2. In Zellous as the server owner, right-click (long-press) the server icon, choose "Bridge keys", paste the state publishing npub and press "Give the Bridge role". The voice npub is optional.
 3. Run `npm run bridge-role:plan` again: it ends with "Nothing to do: the role key already signs". No restart is needed.
 
+Instead of step 2, `npm run bridge-role:assign` prints the two exact events unsigned, and `npm run bridge-role:assign -- --publish` signs them with the server owner key configured on this host and publishes them. It is the one step that needs the owner's signature; the owner runs it.
+
 Undo: "Bridge keys", "Remove" beside the key; the bridge falls back to the owner key at once while that key is on the host. The Bridge role replaces any other role the key holds and its everyone permissions with the bridge ones; channel overrides can only take from it.
 
 A refused key (banned, or given the role by anyone but the owner, which clients ignore) is the degraded feature bridge-role-refused; a voice room whose overrides shut the voice key out is bridge-voice-refused; no usable signer at all is bridge-state-unsigned (guests.state waiting-for-bridge-role). Any of these for five minutes raises the alert bridge_role_blocked. Metrics: zdb_bridge_role_signing, zdb_bridge_role_blocked, zdb_bridge_role_refused, zdb_bridge_role_voice_refused_rooms, zdb_bridge_role_signer_switches_total. Witness: `npm run bridge-role:witness` (throwaway server, isolated relay, the pinned client library in a headless browser).

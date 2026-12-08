@@ -126,6 +126,7 @@
     "av:witness": "node scripts/av-witness.mjs",
     "bridge-role:witness": "node scripts/bridge-role-witness.mjs",
     "bridge-role:plan": "node scripts/bridge-role-plan.mjs",
+    "bridge-role:assign": "node scripts/bridge-role-assign.mjs",
     "room-rules:witness": "node scripts/room-rules-witness.mjs",
     "welcome:witness": "node scripts/welcome-witness.mjs",
     "name:witness": "node scripts/name-witness.mjs",

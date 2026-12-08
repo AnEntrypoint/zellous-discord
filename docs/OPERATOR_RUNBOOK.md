@@ -4,9 +4,11 @@ This runbook is for the operator who supplies the remaining credentials and for 
 
 ## 1. Exact voice-token pool shape
 
-DISCORD_TOKEN is the single control-plane bot token. DISCORD_VOICE_TOKENS is a separate comma-separated pool of voice bot tokens. The exact shape is:
+DISCORD_TOKEN is the single control-plane bot token. DISCORD_VOICE_TOKENS is a separate comma-separated pool of voice bot tokens. One token is the normal case:
 
-DISCORD_VOICE_TOKENS=bot-token-1,bot-token-2,bot-token-N
+DISCORD_VOICE_TOKENS=bot-token
+
+More tokens are an option, comma separated.
 
 Use no spaces, no quotes, no trailing comma and no numbered DISCORD_VOICE_TOKEN_1 variables. Each entry must be one token for one distinct Discord application and bot user. One entry is enough for the live voice path; N entries let N voice channels be bridged at once. The service binds one Discord voice connection per token, shares it between every human in that channel and queues a further channel when the pool is exhausted.
 
