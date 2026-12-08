@@ -639,6 +639,7 @@ export class BridgeService {
       voiceDiscordToZellousAudible: this.voice ? this.voice.liveProofState().discordToZellousAudible : 0,
       voiceZellousToDiscordAudible: this.voice ? this.voice.liveProofState().zellousToDiscordAudible : 0,
       voiceAudio: this.voice ? this.voice.audio() : null,
+      voiceConnections: this.voice ? this.voice.zellousConnections() : null,
       voiceStates: this.voiceSeen,
       audioSettings: this.audio ? { ...this.audio.health(), roomPolicy: this.quality ? this.quality.health() : null } : null,
       limits: this.limits(),

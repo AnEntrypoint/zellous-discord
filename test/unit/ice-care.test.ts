@@ -45,6 +45,7 @@ test("redials back off even when the closer redials at once, and the library's s
     voice._closePeer?.("peer");
   }
   assert.equal(dialled.length, 3);
+  assert.deepEqual([care.health().failed.attempts, care.health().neverConnected, care.health().connected.attempts, care.health().recent.length], [3, 3, 0, 3]);
   assert.equal(reports.filter((item) => item.outcome === "ended-never-connected").length, 3);
   voice._maybeConnect?.("peer", true);
   assert.equal(dialled.length, 4);

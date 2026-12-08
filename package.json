@@ -65,6 +65,7 @@
     "ui:marker-red-check": "node scripts/ui-marker-red-check.mjs",
     "signals:delete": "node scripts/rtc-signal-delete.mjs",
     "serve:expect": "node scripts/lib/serve-expect.mjs",
+    "udp:publish": "node scripts/lib/udp-publish.mjs",
     "browser:playwright": "node scripts/lib/playwright-driver.mjs",
     "browser:queue": "node scripts/browser-queue.mjs",
     "ui:sweep": "node scripts/ui-sweep.mjs",

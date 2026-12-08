@@ -323,6 +323,10 @@ export class VoiceReflection {
     return this.zellousBridge.state();
   }
 
+  zellousConnections() {
+    return this.zellousBridge.connectionHealth();
+  }
+
   zellousForwardingSamples() {
     return this.zellousBridge.forwardingSamples();
   }

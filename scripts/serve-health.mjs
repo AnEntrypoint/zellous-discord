@@ -6,6 +6,7 @@ import { loadConfigFromEnvFile } from "../dist/config.js";
 import { emptyVoiceProof, mergeVoiceProof, voiceReadiness } from "../dist/voice/readiness.js";
 import { loadEvidence } from "../dist/voice/evidence.js";
 import { tolerate } from "./lib/env.mjs";
+import { DEFAULT_RANGE, readUdpPublish } from "./lib/udp-publish.mjs";
 import { expectedDegraded, serveFailure, settle } from "./lib/serve-expect.mjs";
 
 function findSecretPatternName(value) {
@@ -81,5 +82,8 @@ if (child.exitCode === null) {
     await once(child, "exit");
   }
 }
+
+const udp = await readUdpPublish({ range: expectedConfig.voiceUdpPortRange ?? DEFAULT_RANGE });
+console.log("SERVE_UDP_INBOUND verdict=" + udp.verdict + " range=" + udp.range + " configured=" + String(Boolean(expectedConfig.voiceUdpPortRange)) + " capableServers=" + String(udp.capable) + " unsolicitedReplies=" + String(udp.unsolicited));
 
 console.log("SERVE_HEALTH_PASS pid=" + String(pid) + " status=" + health.status + " expectedOnly=" + health.degradedFeatures.join(",") + " policyRead=" + health.policyReads.health + " settledMs=" + String(settledMs) + " tokenExposure=false");

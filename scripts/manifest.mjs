@@ -45,6 +45,7 @@ const entries = [
   { name: "secret:red-check",windows: ["offline"] },
   { name: "npm audit --omit=dev --audit-level=high",command: "npm",commandArgs: ["audit", "--omit=dev", "--audit-level=high"],windows: ["offline"] },
   { name: "voice:red-check",windows: ["a"] },
+  { name: "udp:publish",windows: ["a"] },
   { name: "serve:check",windows: ["a"] },
   { name: "publish:probe", args: ["--self-test"], windows: ["offline"] },
   { name: "publish:probe",windows: ["a"] },

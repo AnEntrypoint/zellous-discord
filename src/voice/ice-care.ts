@@ -116,6 +116,37 @@ export interface Attempt {
   pairs: Record<string, number>;
 }
 
+export interface KindTotals extends CandidateSummary {
+  attempts: number;
+  perDestinationPorts: number;
+  pairsSucceeded: number;
+  pairsFailed: number;
+  pairsOther: number;
+}
+
+export interface IceHealth {
+  neverConnected: number;
+  redialsDeferred: number;
+  connected: KindTotals;
+  failed: KindTotals;
+  recent: Array<Attempt & { at: string }>;
+}
+
+const RECENT_MAX = 8;
+const PAIR_SUCCEEDED = "3";
+const PAIR_FAILED = "4";
+
+function totals(): KindTotals {
+  return { attempts: 0, perDestinationPorts: 0, pairsSucceeded: 0, pairsFailed: 0, pairsOther: 0, ...summarize([]) };
+}
+
+function add(into: KindTotals, attempt: Attempt): void {
+  into.attempts += 1;
+  for (const kind of ["host", "mdns", "srflx", "prflx", "relay", "v6", "tcp"] as const) into[kind] += attempt.received[kind];
+  if (attempt.received.srflxPorts > 1) into.perDestinationPorts += 1;
+  for (const [state, count] of Object.entries(attempt.pairs)) into[state === PAIR_SUCCEEDED ? "pairsSucceeded" : state === PAIR_FAILED ? "pairsFailed" : "pairsOther"] += count;
+}
+
 interface Watched {
   pc: CaredPeerConnection;
   since: number;
@@ -139,6 +170,9 @@ export class IceCare {
   private readonly reasons = new Map<string, string>();
   redialsDeferred = 0;
   neverConnected = 0;
+  private readonly connectedTotals = totals();
+  private readonly failedTotals = totals();
+  private readonly recent: Array<Attempt & { at: string }> = [];
 
   constructor(private readonly voice: () => CaredVoice | null, private readonly report: (attempt: Attempt) => void, private readonly now: () => number = Date.now) {}
 
@@ -189,8 +223,20 @@ export class IceCare {
       const gap = count < FREE_REDIALS ? 0 : Math.min(REDIAL_GAP_MAX_MS, REDIAL_GAP_MS * 2 ** (count - FREE_REDIALS));
       this.failures.set(pubkey, { count, notBefore: this.now() + gap });
     }
-    this.report(this.attempt(pubkey, entry, entry.connected ? "ended-connected" : "ended-never-connected"));
+    this.tell(this.attempt(pubkey, entry, entry.connected ? "ended-connected" : "ended-never-connected"));
     this.reasons.delete(pubkey.slice(0, 6));
+  }
+
+  private tell(attempt: Attempt): void {
+    if (attempt.outcome === "connected") add(this.connectedTotals, attempt);
+    if (attempt.outcome === "ended-never-connected") add(this.failedTotals, attempt);
+    this.recent.push({ ...attempt, at: new Date(this.now()).toISOString() });
+    if (this.recent.length > RECENT_MAX) this.recent.shift();
+    this.report(attempt);
+  }
+
+  health(): IceHealth {
+    return { neverConnected: this.neverConnected, redialsDeferred: this.redialsDeferred, connected: { ...this.connectedTotals }, failed: { ...this.failedTotals }, recent: [...this.recent] };
   }
 
   tick(): void {
@@ -206,7 +252,7 @@ export class IceCare {
       if (!entry.connected && pc.connectionState === "connected") {
         entry.connected = true;
         this.failures.delete(pubkey);
-        this.report(this.attempt(pubkey, entry, "connected"));
+        this.tell(this.attempt(pubkey, entry, "connected"));
       }
     }
   }

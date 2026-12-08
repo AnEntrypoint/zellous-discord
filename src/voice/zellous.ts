@@ -1,4 +1,4 @@
-import { careForIce, IceCare, type CaredVoice } from "./ice-care.js";
+import { careForIce, IceCare, type CaredVoice, type IceHealth } from "./ice-care.js";
 import { removedFromVoice } from "../live/room-rules.js";
 import { whenRelaysOpen, type OpenablePool } from "./relays-open.js";
 import { continueStamps, type SigningAuth } from "./stamp-floor.js";
@@ -173,10 +173,17 @@ export class ZellousVoiceBridge {
     this.moderation.tick(voice);
   }
 
+  connectionHealth(): IceHealth | null {
+    return this.iceCare?.health() ?? null;
+  }
+
   forwardingSamples(): Array<{ name: string; value: number; kind: "gauge" | "counter" }> {
     const state = this.forwarding?.state();
     return [
       ...(this.moderation?.samples() ?? []),
+      { name: "voice.connections_connected", value: this.iceCare?.health().connected.attempts ?? 0, kind: "counter" },
+      { name: "voice.connections_never_connected", value: this.iceCare?.neverConnected ?? 0, kind: "counter" },
+      { name: "voice.connection_pairs_failed", value: this.iceCare?.health().failed.pairsFailed ?? 0, kind: "counter" },
       { name: "voice.moderation.bridge_removed", value: this.removedFrom ? 1 : 0, kind: "gauge" },
       { name: "voice.dead_peer_rebuilds", value: this.deadSessions?.rebuilds ?? 0, kind: "counter" },
       { name: "voice.hub_is_bridge", value: state?.bridgeIsHub ? 1 : 0, kind: "gauge" },

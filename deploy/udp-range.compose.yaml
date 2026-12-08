@@ -1,0 +1,4 @@
+services:
+  workspace:
+    ports:
+      - "50000-50049:50000-50049/udp"
