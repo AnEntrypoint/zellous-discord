@@ -140,7 +140,8 @@ const entries = [
   { name: "removal:witness",windows: ["b"],live: true },
   { name: "ui:marker-red-check",windows: ["b"],live: true },
   { name: "ledger:text-check",args: ["--clean"],windows: ["b"],live: true },
-  { name: "serve:check",windows: ["b"],live: true }
+  { name: "serve:check",windows: ["b"],live: true },
+  { name: "commands:witness",windows: ["b"],live: true }
 ];
 
 export const manifest = entries.map(function(entry) {

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { AlertEngine, ALERT_RULES } from "./alerts.js";
 import { relayBlocks } from "./relay-blocks.js";
 import { relaysBelowFloor, connectivityFeatures } from "./connectivity.js";
-import { flapGateway, injectPublishBurst, killGateway, startChaosControl } from "./probe-faults.js";
+import { flapGateway, injectInteractions, injectPublishBurst, killGateway, startChaosControl } from "./probe-faults.js";
 import { publishMeter } from "./publish-meter.js";
 import { publishGate } from "./publish-gate.js";
 import { backupStatus } from "./backup.js";
@@ -214,6 +214,7 @@ export class BridgeService {
     this.alertTimer = setInterval(() => this.alertTick(), Number(process.env.ALERT_TICK_MS ?? 30000));
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "publish-burst" && this.zellous instanceof NostrAdapter) setTimeout(() => injectPublishBurst((this.zellous as NostrAdapter).pool), Number(process.env.PROBE_BURST_DELAY_MS ?? 4000)).unref();
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "chaos") startChaosControl({ flapGateway: (ms) => { const client = this.discord instanceof DiscordAdapter ? this.discord.gatewayClient : null; if (client) flapGateway(client, ms); }, killGateway: async () => { const client = this.discord instanceof DiscordAdapter ? this.discord.gatewayClient : null; if (client) await killGateway(client); } });
+    if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "interaction" && this.discord instanceof DiscordAdapter) { const discord = this.discord; setTimeout(() => void injectInteractions(config.discordGuildId, discord.interactionHandler, (name, content) => this.logger?.info("probe interaction reply", { name, content })), Number(process.env.PROBE_INTERACTION_DELAY_MS ?? 20000)).unref(); }
     if (process.env.ZDBRIDGE_PROBE === "1" && process.env.ZDBRIDGE_PROBE_FAULT === "error-log") setTimeout(() => this.logger?.error("probe fault injected", { fault: "error-log" }), 2000).unref();
     this.alertTimer.unref();
     this.startupChannelListReads = channelListReads();

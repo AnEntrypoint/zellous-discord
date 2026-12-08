@@ -106,6 +106,7 @@
     "serve": "node dist/cli.js serve",
     "voice:witness": "node scripts/voice-witness.mjs",
     "clip:witness": "node scripts/clip-witness.mjs",
+    "commands:witness": "node scripts/commands-witness.mjs",
     "radio:witness": "node scripts/radio-witness.mjs",
     "radio:probe": "node scripts/radio-probe.mjs",
     "radio:live-check": "node scripts/radio-live-check.mjs",

@@ -48,3 +48,11 @@ export function injectPublishBurst(pool: WirePool): { distinct: number; sameKey:
   for (let index = 0; index < BURST_EPHEMERAL; index += 1) pool.publish(finalizeEvent({ kind: 20042, created_at: now, tags: [["e", "ab".repeat(32)]], content: String(index) }, key));
   return { distinct: BURST_DISTINCT, sameKey: BURST_SAME_KEY, ephemeral: BURST_EPHEMERAL };
 }
+
+export async function injectInteractions(guildId: string, handle: ((interaction: never) => Promise<void>) | null | undefined, said: (name: string, content: string) => void): Promise<void> {
+  for (const name of ["radio", "reports"]) {
+    const reply = async (options: { content: string; flags?: number }): Promise<void> => { said(name, (options.flags === 64 || options.flags === undefined ? "" : "NOT-PRIVATE ") + options.content); };
+    const interaction = { commandName: name, guildId, user: { id: "100000000000000001" }, memberPermissions: { has: () => true }, options: { getSubcommand: () => "status", getString: () => null }, isChatInputCommand: () => true, isAutocomplete: () => false, reply, deferReply: async () => undefined, editReply: reply };
+    try { await handle?.(interaction as never); } catch (error) { said(name, "FAILED " + (error instanceof Error ? error.message : String(error))); }
+  }
+}
