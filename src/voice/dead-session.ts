@@ -1,5 +1,5 @@
 export const SILENT_AFTER_MS = 9000;
-export const CONNECT_WITHIN_MS = 15000;
+export const CONNECT_WITHIN_MS = 25000;
 export const PRESENCE_FRESH_MS = 12000;
 export const REBUILD_GAP_MS = 10000;
 export const REBUILD_GAP_MAX_MS = 60000;

@@ -1,3 +1,4 @@
+import { careForIce, IceCare, type CaredVoice } from "./ice-care.js";
 import { removedFromVoice } from "../live/room-rules.js";
 import { whenRelaysOpen, type OpenablePool } from "./relays-open.js";
 import { continueStamps, type SigningAuth } from "./stamp-floor.js";
@@ -89,6 +90,7 @@ export function acceptMungedOffers<T extends Negotiator>(pc: T): T {
 }
 
 const FORWARD_TICK_MS = 500;
+const LOGGED_REASONS = new Set(["bye", "peer-replaced", "reborn", "ice-restart", "gather-stall", "route-timeout"]);
 
 export interface ZellousVoiceState {
   channel: string | null;
@@ -107,6 +109,7 @@ export interface ZellousVoiceState {
 export class ZellousVoiceBridge {
   private ww: Wireweave | null = null;
   private channel: string | null = null;
+  private iceCare: IceCare | null = null;
   private chain: Promise<void> = Promise.resolve();
   private sequence = Math.floor(Math.random() * 60000);
   private timestamp = Math.floor(Math.random() * 1000000);
@@ -350,13 +353,17 @@ export class ZellousVoiceBridge {
     this.listen(voice, "dbg", (event) => {
       const detail = event.detail ?? {};
       if (this.config.voiceDiag) this.diag({ k: "dbg", detail: JSON.parse(JSON.stringify(detail, (_key, value) => typeof value === "string" && value.length > 120 ? value.slice(0, 120) : value)) });
-      if (detail.k === "ice" || detail.k === "connect" || detail.k === "answer-fail" || detail.k === "ice-add-fail" || detail.k === "signal-drop") this.logger.info("zellous voice dbg", { k: detail.k, state: detail.state ?? null, peer: detail.peer ?? null, err: detail.err ?? detail.why ?? null });
+      if (LOGGED_REASONS.has(String(detail.k)) && typeof detail.peer === "string") this.iceCare?.note(String(detail.k), detail.peer);
+      if (LOGGED_REASONS.has(String(detail.k)) || detail.k === "ice" || detail.k === "connect" || detail.k === "answer-fail" || detail.k === "ice-add-fail" || detail.k === "signal-drop") this.logger.info("zellous voice dbg", { k: detail.k, state: detail.state ?? null, peer: detail.peer ?? null, err: detail.err ?? detail.why ?? null });
     });
     this.listen(voice, "error", (event) => { this.logger.warn("zellous voice error", { message: String(event.detail?.message ?? "") }); });
+    const care = new IceCare(() => this.ww?.voice as unknown as CaredVoice | null, (attempt) => this.logger.info("zellous voice connection", { ...attempt }));
+    this.iceCare = care;
     voice.createPeerConnection = (configuration: Record<string, unknown>) => {
       const pc = new (globalThis as unknown as { RTCPeerConnection: new (configuration: Record<string, unknown>) => WirePeerConnection }).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0 });
-      return acceptMungedOffers(pc);
+      return careForIce(acceptMungedOffers(pc), care.candidates);
     };
+    care.install(voice as unknown as CaredVoice);
     voice.setAudioSettings?.({ hubBitrateKbps: OPUS_MAX_KBPS, hubStereo: true, hubFec: true });
     new PresencePace(voice as unknown as PacedVoice);
     const own = voiceBridgePubkey(this.config);
@@ -370,7 +377,7 @@ export class ZellousVoiceBridge {
     this.deadSessions = new DeadSessionWatch(() => this.ww?.voice as unknown as WatchedVoice | null, (peer) => this.logger.warn("zellous voice peer rebuilt", { peer: peer.pubkey.slice(0, 8), why: peer.why, forMs: peer.forMs }));
     if (this.forwardTimer) clearInterval(this.forwardTimer);
     this.forwardTimer = setInterval(() => {
-      try { this.deadSessions?.tick(); this.forwarding?.tick(); this.moderate(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
+      try { this.deadSessions?.tick(); this.iceCare?.tick(); this.forwarding?.tick(); this.moderate(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
     }, FORWARD_TICK_MS);
     this.forwardTimer.unref();
     this.startDiagnostics(voice);

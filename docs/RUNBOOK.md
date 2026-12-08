@@ -751,3 +751,15 @@ data/bridge-ledger.jsonl holds ids, times, kinds and versions, channel names and
 The voice bridge does not ask the relays again for the heartbeats of a room the bridge already watches: it is fed from that watch (src/voice/presence-feed.ts, /health sharedVoicePresence is the number of rooms fed that way). A room joined before that watch is up moves over when the watch starts.
 
 /health traffic counts, since start: per relay bytes in and out, events received, events the same relay had already sent (repeats, repeatBytes), events first seen from another relay, REQs, filters and CLOSEs; per subscription name; per relay and subscription together (pairs: events, bytes, REQs, and each repeat as twiceForOneReq, againForNewReq or alsoElsewhere, the last being another subscription or connection to that relay); the meter remembers 8,000 event ids and 8,000 deliveries; Discord REST calls by route and gateway events by type. The same totals are in /metrics as zdb_traffic_*.
+
+## 23. Voice connections without a relay server (2026-12-08)
+
+The bridge connects to each Zellous participant directly. There is no TURN server and none is to be hosted. Symptom that opened this section: one participant's connection cycled about every 8 seconds and never reached connected, with "No media section matched the ICE usernameFragment" in the log.
+
+Bridge side (src/voice/ice-care.ts): a candidate for a negotiation whose description has not arrived is held by its username fragment and applied when that description does; offers and answers carry the gathered candidates inside them; trickled candidates are batched 150 ms into one event; a restart waits 20 s of checking; after three attempts that never connected, redials back off 5 s doubling to 60 s (an offer from the peer, or a new session of theirs, is not delayed); the silent-peer rebuild waits 25 s for a first connection.
+
+Reading a failing participant: one "zellous voice connection" log line per attempt and outcome. received and sent count candidate kinds (never addresses); srflx 0 means the peer got no public address (UDP blocked towards STUN); srflxPorts 2 or more on received means their NAT gives a different public port per destination; pairs counts ICE check pair states; reason names what ended the attempt.
+
+This host: the bridge runs in a container behind NAT that keeps the same public port towards every destination (measured 2026-12-08 with four STUN servers). No inbound UDP range is published to the container, so a participant behind a per-destination NAT is expected not to connect. Whether publishing a UDP range would be possible is an owner question about the host, not a relay server.
+
+npm run stable:witness: isolated relay, labelled headless client, five minutes, media both ways, one connection, no refused candidate, no rebuild. It cannot reproduce another network's NAT.
