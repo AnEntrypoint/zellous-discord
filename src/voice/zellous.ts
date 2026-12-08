@@ -173,8 +173,10 @@ export class ZellousVoiceBridge {
     this.moderation.tick(voice);
   }
 
-  connectionHealth(): IceHealth | null {
-    return this.iceCare?.health() ?? null;
+  connectionHealth(): (IceHealth & { library: unknown }) | null {
+    const care = this.iceCare?.health();
+    if (!care) return null;
+    return { ...care, library: (this.ww as unknown as { linkOutcomes?: () => unknown } | null)?.linkOutcomes?.() ?? null };
   }
 
   forwardingSamples(): Array<{ name: string; value: number; kind: "gauge" | "counter" }> {
