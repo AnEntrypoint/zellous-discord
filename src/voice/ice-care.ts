@@ -2,8 +2,8 @@ export const FREE_REDIALS = 3;
 export const REDIAL_GAP_MS = 5000;
 export const REDIAL_GAP_MAX_MS = 60000;
 const TALLIED_MAX = 64;
-export const PREDICTED_PORTS = 16;
 export const SEQUENTIAL_STEP_MAX = 32;
+const NAMED_AHEAD = /^candidate:9\d+ \d+ udp \d+ \S+ \d+ typ srflx raddr 0\.0\.0\.0 rport 0$/;
 
 interface Description { type?: string; sdp?: string }
 interface Candidate { candidate?: string; usernameFragment?: string | null; sdpMid?: string | null; sdpMLineIndex?: number | null }
@@ -30,13 +30,7 @@ export function fragments(sdp: string | undefined): string[] {
 
 export type PortPattern = "one" | "sequential" | "random";
 
-export interface Prediction {
-  pattern: PortPattern;
-  address: string;
-  ports: number[];
-}
-
-export function predictPorts(lines: string[]): Prediction {
+export function portPatternOf(lines: string[]): PortPattern {
   const seen = new Map<string, Set<number>>();
   for (const line of lines) {
     const part = line.replace(/^(a=)?candidate:/, "").split(/\s+/);
@@ -45,14 +39,10 @@ export function predictPorts(lines: string[]): Prediction {
     ports.add(Number(part[5]));
     seen.set(part[4], ports);
   }
-  const [address, ports] = [...seen].sort((a, b) => b[1].size - a[1].size)[0] ?? ["", new Set<number>()];
-  if (ports.size < 2) return { pattern: "one", address, ports: [] };
+  const ports = [...seen.values()].sort((a, b) => b.size - a.size)[0];
+  if (!ports || ports.size < 2) return "one";
   const sorted = [...ports].sort((a, b) => a - b);
-  const steps = sorted.slice(1).map((port, index) => port - sorted[index]);
-  if (Math.max(...steps) > SEQUENTIAL_STEP_MAX) return { pattern: "random", address, ports: [] };
-  const step = Math.min(...steps);
-  const next = Array.from({ length: PREDICTED_PORTS }, (_, index) => sorted[sorted.length - 1] + step * (index + 1));
-  return { pattern: "sequential", address, ports: next.filter((port) => port <= 65535) };
+  return Math.min(...sorted.slice(1).map((port, index) => port - sorted[index])) <= SEQUENTIAL_STEP_MAX ? "sequential" : "random";
 }
 
 export function careForIce<T extends object>(connection: T, now: () => number = Date.now): T {
@@ -62,31 +52,17 @@ export function careForIce<T extends object>(connection: T, now: () => number = 
   const add = pc.addIceCandidate;
   const describe = pc.setRemoteDescription;
   if (!add || !describe) return connection;
-  const note = (line: string | undefined): void => { if (line && stats.received.length < TALLIED_MAX) stats.received.push(line); };
-  let described = false;
-  const spray = async (): Promise<void> => {
-    if (!described) return;
-    const guess = predictPorts(stats.received);
-    for (const port of guess.ports) {
-      const target = guess.address + ":" + String(port);
-      if (stats.predicted.size >= PREDICTED_PORTS) return;
-      if (stats.predicted.has(target) || stats.received.some((line) => line.includes(" " + guess.address + " " + String(port) + " "))) continue;
-      stats.predicted.add(target);
-      await add.call(pc, { candidate: "candidate:zdb" + String(stats.predicted.size) + " 1 udp " + String(1000000 - stats.predicted.size) + " " + guess.address + " " + String(port) + " typ srflx raddr 0.0.0.0 rport 0", sdpMid: null, sdpMLineIndex: 0 })?.catch(() => undefined);
-    }
+  const note = (line: string | undefined): void => {
+    if (line && NAMED_AHEAD.test(line)) stats.predicted.add(line);
+    else if (line && stats.received.length < TALLIED_MAX) stats.received.push(line);
   };
-  pc.addIceCandidate = async (candidate?: Candidate) => {
+  pc.addIceCandidate = (candidate?: Candidate) => {
     note(candidate?.candidate);
-    const added = await add.call(pc, candidate);
-    await spray();
-    return added;
+    return add.call(pc, candidate);
   };
-  pc.setRemoteDescription = async (description: Description) => {
+  pc.setRemoteDescription = (description: Description) => {
     for (const line of String(description.sdp ?? "").split(/\r?\n/)) if (line.startsWith("a=candidate:")) note(line.slice(2));
-    const result = await describe.call(pc, description);
-    described = true;
-    await spray();
-    return result;
+    return describe.call(pc, description);
   };
   return connection;
 }
@@ -265,7 +241,7 @@ export class IceCare {
 
   private attempt(pubkey: string, entry: Watched, outcome: Attempt["outcome"]): Attempt {
     const sent = String(entry.pc.localDescription?.sdp ?? "").split(/\r?\n/).filter((line) => line.startsWith("a=candidate:"));
-    return { peer: pubkey.slice(0, 8), outcome, ms: this.now() - entry.since, state: entry.state, reason: this.reasons.get(pubkey.slice(0, 6)) ?? "", received: summarize(entry.pc.zdbIce?.received ?? []), sent: summarize(sent), pairs: entry.pairs, portPattern: predictPorts(entry.pc.zdbIce?.received ?? []).pattern, predicted: entry.pc.zdbIce?.predicted?.size ?? 0 };
+    return { peer: pubkey.slice(0, 8), outcome, ms: this.now() - entry.since, state: entry.state, reason: this.reasons.get(pubkey.slice(0, 6)) ?? "", received: summarize(entry.pc.zdbIce?.received ?? []), sent: summarize(sent), pairs: entry.pairs, portPattern: portPatternOf(entry.pc.zdbIce?.received ?? []), predicted: entry.pc.zdbIce?.predicted?.size ?? 0 };
   }
 
   private end(pubkey: string, entry: Watched): void {

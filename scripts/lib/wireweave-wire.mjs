@@ -4,6 +4,11 @@ export const WIRE = new Set([
   "src/appeals.js",
   "src/link-outcomes.js",
   "src/voice-carry.js",
+  "src/voice-carry-codec.js",
+  "src/voice-paths.js",
+  "src/port-predict.js",
+  "src/server-export.js",
+  "src/profile.js",
   "src/chat-sealed.js",
   "src/policy/bots.js",
   "src/private-session.js",
@@ -77,6 +82,7 @@ export const WIRE = new Set([
 ]);
 
 export const QUIET = new Set([
+  "src/ephemeral-relay.js",
   "src/account.js",
   "src/audit.js",
   "src/automod.js",
@@ -137,7 +143,6 @@ export const BARREL_ONLY = new Set([
   "src/feedback-form.js",
   "src/feedback-tools.js",
   "src/presence-claim.js",
-  "src/profile.js",
   "src/store-guest.js",
   "src/store-pairing.js",
   "src/terminal-filter.js",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { careForIce, embedCandidates, IceCare, predictPorts, PREDICTED_PORTS, summarize, type Attempt, type CaredPeer, type CaredVoice } from "../../src/voice/ice-care.js";
+import { careForIce, embedCandidates, IceCare, portPatternOf, summarize, type Attempt, type CaredPeer, type CaredVoice } from "../../src/voice/ice-care.js";
 
 const description = (fragment: string) => ({ type: "answer", sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:" + fragment + "\r\n" });
 
@@ -55,22 +55,16 @@ test("redials back off even when the closer redials at once, and the library's s
 
 const srflx = (port: number, address = "192.0.2.1") => "candidate:" + String(port) + " 1 udp 1 " + address + " " + String(port) + " typ srflx";
 
-test("the next public ports are predicted only for a peer whose ports rise in small steps", () => {
-  assert.equal(predictPorts([srflx(4000), srflx(4000)]).pattern, "one");
-  assert.equal(predictPorts([srflx(4000), srflx(52000)]).pattern, "random");
-  const guess = predictPorts([srflx(4002), srflx(4000), srflx(4006)]);
-  assert.deepEqual([guess.pattern, guess.address, guess.ports[0], guess.ports[1], guess.ports.length], ["sequential", "192.0.2.1", 4008, 4010, PREDICTED_PORTS]);
+test("a peer's public ports are read as one, stepping or random", () => {
+  assert.equal(portPatternOf([srflx(4000), srflx(4000)]), "one");
+  assert.equal(portPatternOf([srflx(4000), srflx(52000)]), "random");
+  assert.equal(portPatternOf([srflx(4002), srflx(4000), srflx(4006)]), "sequential");
 });
 
-test("predicted ports are tried once, after the description, and never past the bound", async () => {
-  const added: string[] = [];
-  const pc = careForIce({ addIceCandidate: async (candidate?: { candidate?: string }) => { added.push(String(candidate?.candidate)); }, setRemoteDescription: async (_description?: unknown) => undefined });
+test("a candidate the library names ahead is counted as predicted, not as received", async () => {
+  const pc = careForIce({ addIceCandidate: async (_candidate?: unknown) => undefined, setRemoteDescription: async (_description?: unknown) => undefined, zdbIce: undefined as { received: string[]; predicted: Set<string> } | undefined });
   const add = pc.addIceCandidate as (value: unknown) => Promise<unknown>;
   await add({ candidate: srflx(4000) });
-  await add({ candidate: srflx(4001) });
-  assert.equal(added.length, 2);
-  await (pc.setRemoteDescription as (value: unknown) => Promise<unknown>)({ sdp: "v=0" });
-  assert.equal(added.length, 2 + PREDICTED_PORTS);
-  await add({ candidate: srflx(4002) });
-  assert.equal(added.length, 3 + PREDICTED_PORTS);
+  await add({ candidate: "candidate:911 1 udp 999999 192.0.2.1 4001 typ srflx raddr 0.0.0.0 rport 0" });
+  assert.deepEqual([pc.zdbIce?.received.length, pc.zdbIce?.predicted.size], [1, 1]);
 });

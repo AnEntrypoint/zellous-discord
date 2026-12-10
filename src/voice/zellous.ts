@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { appendBounded, writeFileAtomic } from "../state-files.js";
 import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
-import { installCarryCodec, sendableChannel } from "./carry-codec.js";
+import { carryCodec, sendableChannel } from "./carry-codec.js";
 import { HubForwarding, type ForwardVoice, type ForwardingState } from "./hub-forward.js";
 import { DeadSessionWatch, type WatchedVoice } from "./dead-session.js";
 import { staffOf, type PolicySource } from "./moderation.js";
@@ -100,6 +100,7 @@ function carriable<T extends object>(pc: T): T {
 }
 
 const FORWARD_TICK_MS = 500;
+const OUTCOMES_LOG_MS = 3600000;
 const LOGGED_REASONS = new Set(["bye", "peer-replaced", "reborn", "ice-restart", "gather-stall", "route-timeout"]);
 
 export interface ZellousVoiceState {
@@ -118,6 +119,8 @@ export interface ZellousVoiceState {
 
 export interface CarryState {
   on: boolean;
+  ends: boolean;
+  pending: string | null;
   asked: { hub: string; carrier: string } | null;
   links: Array<{ peer: string; via: string }>;
   carrying: Array<{ peer: string; hub: string }>;
@@ -198,10 +201,23 @@ export class ZellousVoiceBridge {
     return (this.ww?.voice as unknown as { carry?: { status(): CarryState } } | undefined)?.carry?.status() ?? null;
   }
 
-  connectionHealth(): (IceHealth & { library: unknown; carry: CarryState | null }) | null {
+  noPath(): Array<{ pubkey: string; why: string }> {
+    const list = (this.ww?.voice as unknown as { noPath?: () => Array<{ pubkey: string; why: string }> } | undefined)?.noPath?.() ?? [];
+    return list.map((item) => ({ pubkey: item.pubkey.slice(0, 8), why: item.why }));
+  }
+
+  private logLinkOutcomes(): void {
+    const now = Date.now();
+    if (now - this.outcomesLogged < OUTCOMES_LOG_MS) return;
+    this.outcomesLogged = now;
+    const health = this.connectionHealth();
+    if (health) this.logger.info("zellous voice link outcomes", { library: health.library, noPath: health.noPath, carry: health.carry });
+  }
+
+  connectionHealth(): (IceHealth & { library: unknown; carry: CarryState | null; noPath: Array<{ pubkey: string; why: string }> }) | null {
     const care = this.iceCare?.health();
     if (!care) return null;
-    return { ...care, carry: this.carryState(), library: (this.ww as unknown as { linkOutcomes?: () => unknown } | null)?.linkOutcomes?.() ?? null };
+    return { ...care, carry: this.carryState(), noPath: this.noPath(), library: (this.ww as unknown as { linkOutcomes?: () => unknown } | null)?.linkOutcomes?.() ?? null };
   }
 
   forwardingSamples(): Array<{ name: string; value: number; kind: "gauge" | "counter" }> {
@@ -234,6 +250,7 @@ export class ZellousVoiceBridge {
     return { room: this.channel, hub: !this.channel ? "idle" : (!hub ? "none" : (mine ? "bridge" : "other")), otherHubAudio: seen ? { bitrateKbps: seen.bitrateKbps ?? null, stereo: seen.stereo ?? null, source: seen.source ?? null } : null, policy: voice?._roomPolicy ?? null, forwarding: this.forwarding?.state() ?? null };
   }
   private keepalive = 0;
+  private outcomesLogged = Date.now();
 
   private announcePresenceBurst(channelName: string): void {
     for (const delay of PRESENCE_BURST_MS) {
@@ -401,10 +418,8 @@ export class ZellousVoiceBridge {
       const pc = new (globalThis as unknown as { RTCPeerConnection: new (configuration: Record<string, unknown>) => WirePeerConnection }).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0, ...(this.config.voiceUdpPortRange ? { icePortRange: this.config.voiceUdpPortRange } : {}) });
       return careForIce(acceptMungedOffers(carriable(pc)));
     };
-    if (this.config.voiceCarry) {
-      installCarryCodec();
-      if (voice.setCarry?.(true) === false) this.logger.warn("zellous voice carry unavailable in this wireweave");
-    }
+    voice.setCarryCodec?.(carryCodec);
+    voice.setCarry?.(this.config.voiceCarry);
     care.install(voice as unknown as CaredVoice);
     voice.setAudioSettings?.({ hubBitrateKbps: OPUS_MAX_KBPS, hubStereo: true, hubFec: true });
     new PresencePace(voice as unknown as PacedVoice);
@@ -419,7 +434,7 @@ export class ZellousVoiceBridge {
     this.deadSessions = new DeadSessionWatch(() => this.ww?.voice as unknown as WatchedVoice | null, (peer) => this.logger.warn("zellous voice peer rebuilt", { peer: peer.pubkey.slice(0, 8), why: peer.why, forMs: peer.forMs }));
     if (this.forwardTimer) clearInterval(this.forwardTimer);
     this.forwardTimer = setInterval(() => {
-      try { this.deadSessions?.tick(); this.iceCare?.tick(); this.forwarding?.tick(); this.moderate(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
+      try { this.deadSessions?.tick(); this.iceCare?.tick(); this.forwarding?.tick(); this.moderate(); this.logLinkOutcomes(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
     }, FORWARD_TICK_MS);
     this.forwardTimer.unref();
     this.startDiagnostics(voice);

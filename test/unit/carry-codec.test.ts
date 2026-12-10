@@ -1,33 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MediaStreamTrack, RtpHeader, RtpPacket } from "werift";
-import { installCarryCodec, sendableChannel } from "../../src/voice/carry-codec.js";
-
-interface Frame { payload: Buffer; at: number; close(): void }
-const scope: Record<string, unknown> = {};
-installCarryCodec(scope);
-const Processor = scope.MediaStreamTrackProcessor as new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<Frame> };
-const Generator = scope.MediaStreamTrackGenerator as new (init: { kind: string }) => MediaStreamTrack & { writable: WritableStream<Frame> };
+import { carryCodec, sendableChannel } from "../../src/voice/carry-codec.js";
 
 const packet = (payload: string, timestamp: number) => new RtpPacket(new RtpHeader({ version: 2, payloadType: 111, sequenceNumber: 1, timestamp, ssrc: 5 }), Buffer.from(payload));
 
-test("a clone of a received track still yields the Opus that arrives on the original", async () => {
+test("the Opus of a received track is handed to the carrier with its time, until stopped", () => {
   const remote = new MediaStreamTrack({ kind: "audio", remote: true });
-  const reader = new Processor({ track: remote.clone() }).readable.getReader();
+  const seen: Array<[string, number]> = [];
+  const encoding = carryCodec.encode(remote, (data, at) => { seen.push([Buffer.from(data).toString(), at]); });
+  assert.equal(encoding.track, remote);
   remote.onReceiveRtp.execute(packet("opus", 960));
-  const { value } = await reader.read();
-  assert.equal(value?.payload.toString(), "opus");
-  assert.equal(value?.at, 20000);
-  await reader.cancel();
+  encoding.stop();
+  remote.onReceiveRtp.execute(packet("late", 1920));
+  assert.deepEqual(seen, [["opus", 20000]]);
 });
 
-test("what is written to a carried track comes out as RTP with its time kept", async () => {
-  const track = new Generator({ kind: "audio" });
+test("a carried person's Opus comes out of a track as RTP with its time kept", () => {
+  const player = carryCodec.decode();
   const seen: Array<[string, number]> = [];
-  track.onReceiveRtp.subscribe((rtp) => { seen.push([rtp.payload.toString(), rtp.header.timestamp]); });
-  await track.writable.getWriter().write({ payload: Buffer.from("back"), at: 20000, close: () => {} });
+  player.track.onReceiveRtp.subscribe((rtp) => { seen.push([rtp.payload.toString(), rtp.header.timestamp]); });
+  player.push(new Uint8Array(Buffer.from("back")), 20000);
   assert.deepEqual(seen, [["back", 960]]);
-  assert.equal(track.readyState, "live");
+  assert.equal(player.track.readyState, "live");
+  player.stop();
 });
 
 test("a carried frame leaves the data channel as a Buffer", () => {
