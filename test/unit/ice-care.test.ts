@@ -33,7 +33,7 @@ test("redials back off even when the closer redials at once, and the library's s
   const voice: CaredVoice = {
     peers,
     _closePeer: (key) => { peers.delete(key); },
-    _maybeConnect: (key) => { dialled.push(key); peers.set(key, { pc: { connectionState: "connecting", zdbIce: { createdAt: now, received: [] } } }); },
+    _maybeConnect: (key) => { dialled.push(key); peers.set(key, { pc: { connectionState: "connecting", zdbIce: { createdAt: now, received: [], predicted: new Set<string>() } } }); },
     _publishSignal: (...parts) => { published.push(parts); }
   };
   const care = new IceCare(() => voice, (attempt) => reports.push(attempt), () => now);
