@@ -341,3 +341,4 @@ Open note: the idle and alert code is pushed after the 20:19Z restart and loads 
 | 426 | one-file encrypted archive | src/archive.ts | npm run archive:check, test/unit/archive.test.ts |
 | 427 | test channel from configuration, release 1 archives removed | scripts/lib/test-channel.mjs | window A |
 | 428 | the bridge is a carried end for pairs with no direct path, on by default | src/voice/carry-codec.ts, src/voice/zellous.ts, VOICE_CARRY | npm run carry:witness, test/unit/carry-codec.test.ts |
+| 429 | daily encrypted archive with a generated passphrase file, restore-tested at each run | src/archive.ts, src/cli.ts backup-run | test/unit/archive.test.ts, a real backup-run 2026-12-10 12:18Z |

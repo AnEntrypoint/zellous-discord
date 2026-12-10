@@ -8,7 +8,7 @@ import { voiceSmoke } from "./live/voice.js";
 import { cleanupDuplicateChannels, rollbackCleanup } from "./live/cleanup.js";
 import { BridgeService } from "./service.js";
 import { compactLedgerFile } from "./ledger-compact.js";
-import { ARCHIVE_DIR, archiveNames, makeArchive, restoreArchive } from "./archive.js";
+import { ARCHIVE_DIR, archiveAndProve, archiveNames, archivePassphrase, restoreArchive } from "./archive.js";
 import { createBackup, resolveBackup, restoreBackup, runBackupCycle, verifyBackup } from "./backup.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,12 +43,12 @@ async function main(): Promise<void> {
   if (command === "archive-make" || command === "archive-restore") {
     const config = loadConfigFromEnvFile();
     const directory = process.env.ARCHIVE_DIR ?? ARCHIVE_DIR;
-    if (command === "archive-make") console.log(JSON.stringify(makeArchive(config.bridgeStateDir, ".env", directory, process.env.BACKUP_PASSPHRASE)));
+    if (command === "archive-make") console.log(JSON.stringify(archiveAndProve(config.bridgeStateDir, ".env", directory, archivePassphrase(process.env.BACKUP_PASSPHRASE))));
     else {
       const [which, target] = [process.argv[3], process.argv[4]];
       if (!which || !target) throw new Error("usage: archive-restore <file|latest> <new directory>");
       const file = which === "latest" ? join(directory, archiveNames(directory)[0] ?? "none") : which;
-      console.log(JSON.stringify({ restored: restoreArchive(file, target, process.env.BACKUP_PASSPHRASE), target }));
+      console.log(JSON.stringify({ restored: restoreArchive(file, target, archivePassphrase(process.env.BACKUP_PASSPHRASE)), target }));
     }
     return;
   }
@@ -57,7 +57,11 @@ async function main(): Promise<void> {
     const backupDir = process.env.BACKUP_DIR ?? join(dirname(config.bridgeStateDir), "backups");
     const passphrase = process.env.BACKUP_PASSPHRASE || undefined;
     if (command === "backup") console.log(JSON.stringify(createBackup(config.bridgeStateDir, backupDir, { passphrase, keep: Number(process.env.BACKUP_KEEP ?? 14) })));
-    else if (command === "backup-run") console.log(JSON.stringify(runBackupCycle(config.bridgeStateDir, backupDir, { passphrase, keep: Number(process.env.BACKUP_KEEP ?? 14) })));
+    else if (command === "backup-run") {
+      console.log(JSON.stringify(runBackupCycle(config.bridgeStateDir, backupDir, { passphrase, keep: Number(process.env.BACKUP_KEEP ?? 14) })));
+      const made = archiveAndProve(config.bridgeStateDir, ".env", process.env.ARCHIVE_DIR ?? ARCHIVE_DIR, archivePassphrase(passphrase));
+      console.log(JSON.stringify({ archive: made.file, files: made.files, restored: made.restored, pruned: made.pruned.length }));
+    }
     else if (command === "backup-verify") console.log(JSON.stringify(verifyBackup(resolveBackup(backupDir, process.argv[3] ?? "latest"), { passphrase, liveStateDir: config.bridgeStateDir })));
     else if (command === "backup-restore") {
       const target = process.argv[4];

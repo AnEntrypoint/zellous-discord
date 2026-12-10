@@ -1,20 +1,41 @@
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { decrypt, encrypt, listFiles } from "./backup.js";
 
 export const ARCHIVE_DIR = "/config/workspace/backups/zellous-discord";
 export const ARCHIVE_KEEP = 7;
+export const PASSPHRASE_FILE = "/config/workspace/backups/.zdb-archive-passphrase";
 export const PASSPHRASE_MIN = 12;
 const NAME = /^zdb-\d{8}T\d{6}Z\.zdba$/;
+
+export function archivePassphrase(fromEnvironment: string | undefined, file: string = PASSPHRASE_FILE): string {
+  if (fromEnvironment) return checked(fromEnvironment);
+  if (!existsSync(file)) {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, randomBytes(24).toString("base64url") + "\n", { mode: 0o600, flag: "wx" });
+  }
+  return checked(readFileSync(file, "utf8").trim());
+}
+
+export function archiveAndProve(stateDir: string, envFile: string, directory: string, passphrase: string): { file: string; files: number; pruned: string[]; restored: number } {
+  const made = makeArchive(stateDir, envFile, directory, passphrase);
+  const scratch = mkdtempSync(join(tmpdir(), "zdb-archive-restore-"));
+  try {
+    const restored = restoreArchive(made.file, join(scratch, "back"), passphrase);
+    for (const [back, live] of [["data/bridge-seed.json", join(stateDir, "bridge-seed.json")], [".env", envFile]]) if (!readFileSync(join(scratch, "back", back)).equals(readFileSync(live))) throw new Error(back + " differs after restoring the new archive");
+    return { ...made, restored };
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}
 
 interface Stored { path: string; sha256: string; data: string }
 
 const sha = (data: Buffer): string => createHash("sha256").update(data).digest("hex");
 
 function checked(passphrase: string | undefined): string {
-  if (!passphrase || passphrase.length < PASSPHRASE_MIN) throw new Error("set BACKUP_PASSPHRASE to at least " + String(PASSPHRASE_MIN) + " characters; it is read from the environment and stored nowhere");
+  if (!passphrase || passphrase.length < PASSPHRASE_MIN) throw new Error("the archive passphrase needs at least " + String(PASSPHRASE_MIN) + " characters (BACKUP_PASSPHRASE or " + PASSPHRASE_FILE + ")");
   return passphrase;
 }
 
