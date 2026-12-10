@@ -127,6 +127,7 @@
     "sb:witness": "node scripts/sb-witness.mjs",
     "comforts:witness": "node scripts/comforts-witness.mjs",
     "z2d:probe": "npm run build && node scripts/z2d-probe.mjs",
+    "carry:witness": "node scripts/carry-witness.mjs",
     "av:witness": "node scripts/av-witness.mjs",
     "bridge-role:witness": "node scripts/bridge-role-witness.mjs",
     "bridge-role:plan": "node scripts/bridge-role-plan.mjs",

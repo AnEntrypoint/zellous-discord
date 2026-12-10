@@ -73,6 +73,7 @@ export interface WireVoice extends WireEventTarget<WireVoiceDetail> {
   peers?: Map<string, WirePeerEntry>;
   sfu?: { hub?: string | null; hubAt?: number | null; myClass?: unknown; seen?: Map<string, { claim?: string | null; at: number; quality?: { bitrateKbps?: number; stereo?: boolean; source?: string } | null }> };
   setAudioSettings?(patch: Record<string, unknown>): unknown;
+  setCarry?(on: boolean): boolean;
   _mungeDtx?: (sdp: string) => string;
   roles?: unknown;
   _qualityPending?: unknown;

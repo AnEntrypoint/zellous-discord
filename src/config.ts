@@ -62,6 +62,7 @@ export interface Config {
   voiceUdpPortRange: [number, number] | null;
   voiceKeepalive: boolean;
   voiceStableHub: boolean;
+  voiceCarry: boolean;
   voiceJoins: boolean;
   voiceGuests: boolean;
   discordWebhooks: boolean;
@@ -115,6 +116,7 @@ const schema = z.object({
   VOICE_STABLE_HUB: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_KEEPALIVE: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_DIAG: z.enum(["true", "false", "1", "0"]).default("false"),
+  VOICE_CARRY: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_UDP_PORT_RANGE: z.string().regex(/^$|^[0-9]{4,5}-[0-9]{4,5}$/).default(""),
   VOICE_PROBE_HZ: z.coerce.number().min(0).max(20000).default(0),
   DISCORD_WEBHOOKS: z.enum(["true", "false", "1", "0"]).default("true"),
@@ -218,6 +220,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     voiceProbeHz: parsed.VOICE_PROBE_HZ,
     voiceDiag: parsed.VOICE_DIAG === "true" || parsed.VOICE_DIAG === "1",
     voiceUdpPortRange: parsed.VOICE_UDP_PORT_RANGE ? parsed.VOICE_UDP_PORT_RANGE.split("-").map(Number) as [number, number] : null,
+    voiceCarry: parsed.VOICE_CARRY === "true" || parsed.VOICE_CARRY === "1",
     voiceKeepalive: parsed.VOICE_KEEPALIVE === "true" || parsed.VOICE_KEEPALIVE === "1",
     voiceStableHub: parsed.VOICE_STABLE_HUB === "true" || parsed.VOICE_STABLE_HUB === "1",
     voiceJoins: parsed.VOICE_JOINS === "true" || parsed.VOICE_JOINS === "1",

@@ -75,6 +75,8 @@ const entries = [
   { name: "comforts:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "av:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "av:witness", windows: ["a"] },
+  { name: "carry:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "carry:witness", windows: ["a"] },
   { name: "stable:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "stable:witness", windows: ["a"] },
   { name: "bridge-role:witness", args: ["--self-test"], windows: ["offline"] },
