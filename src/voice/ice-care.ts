@@ -2,13 +2,16 @@ export const FREE_REDIALS = 3;
 export const REDIAL_GAP_MS = 5000;
 export const REDIAL_GAP_MAX_MS = 60000;
 const TALLIED_MAX = 64;
+export const PREDICTED_PORTS = 16;
+export const SEQUENTIAL_STEP_MAX = 32;
 
 interface Description { type?: string; sdp?: string }
-interface Candidate { candidate?: string; usernameFragment?: string | null }
+interface Candidate { candidate?: string; usernameFragment?: string | null; sdpMid?: string | null; sdpMLineIndex?: number | null }
 
 export interface IceStats {
   createdAt: number;
   received: string[];
+  predicted: Set<string>;
 }
 
 export interface CaredPeerConnection {
@@ -25,21 +28,65 @@ export function fragments(sdp: string | undefined): string[] {
   return [...String(sdp ?? "").matchAll(/^a=ice-ufrag:(\S+)/gm)].map((found) => found[1]);
 }
 
+export type PortPattern = "one" | "sequential" | "random";
+
+export interface Prediction {
+  pattern: PortPattern;
+  address: string;
+  ports: number[];
+}
+
+export function predictPorts(lines: string[]): Prediction {
+  const seen = new Map<string, Set<number>>();
+  for (const line of lines) {
+    const part = line.replace(/^(a=)?candidate:/, "").split(/\s+/);
+    if (String(part[2]).toLowerCase() !== "udp" || part[7] !== "srflx" || String(part[4]).includes(":")) continue;
+    const ports = seen.get(part[4]) ?? new Set<number>();
+    ports.add(Number(part[5]));
+    seen.set(part[4], ports);
+  }
+  const [address, ports] = [...seen].sort((a, b) => b[1].size - a[1].size)[0] ?? ["", new Set<number>()];
+  if (ports.size < 2) return { pattern: "one", address, ports: [] };
+  const sorted = [...ports].sort((a, b) => a - b);
+  const steps = sorted.slice(1).map((port, index) => port - sorted[index]);
+  if (Math.max(...steps) > SEQUENTIAL_STEP_MAX) return { pattern: "random", address, ports: [] };
+  const step = Math.min(...steps);
+  const next = Array.from({ length: PREDICTED_PORTS }, (_, index) => sorted[sorted.length - 1] + step * (index + 1));
+  return { pattern: "sequential", address, ports: next.filter((port) => port <= 65535) };
+}
+
 export function careForIce<T extends object>(connection: T, now: () => number = Date.now): T {
   const pc = connection as T & CaredPeerConnection;
-  const stats: IceStats = { createdAt: now(), received: [] };
+  const stats: IceStats = { createdAt: now(), received: [], predicted: new Set() };
   pc.zdbIce = stats;
   const add = pc.addIceCandidate;
   const describe = pc.setRemoteDescription;
   if (!add || !describe) return connection;
   const note = (line: string | undefined): void => { if (line && stats.received.length < TALLIED_MAX) stats.received.push(line); };
-  pc.addIceCandidate = (candidate?: Candidate) => {
-    note(candidate?.candidate);
-    return add.call(pc, candidate);
+  let described = false;
+  const spray = async (): Promise<void> => {
+    if (!described) return;
+    const guess = predictPorts(stats.received);
+    for (const port of guess.ports) {
+      const target = guess.address + ":" + String(port);
+      if (stats.predicted.size >= PREDICTED_PORTS) return;
+      if (stats.predicted.has(target) || stats.received.some((line) => line.includes(" " + guess.address + " " + String(port) + " "))) continue;
+      stats.predicted.add(target);
+      await add.call(pc, { candidate: "candidate:zdb" + String(stats.predicted.size) + " 1 udp " + String(1000000 - stats.predicted.size) + " " + guess.address + " " + String(port) + " typ srflx raddr 0.0.0.0 rport 0", sdpMid: null, sdpMLineIndex: 0 })?.catch(() => undefined);
+    }
   };
-  pc.setRemoteDescription = (description: Description) => {
+  pc.addIceCandidate = async (candidate?: Candidate) => {
+    note(candidate?.candidate);
+    const added = await add.call(pc, candidate);
+    await spray();
+    return added;
+  };
+  pc.setRemoteDescription = async (description: Description) => {
     for (const line of String(description.sdp ?? "").split(/\r?\n/)) if (line.startsWith("a=candidate:")) note(line.slice(2));
-    return describe.call(pc, description);
+    const result = await describe.call(pc, description);
+    described = true;
+    await spray();
+    return result;
   };
   return connection;
 }
@@ -114,11 +161,15 @@ export interface Attempt {
   received: CandidateSummary;
   sent: CandidateSummary;
   pairs: Record<string, number>;
+  portPattern: PortPattern;
+  predicted: number;
 }
 
 export interface KindTotals extends CandidateSummary {
   attempts: number;
   perDestinationPorts: number;
+  sequentialPorts: number;
+  randomPorts: number;
   pairsSucceeded: number;
   pairsFailed: number;
   pairsOther: number;
@@ -137,13 +188,15 @@ const PAIR_SUCCEEDED = "3";
 const PAIR_FAILED = "4";
 
 function totals(): KindTotals {
-  return { attempts: 0, perDestinationPorts: 0, pairsSucceeded: 0, pairsFailed: 0, pairsOther: 0, ...summarize([]) };
+  return { attempts: 0, perDestinationPorts: 0, sequentialPorts: 0, randomPorts: 0, pairsSucceeded: 0, pairsFailed: 0, pairsOther: 0, ...summarize([]) };
 }
 
 function add(into: KindTotals, attempt: Attempt): void {
   into.attempts += 1;
   for (const kind of ["host", "mdns", "srflx", "prflx", "relay", "v6", "tcp"] as const) into[kind] += attempt.received[kind];
   if (attempt.received.srflxPorts > 1) into.perDestinationPorts += 1;
+  if (attempt.portPattern === "sequential") into.sequentialPorts += 1;
+  if (attempt.portPattern === "random") into.randomPorts += 1;
   for (const [state, count] of Object.entries(attempt.pairs)) into[state === PAIR_SUCCEEDED ? "pairsSucceeded" : state === PAIR_FAILED ? "pairsFailed" : "pairsOther"] += count;
 }
 
@@ -212,7 +265,7 @@ export class IceCare {
 
   private attempt(pubkey: string, entry: Watched, outcome: Attempt["outcome"]): Attempt {
     const sent = String(entry.pc.localDescription?.sdp ?? "").split(/\r?\n/).filter((line) => line.startsWith("a=candidate:"));
-    return { peer: pubkey.slice(0, 8), outcome, ms: this.now() - entry.since, state: entry.state, reason: this.reasons.get(pubkey.slice(0, 6)) ?? "", received: summarize(entry.pc.zdbIce?.received ?? []), sent: summarize(sent), pairs: entry.pairs };
+    return { peer: pubkey.slice(0, 8), outcome, ms: this.now() - entry.since, state: entry.state, reason: this.reasons.get(pubkey.slice(0, 6)) ?? "", received: summarize(entry.pc.zdbIce?.received ?? []), sent: summarize(sent), pairs: entry.pairs, portPattern: predictPorts(entry.pc.zdbIce?.received ?? []).pattern, predicted: entry.pc.zdbIce?.predicted?.size ?? 0 };
   }
 
   private end(pubkey: string, entry: Watched): void {
