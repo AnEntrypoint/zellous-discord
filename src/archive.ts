@@ -56,7 +56,13 @@ export function makeArchive(stateDir: string, envFile: string, directory: string
   const file = join(directory, name);
   writeFileSync(file + ".partial", encrypt(gzipSync(Buffer.from(JSON.stringify({ version: 1, files }))), key), { mode: 0o600 });
   renameSync(file + ".partial", file);
-  const pruned = archiveNames(directory).slice(Math.max(1, options.keep ?? ARCHIVE_KEEP));
+  const days = new Set<string>();
+  const pruned = archiveNames(directory).filter((found) => {
+    const day = found.slice(4, 12);
+    if (days.has(day)) return true;
+    days.add(day);
+    return days.size > Math.max(1, options.keep ?? ARCHIVE_KEEP);
+  });
   for (const old of pruned) rmSync(join(directory, old));
   return { file, files: files.length, pruned };
 }

@@ -14,7 +14,8 @@ test("the archive restores the state and configuration, keeps a rolling few and 
   assert.throws(() => makeArchive(state, env, out, "short"), /passphrase/);
   const passphrase = "a long enough phrase";
   for (let day = 1; day <= 3; day += 1) makeArchive(state, env, out, passphrase, { keep: 2, now: new Date(Date.UTC(2026, 0, day)) });
-  assert.deepEqual(archiveNames(out), ["zdb-20260103T000000Z.zdba", "zdb-20260102T000000Z.zdba"]);
+  makeArchive(state, env, out, passphrase, { keep: 2, now: new Date(Date.UTC(2026, 0, 3, 12)) });
+  assert.deepEqual(archiveNames(out), ["zdb-20260103T120000Z.zdba", "zdb-20260102T000000Z.zdba"]);
   const target = join(tempDir("zdb-archive-back-"), "restored");
   assert.throws(() => restoreArchive(join(out, archiveNames(out)[0]), target, "another long phrase"));
   assert.equal(restoreArchive(join(out, archiveNames(out)[0]), target, passphrase), 2);
