@@ -375,7 +375,7 @@ export class NostrAdapter implements BridgeAdapter {
       const channel = (event.tags ?? []).find((tag: string[]) => tag[0] === "e")?.[1] ?? "";
       lanes.push(createdAt, async () => { await handler(await this.messageEvent(event, "message.create")); }, channel);
     };
-    this.sidePool.subscribe("zdb-chat-" + this.serverId, this.chatFilters(), receive);
+    const stopChat = this.watchChat(receive);
     const stopThreads = this.watchThreads(receive);
     attach(this.ww.presence, "updated", (detail) => this.sideEvent("presence.update", detail));
     const stopSide = this.writer.watch({
@@ -389,6 +389,7 @@ export class NostrAdapter implements BridgeAdapter {
     return async () => {
       stopVoice();
       stopSide();
+      stopChat();
       stopThreads();
       for (const remove of this.listeners) remove();
       this.listeners = [];
@@ -500,7 +501,7 @@ export class NostrAdapter implements BridgeAdapter {
   }
 
   private chatFilters(): Filter[] {
-    const roots = [...rootChannelMap(this.serverId, this.mapping).keys()];
+    const roots = [...rootChannelMap(this.serverId, this.mapping).keys()].sort();
     return [{ kinds: [42], "#e": roots, limit: 200 }];
   }
 
@@ -576,6 +577,24 @@ export class NostrAdapter implements BridgeAdapter {
   private threadRoots(): Map<string, ZellousThread> {
     const textParent = (discordId: string): boolean => ["text", "announcement"].includes(String(this.mapping.carriedByDiscordId(discordId)?.type ?? ""));
     return zellousThreadRoots(this.serverId, (this.ww.channels.channels ?? []) as ThreadCandidate[], textParent, (id) => Boolean(this.mapping.getRoomByZellousId(id)?.discordId));
+  }
+
+  private watchChat(push: (event: Event) => void): () => void {
+    const id = "zdb-chat-" + this.serverId;
+    let watched = "";
+    const refresh = (): void => {
+      const filters = this.chatFilters();
+      const key = JSON.stringify(filters);
+      if (key === watched) return;
+      if (watched !== "") this.sidePool.unsubscribe?.(id);
+      watched = key;
+      this.sidePool.subscribe(id, filters, push);
+    };
+    this.ww.channels.addEventListener("updated", refresh);
+    const timer = setInterval(refresh, 10000);
+    timer.unref?.();
+    refresh();
+    return () => { clearInterval(timer); this.ww.channels.removeEventListener("updated", refresh); this.sidePool.unsubscribe?.(id); };
   }
 
   private watchThreads(push: (event: Event) => void): () => void {

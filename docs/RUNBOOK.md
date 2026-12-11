@@ -783,7 +783,7 @@ Every Discord voice and stage channel has its own text chat. The bridge reads an
 
 Permissions (src/live/side-chats.ts) are computed from the guild roles and channel overwrites at start, on every channel or role change and each minute, for carried voice and stage channels only. VIEW_CHANNEL, CONNECT, SEND_MESSAGES and READ_MESSAGE_HISTORY are needed: a channel lacking one is in /health sideChats.cannotCarry and the degraded feature side-chat-permissions. ADD_REACTIONS and MANAGE_WEBHOOKS are reported in sideChats.reduced. No privileged intent is needed.
 
-Catch-up after downtime and typing cover voice chats. Welcome pins are not posted in voice chats.
+The Zellous chat subscription follows the room set (every 10 seconds and on each channel list update), so a channel made after start receives Zellous posts without a restart. Catch-up after downtime and typing cover voice chats. Welcome pins are not posted in voice chats.
 
 Channel list follow (src/live/channel-follow.ts): when Discord differs from the published bridge list (a channel made, renamed, moved or deleted) the service republishes it, at most once in 15 seconds, so a new voice channel is carried without an operator. It refuses to publish a list that is empty or under half the published size, and never publishes the first list (npm run snapshot:reconcile does). A channel that belongs on the owner list, such as a second voice channel with the same name, republishes both lists and needs the owner key. /health channelList shows checks, publications, failures and the last refusal.
 
