@@ -77,6 +77,7 @@ const entries = [
   { name: "av:witness", windows: ["a"] },
   { name: "carry:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "carry:witness", windows: ["a"] },
+  { name: "side-chat:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "stable:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "stable:witness", windows: ["a"] },
   { name: "bridge-role:witness", args: ["--self-test"], windows: ["offline"] },
@@ -144,7 +145,8 @@ const entries = [
   { name: "ui:marker-red-check",windows: ["b"],live: true },
   { name: "ledger:text-check",args: ["--clean"],windows: ["b"],live: true },
   { name: "serve:check",windows: ["b"],live: true },
-  { name: "commands:witness",windows: ["b"],live: true }
+  { name: "commands:witness",windows: ["b"],live: true },
+  { name: "side-chat:witness",windows: ["b"],live: true }
 ];
 
 export const manifest = entries.map(function(entry) {

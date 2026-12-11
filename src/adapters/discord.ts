@@ -30,6 +30,7 @@ import { MessageLinks, type MessageLink } from "../live/links.js";
 import { MemberDirectory, MENTION_LIMIT, resolveMentions } from "../live/mentions.js";
 import { isEmptyParts, messageParts, type MessageBody } from "../live/discord-parts.js";
 import { chunkText, composeText, DISCORD_CONTENT_LIMIT, excerpt, reactionForDiscord, renderTokens, quietPin, replyPrefix, withAttachmentUrls, type RichAttachment } from "../live/render.js";
+import { CHAT_CHANNEL_TYPES } from "../live/side-chats.js";
 
 export function quoteOfCopy(author: string, content: string, origin: string): { name: string; text: string } {
   const lines = content.split("\n");
@@ -308,6 +309,11 @@ export class DiscordAdapter implements BridgeAdapter {
   async textChannelIds(): Promise<string[]> {
     const channels = await guildChannels<{ id: string; type: number }>(this.config.discordToken.reveal(), this.config.discordGuildId);
     return channels.filter((channel) => channel.type === 0 || channel.type === 5).map((channel) => channel.id);
+  }
+
+  async chatChannelIds(): Promise<string[]> {
+    const channels = await guildChannels<{ id: string; type: number }>(this.config.discordToken.reveal(), this.config.discordGuildId);
+    return channels.filter((channel) => CHAT_CHANNEL_TYPES.has(channel.type)).map((channel) => channel.id);
   }
 
   async findOwnPin(channelId: string, heading: string): Promise<string | null> {
@@ -710,7 +716,7 @@ export class DiscordAdapter implements BridgeAdapter {
     if (this.aliveTimer) clearInterval(this.aliveTimer);
     const alive = (): void => { if (client.isReady() && this.recoveringSince === null) catchUp.mark(); };
     const settle = (): void => { this.aliveTimer = setInterval(alive, 3000); this.aliveTimer.unref(); alive(); };
-    const places = async (): Promise<string[]> => [...(await this.textChannelIds()).filter((id) => this.mapping.carriedByDiscordId(id)), ...await this.openThreadIds(client)];
+    const places = async (): Promise<string[]> => [...(await this.chatChannelIds()).filter((id) => this.mapping.carriedByDiscordId(id)), ...await this.openThreadIds(client)];
     void catchUp.run(stopped, {
       channels: places,
       after: async (channelId, messageId) => {

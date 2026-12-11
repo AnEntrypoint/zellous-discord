@@ -776,3 +776,15 @@ The UDP range is an optional setting, not a requirement; nothing in the default 
 /health voiceConnections counts attempts by outcome (connected, failed) with received candidate kinds, how many peers showed more than one public port, ICE pair results and the last eight attempts; counts start again at each restart.
 
 npm run stable:witness: isolated relay, labelled headless client, five minutes, media both ways, one connection, no refused candidate, no rebuild. It cannot reproduce another network's NAT.
+
+## 24. Voice channel side chats (2026-12-11)
+
+Every Discord voice and stage channel has its own text chat. The bridge reads and writes it through the same path as a text channel: the Zellous room is `room-<discord channel id>`, a chat message is kind 42 rooted at the channel hash of that room, and echo suppression, edits, deletes, reactions, links, linked bans and the text-free ledger apply unchanged. Nothing is configured and no id is written down.
+
+Permissions (src/live/side-chats.ts) are computed from the guild roles and channel overwrites at start, on every channel or role change and each minute, for carried voice and stage channels only. VIEW_CHANNEL, CONNECT, SEND_MESSAGES and READ_MESSAGE_HISTORY are needed: a channel lacking one is in /health sideChats.cannotCarry and the degraded feature side-chat-permissions. ADD_REACTIONS and MANAGE_WEBHOOKS are reported in sideChats.reduced. No privileged intent is needed.
+
+Catch-up after downtime and typing cover voice chats. Welcome pins are not posted in voice chats.
+
+Channel list follow (src/live/channel-follow.ts): when Discord differs from the published bridge list (a channel made, renamed, moved or deleted) the service republishes it, at most once in 15 seconds, so a new voice channel is carried without an operator. It refuses to publish a list that is empty or under half the published size, and never publishes the first list (npm run snapshot:reconcile does). A channel that belongs on the owner list, such as a second voice channel with the same name, republishes both lists and needs the owner key. /health channelList shows checks, publications, failures and the last refusal.
+
+Witness: npm run side-chat:witness makes a throwaway voice channel, waits for it to be carried, posts once from each side and counts both sides, crosses a reaction, an edit and a deletion, checks the ledger holds no text, then deletes the channel and waits for it to leave the list.

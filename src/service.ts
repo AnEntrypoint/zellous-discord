@@ -26,7 +26,9 @@ import { ownerHex, resolveServerId } from "./identity.js";
 import { BridgeEchoStore } from "./sync/echo.js";
 import { ForumBridge, type ForumPool } from "./forum/bridge.js";
 import { CarryGate } from "./live/carry.js";
-import { discordChannelAccess, discordViewAccess } from "./live/carry-access.js";
+import { discordChannelAccess, discordViewAccess, readSideChats } from "./live/carry-access.js";
+import { ChannelListFollow, liveFollowPorts } from "./live/channel-follow.js";
+import type { SideChatReport } from "./live/side-chats.js";
 import { ForumStore } from "./forum/store.js";
 import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
@@ -115,6 +117,8 @@ export class BridgeService {
   private feedbackTimer: NodeJS.Timeout | null = null;
   private typing: TypingRelay | null = null;
   private carry: CarryGate | null = null;
+  private channelList: ChannelListFollow | null = null;
+  private sideChats: SideChatReport | null = null;
   private carryTimer: NodeJS.Timeout | null = null;
   private refreshTyping: (() => void) | null = null;
   private typingTimer: NodeJS.Timeout | null = null;
@@ -241,6 +245,7 @@ export class BridgeService {
     this.forum?.stop();
     if (this.typingTimer) { clearInterval(this.typingTimer); this.typingTimer = null; }
     if (this.carryTimer) { clearInterval(this.carryTimer); this.carryTimer = null; }
+    this.channelList?.stop();
     this.typing?.stop();
     if (this.feedbackTimer) { clearInterval(this.feedbackTimer); this.feedbackTimer = null; }
     await step("voice feedback", this.feedback ? () => this.feedback!.close() : null);
@@ -411,10 +416,18 @@ export class BridgeService {
       await new Promise((resolve) => setTimeout(resolve, 1000));
       await gate.refresh();
     }
-    zellous.onChannelList(() => gate.announce());
+    const readChats = (): void => { void readSideChats(config, (id) => gate.carries(id)).then((report) => { this.sideChats = report; }).catch((error: unknown) => log.warn("voice channel chats not checked", { message: error instanceof Error ? error.message.slice(0, 160) : String(error) })); };
+    if (process.env.ZDBRIDGE_PROBE !== "1" && process.env.ZDBRIDGE_MOCK !== "1") {
+      const follow = new ChannelListFollow(liveFollowPorts(config, resolveServerId(config, ownerHex(config)), (message, fields) => log.info(message, fields)));
+      this.channelList = follow;
+      zellous.listFollowsDiscord = true;
+      follow.changed(30000);
+    }
+    zellous.onChannelList(() => { gate.announce(); readChats(); });
     let pending: NodeJS.Timeout | null = null;
-    discord.accessChanged = () => { pending ??= setTimeout(() => { pending = null; void gate.refresh(); }, 500); };
-    this.carryTimer = setInterval(() => { void gate.refresh(); }, CARRY_REFRESH_MS);
+    discord.accessChanged = () => { this.channelList?.changed(); pending ??= setTimeout(() => { pending = null; void gate.refresh().then(readChats); }, 500); };
+    this.carryTimer = setInterval(() => { this.channelList?.changed(); void gate.refresh().then(readChats); }, CARRY_REFRESH_MS);
+    readChats();
     this.carryTimer.unref();
     gate.announce();
     if (!gate.known()) log.warn("channel list or discord access still unknown, nothing is carried until both are read");
@@ -441,7 +454,7 @@ export class BridgeService {
     discord.onTyping((typist) => { typing.fromDiscord(typist); });
     const refresh = async (): Promise<void> => {
       if (this.stopping) return;
-      const live = new Set(await discord.textChannelIds());
+      const live = new Set(await discord.chatChannelIds());
       typing.watch([...new Set(mapping.carriedRooms().map((room) => String(room.discordId ?? "")))].filter((id) => live.has(id)));
     };
     const guarded = (): void => { void refresh().catch((error: unknown) => log.warn("typing channel list failed", { message: error instanceof Error ? error.message : String(error) })); };
@@ -620,7 +633,7 @@ export class BridgeService {
     const readiness = this.config ? (this.voice ? this.voice.readiness() : voiceReadiness(this.config, emptyVoiceProof())) : null;
     const gateway = this.discord instanceof DiscordAdapter && !this.stopping ? this.discord.gatewayState() : null;
     const relays = this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.relayState() : null;
-    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.carry && this.carry.listedHidden().length > 0 ? ["hidden-channel-listed"] : []), ...(this.zellous instanceof NostrAdapter && !this.stopping && this.zellous.policyReads().health === "closed" ? ["policy-read-stale"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : []), ...(this.discord instanceof DiscordAdapter && this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.linkedBars.features() : [])] : ["uninitialized"];
+    const features = this.config ? [...degradedFeatures(this.config, readiness ?? undefined), ...connectivityFeatures(gateway, relays), ...(this.radio ? this.radio.features() : []), ...(this.carry && !this.carry.known() ? ["channel-carry-unknown"] : []), ...(this.carry && this.carry.listedHidden().length > 0 ? ["hidden-channel-listed"] : []), ...(this.sideChats && this.sideChats.cannotCarry.length > 0 ? ["side-chat-permissions"] : []), ...(this.zellous instanceof NostrAdapter && !this.stopping && this.zellous.policyReads().health === "closed" ? ["policy-read-stale"] : []), ...(this.bridgeRole && !this.stopping ? this.bridgeRole.features() : []), ...(this.discord instanceof DiscordAdapter && this.zellous instanceof NostrAdapter && !this.stopping ? this.zellous.linkedBars.features() : [])] : ["uninitialized"];
     const activity: VoiceActivity = this.voice ? this.voice.activity() : { state: "unavailable", reason: "VOICE_UNINITIALIZED", humans: 0 };
     return {
       status: healthStatus(features, activity, this.stopping),
@@ -666,6 +679,8 @@ export class BridgeService {
       voiceSessions: this.voice ? this.voice.sessions() : [],
       radio: this.radio ? this.radio.snapshot() : null,
       carry: this.carry ? this.carry.snapshot() : null,
+      sideChats: this.sideChats,
+      channelList: this.channelList ? this.channelList.snapshot() : null,
       startup: { channelListReads: this.startupChannelListReads, channelListReadsTotal: channelListReads() },
       bridgeRole: this.bridgeRole ? this.bridgeRole.report() : null,
       policyReads: this.zellous instanceof NostrAdapter ? this.zellous.policyReads() : null,

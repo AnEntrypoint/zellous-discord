@@ -315,8 +315,11 @@ export class NostrAdapter implements BridgeAdapter {
     return false;
   }
 
+  listFollowsDiscord = false;
+
   async apply(event: CanonicalEvent): Promise<ApplyResult> {
     const room = event.payload.room as RoomRecord | undefined;
+    if (this.listFollowsDiscord && room && event.operation.startsWith("room.") && /^[0-9]{17,20}$/.test(String(room.discordId ?? ""))) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
     if (room?.type === "category" && event.operation.startsWith("room.")) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
     if (room && event.operation.startsWith("room.") && this.listedChannels().some((entry) => entry.bridged === true && entry.id === room.zellousId)) return { ok: true, sourceId: event.sourceId, version: event.version, suppressed: true };
     if (event.operation === "room.create" || event.operation === "room.upsert") {
