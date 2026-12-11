@@ -11,15 +11,16 @@ export function judge(result) {
   assert.ok(result.edit.live === 1 && result.edit.originalRemoved, "a Discord edit did not replace the Zellous copy");
   assert.ok(result.reactions.toZellous && result.reactions.toDiscord, "a reaction did not cross");
   assert.ok(result.deletes.fromDiscord && result.deletes.fromZellous, "a deletion did not cross");
+  assert.equal(result.republishedWhileUnchanged, 0, "the channel list was republished with nothing changed");
   assert.equal(result.textInLedger, 0, "message text reached the ledger or the message links");
   assert.ok(result.retired.unlisted && result.retired.counted, "the removed voice channel stayed listed");
 }
 
-const good = { pickedUp: { listed: true, carried: true }, missing: [], fromDiscord: { zellous: 1, discord: 1 }, fromZellous: { zellous: 1, discord: 1 }, edit: { live: 1, originalRemoved: true }, reactions: { toZellous: true, toDiscord: true }, deletes: { fromDiscord: true, fromZellous: true }, textInLedger: 0, retired: { unlisted: true, counted: true } };
+const good = { republishedWhileUnchanged: 0, pickedUp: { listed: true, carried: true }, missing: [], fromDiscord: { zellous: 1, discord: 1 }, fromZellous: { zellous: 1, discord: 1 }, edit: { live: 1, originalRemoved: true }, reactions: { toZellous: true, toDiscord: true }, deletes: { fromDiscord: true, fromZellous: true }, textInLedger: 0, retired: { unlisted: true, counted: true } };
 
 if (process.argv.includes("--self-test")) {
   judge(good);
-  const bad = [{ pickedUp: { listed: false, carried: false } }, { missing: ["CONNECT"] }, { fromDiscord: { zellous: 2, discord: 1 } }, { fromDiscord: { zellous: 0, discord: 1 } }, { fromZellous: { zellous: 1, discord: 2 } }, { fromZellous: { zellous: 2, discord: 1 } }, { edit: { live: 2, originalRemoved: false } }, { reactions: { toZellous: true, toDiscord: false } }, { deletes: { fromDiscord: false, fromZellous: true } }, { textInLedger: 1 }, { retired: { unlisted: false, counted: false } }];
+  const bad = [{ pickedUp: { listed: false, carried: false } }, { missing: ["CONNECT"] }, { fromDiscord: { zellous: 2, discord: 1 } }, { fromDiscord: { zellous: 0, discord: 1 } }, { fromZellous: { zellous: 1, discord: 2 } }, { fromZellous: { zellous: 2, discord: 1 } }, { edit: { live: 2, originalRemoved: false } }, { reactions: { toZellous: true, toDiscord: false } }, { deletes: { fromDiscord: false, fromZellous: true } }, { textInLedger: 1 }, { republishedWhileUnchanged: 1 }, { retired: { unlisted: false, counted: false } }];
   for (const change of bad) assert.throws(() => judge({ ...good, ...change }));
   console.log("SIDE_CHAT_WITNESS_SELF_TEST_PASS cases=" + (bad.length + 1));
   process.exit(0);
@@ -33,6 +34,7 @@ const { ownerHex, resolveServerId } = await import("../dist/identity.js");
 const { channelRoot } = await import("../dist/live/source.js");
 const { readListedState } = await import("../dist/live/bridge-list.js");
 const { readSideChats } = await import("../dist/live/carry-access.js");
+const { discordIdOf } = await import("../dist/live/carry.js");
 const { acquireRelayBudget } = await import("../dist/relay-budget.js");
 const { createDiscordRequest, sleep } = await import("./discord-rest.mjs");
 
@@ -74,7 +76,7 @@ async function publish(kind, tags, content) {
 const chat = () => query({ kinds: [42], "#e": [root], since: startedAt, limit: 100 });
 const removed = async (event) => (await query({ kinds: [5], "#e": [event.id], limit: 20 })).some((removal) => removal.pubkey === event.pubkey);
 const posts = () => rest("GET", "/channels/" + channel + "/messages?limit=50");
-const listed = async () => (await readListedState(config, serverId)).channels.some((entry) => String(entry.id) === channel);
+const listed = async () => (await readListedState(config, serverId)).channels.some((entry) => discordIdOf(entry.id) === channel);
 const counts = async (text) => {
   await sleep(12000);
   return { zellous: (await chat()).filter((event) => event.content.includes(text)).length, discord: (await posts()).filter((item) => item.content.includes(text)).length };
@@ -84,11 +86,16 @@ async function run() {
   const result = {};
   const before = (await health()).sideChats;
   assert.ok(before, "the live service reports no sideChats; it is older than this check");
+  const quietFrom = (await health()).channelList;
+  await sleep(75000);
+  const quietTo = (await health()).channelList;
+  result.republishedWhileUnchanged = quietTo.publications - quietFrom.publications;
+  assert.ok(quietTo.checks > quietFrom.checks, "the channel list was not checked in the quiet minute");
   const created = await rest("POST", "/guilds/" + guild + "/channels", { name: label, type: 2 });
   channel = created.id;
   root = channelRoot(serverId, channel);
   await until("new voice channel listed", listed, 150000);
-  const after = await until("new voice channel carried", async () => { const now = await health(); return now.sideChats.carried === before.carried + 1 && !now.carry.notCarried.some((item) => item.id === channel) ? now : null; }, 150000);
+  const after = await until("new voice channel carried", async () => { const now = await health(); return now.sideChats.carried === before.carried + 1 && !now.carry.notCarried.some((item) => discordIdOf(item.id) === channel) ? now : null; }, 150000);
   result.pickedUp = { listed: true, carried: Boolean(after) };
   const permissions = await readSideChats(config, (id) => id === channel);
   result.missing = [...permissions.cannotCarry, ...permissions.reduced].flatMap((item) => item.missing);

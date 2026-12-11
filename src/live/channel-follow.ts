@@ -1,5 +1,5 @@
 import type { Config } from "../config.js";
-import { readListedState, splitList, publishBridgeList, mergeLists } from "./bridge-list.js";
+import { readListedState, splitList, publishBridgeList } from "./bridge-list.js";
 import { publicListFilter } from "./carry-access.js";
 import { forgetGuildChannels } from "../discord-channels.js";
 import { discordIdOf, type ChannelListState } from "./carry.js";
@@ -99,8 +99,8 @@ export function liveFollowPorts(config: Config, serverId: string, log: FollowPor
       ownerMissing = split.owner.channels.some((entry) => discordIdOf(entry.id) !== null && !held.has(String(entry.id)));
       const generated = split.bridge;
       const newest = [...state.bridgeEvents].sort((a, b) => b.created_at - a.created_at)[0];
-      const published = mergeLists(null, newest ? [newest.content] : []);
-      return { ownerMissing, generated, published: { channels: published.channels, categories: published.categories } };
+      const published = newest ? parseChannelState(newest.content) : { channels: [], categories: [] };
+      return { ownerMissing, generated, published: published as ChannelListState };
     },
     publish: (list) => ownerMissing ? publishRoomSnapshot(config, serverId) : publishBridgeList(config, serverId, list),
     log
