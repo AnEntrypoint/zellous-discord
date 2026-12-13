@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==", "base64");
+
 export function judge(result) {
   assert.ok(result.pickedUp.listed && result.pickedUp.carried, "the new voice channel was not listed and carried on its own");
   assert.ok(result.missing.length === 0, "the bridge lacks permissions in the new voice channel");
@@ -11,16 +13,18 @@ export function judge(result) {
   assert.ok(result.edit.live === 1 && result.edit.originalRemoved, "a Discord edit did not replace the Zellous copy");
   assert.ok(result.reactions.toZellous && result.reactions.toDiscord, "a reaction did not cross");
   assert.ok(result.deletes.fromDiscord && result.deletes.fromZellous, "a deletion did not cross");
+  assert.ok(result.attachments.toZellous && result.attachments.toDiscord, "a picture did not cross in a voice chat");
+  assert.ok(result.restricted.notListed && result.restricted.notCarried && result.restricted.discordStayed && result.restricted.zellousStayed, "a restricted voice channel was bridged");
   assert.equal(result.republishedWhileUnchanged, 0, "the channel list was republished with nothing changed");
   assert.equal(result.textInLedger, 0, "message text reached the ledger or the message links");
   assert.ok(result.retired.unlisted && result.retired.counted, "the removed voice channel stayed listed");
 }
 
-const good = { republishedWhileUnchanged: 0, pickedUp: { listed: true, carried: true }, missing: [], fromDiscord: { zellous: 1, discord: 1 }, fromZellous: { zellous: 1, discord: 1 }, edit: { live: 1, originalRemoved: true }, reactions: { toZellous: true, toDiscord: true }, deletes: { fromDiscord: true, fromZellous: true }, textInLedger: 0, retired: { unlisted: true, counted: true } };
+const good = { attachments: { toZellous: true, toDiscord: true }, restricted: { notListed: true, notCarried: true, discordStayed: true, zellousStayed: true }, republishedWhileUnchanged: 0, pickedUp: { listed: true, carried: true }, missing: [], fromDiscord: { zellous: 1, discord: 1 }, fromZellous: { zellous: 1, discord: 1 }, edit: { live: 1, originalRemoved: true }, reactions: { toZellous: true, toDiscord: true }, deletes: { fromDiscord: true, fromZellous: true }, textInLedger: 0, retired: { unlisted: true, counted: true } };
 
 if (process.argv.includes("--self-test")) {
   judge(good);
-  const bad = [{ pickedUp: { listed: false, carried: false } }, { missing: ["CONNECT"] }, { fromDiscord: { zellous: 2, discord: 1 } }, { fromDiscord: { zellous: 0, discord: 1 } }, { fromZellous: { zellous: 1, discord: 2 } }, { fromZellous: { zellous: 2, discord: 1 } }, { edit: { live: 2, originalRemoved: false } }, { reactions: { toZellous: true, toDiscord: false } }, { deletes: { fromDiscord: false, fromZellous: true } }, { textInLedger: 1 }, { republishedWhileUnchanged: 1 }, { retired: { unlisted: false, counted: false } }];
+  const bad = [{ pickedUp: { listed: false, carried: false } }, { missing: ["CONNECT"] }, { fromDiscord: { zellous: 2, discord: 1 } }, { fromDiscord: { zellous: 0, discord: 1 } }, { fromZellous: { zellous: 1, discord: 2 } }, { fromZellous: { zellous: 2, discord: 1 } }, { edit: { live: 2, originalRemoved: false } }, { reactions: { toZellous: true, toDiscord: false } }, { deletes: { fromDiscord: false, fromZellous: true } }, { textInLedger: 1 }, { republishedWhileUnchanged: 1 }, { attachments: { toZellous: true, toDiscord: false } }, { restricted: { notListed: false, notCarried: true, discordStayed: true, zellousStayed: true } }, { restricted: { notListed: true, notCarried: true, discordStayed: true, zellousStayed: false } }, { retired: { unlisted: false, counted: false } }];
   for (const change of bad) assert.throws(() => judge({ ...good, ...change }));
   console.log("SIDE_CHAT_WITNESS_SELF_TEST_PASS cases=" + (bad.length + 1));
   process.exit(0);
@@ -49,6 +53,7 @@ const pool = new SimplePool();
 const startedAt = Math.floor(Date.now() / 1000) - 5;
 const mine = [];
 let channel = null;
+let hidden = null;
 let root = "";
 
 const health = async () => (await fetch("http://127.0.0.1:" + (process.env.HEALTH_PORT || "8789") + "/health", { signal: AbortSignal.timeout(10000) })).json();
@@ -76,7 +81,7 @@ async function publish(kind, tags, content) {
 const chat = () => query({ kinds: [42], "#e": [root], since: startedAt, limit: 100 });
 const removed = async (event) => (await query({ kinds: [5], "#e": [event.id], limit: 20 })).some((removal) => removal.pubkey === event.pubkey);
 const posts = () => rest("GET", "/channels/" + channel + "/messages?limit=50");
-const listed = async () => (await readListedState(config, serverId)).channels.some((entry) => discordIdOf(entry.id) === channel);
+const listed = async (id = channel) => (await readListedState(config, serverId)).channels.some((entry) => discordIdOf(entry.id) === id);
 const counts = async (text) => {
   await sleep(12000);
   return { zellous: (await chat()).filter((event) => event.content.includes(text)).length, discord: (await posts()).filter((item) => item.content.includes(text)).length };
@@ -115,6 +120,18 @@ async function run() {
   await until("zellous reaction in discord", async () => (await posts()).find((item) => item.id === arrived.id && item.reactions?.some((entry) => entry.emoji.name === "🔥")));
   result.reactions = { toZellous: true, toDiscord: true };
 
+  const picture = label + ".png";
+  const form = new FormData();
+  form.append("payload_json", JSON.stringify({ allowed_mentions: { parse: [] } }));
+  form.append("files[0]", new Blob([PNG], { type: "image/png" }), picture);
+  const uploaded = await fetch("https://discord.com/api/v10/channels/" + channel + "/messages", { method: "POST", headers: { Authorization: "Bot " + config.discordToken.reveal() }, body: form, signal: AbortSignal.timeout(15000) });
+  assert.ok(uploaded.ok, "attachment upload failed with " + uploaded.status);
+  const attachment = await until("discord picture in zellous", async () => (await chat()).find((event) => event.content.includes(picture)));
+  const imageUrl = "https://example.com/" + label + "-zellous.png";
+  await publish(42, [["e", root, "", "root"], ["imeta", "url " + imageUrl, "m image/png"]], "");
+  await until("zellous picture in discord", async () => (await posts()).find((item) => item.content.includes(imageUrl)));
+  result.attachments = { toZellous: attachment.tags.some((tag) => tag[0] === "imeta") && attachment.content.startsWith("https://"), toDiscord: true };
+
   await rest("PATCH", "/channels/" + channel + "/messages/" + fromDiscord.id, { content: label + " from discord, corrected", allowed_mentions: { parse: [] } });
   const edited = await until("discord edit in zellous", async () => (await chat()).find((event) => event.content.includes(label + " from discord, corrected")));
   const originalRemoved = await until("original removed", () => removed(copy));
@@ -128,6 +145,24 @@ async function run() {
   const goneFromDiscord = await until("zellous delete in discord", async () => !(await posts()).some((item) => item.id === arrived.id));
   result.deletes = { fromDiscord: goneFromZellous, fromZellous: goneFromDiscord };
   result.textInLedger = ["bridge-ledger.jsonl", "message-links.json"].filter((name) => readFileSync(join(config.bridgeStateDir, name), "utf8").includes(label + " from")).length;
+
+  const secret = await rest("POST", "/guilds/" + guild + "/channels", { name: label + "-r", type: 2, permission_overwrites: [{ id: guild, type: 0, allow: "0", deny: String(1n << 10n) }] });
+  hidden = secret.id;
+  const hiddenRoot = channelRoot(serverId, hidden);
+  await until("restricted voice channel closed", async () => (await health()).carry.notCarried.some((item) => discordIdOf(item.id) === hidden), 150000);
+  await rest("POST", "/channels/" + hidden + "/messages", { content: label + " restricted from discord", allowed_mentions: { parse: [] } });
+  const toHidden = await publish(42, [["e", hiddenRoot, "", "root"]], label + " restricted from zellous");
+  await sleep(25000);
+  const seen = await query({ kinds: [42], "#e": [hiddenRoot], since: startedAt, limit: 50 });
+  const hiddenPosts = await rest("GET", "/channels/" + hidden + "/messages?limit=20");
+  result.restricted = {
+    notListed: !(await listed(hidden)),
+    notCarried: true,
+    discordStayed: !(await chat()).some((event) => event.content.includes(label + " restricted from discord")) && !seen.some((event) => event.content.includes("restricted from discord")),
+    zellousStayed: !hiddenPosts.some((item) => item.content.includes(label + " restricted from zellous")) && toHidden.id !== ""
+  };
+  await rest("DELETE", "/channels/" + hidden);
+  hidden = null;
 
   await rest("DELETE", "/channels/" + channel);
   const deleted = channel;
@@ -143,8 +178,9 @@ async function run() {
 async function cleanup() {
   const failures = [];
   if (channel) await rest("DELETE", "/channels/" + channel).catch(() => failures.push("channel"));
+  if (hidden) await rest("DELETE", "/channels/" + hidden).catch(() => failures.push("hidden channel"));
   for (const id of mine) await publish(5, [["e", id]], "deleted").catch(() => failures.push("zellous " + id.slice(0, 8)));
-  const left = (await rest("GET", "/guilds/" + guild + "/channels")).filter((item) => item.name === label).length;
+  const left = (await rest("GET", "/guilds/" + guild + "/channels")).filter((item) => item.name === label || item.name === label + "-r").length;
   console.log("SIDE_CHAT_CLEANUP channelsLeft=" + left + " failures=" + failures.length);
   if (left > 0 || failures.length > 0) process.exitCode = 1;
   pool.destroy();

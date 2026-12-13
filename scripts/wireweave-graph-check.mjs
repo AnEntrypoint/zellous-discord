@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -67,7 +67,26 @@ function selfTest() {
   const followed = bridgeImports(new Map([["src/b.ts", "const l = await import(new URL(\"./other.js\", import.meta.resolve(\"wireweave\")).href);"]]));
   assert.deepEqual([...importGraph(base.files, followed).graph], ["src/other.js"]);
   assert.throws(() => bridgeImports(new Map([["src/c.ts", "const l = await import(somewhere(\"wireweave\"));"]])), /cannot follow/);
+  const sample = 'export const WIRE = new Set([\n  "src/a.js",\n  "src/wireweave.js"\n]);';
+  assert.equal(addToWire(sample, ["src/z.js", "src/a.js", "src/b.js"]), 'export const WIRE = new Set([\n  "src/a.js",\n  "src/b.js",\n  "src/z.js",\n  "src/wireweave.js"\n]);');
+  assert.throws(() => addToWire("nothing", ["src/x.js"]), /no known end/);
   console.log("WIREWEAVE_GRAPH_SELF_TEST_OK");
+}
+
+export function addToWire(text, names) {
+  const marker = '  "src/wireweave.js"\n]);';
+  assert.ok(text.includes(marker), "the wire list has no known end");
+  const fresh = [...new Set(names)].filter((name) => !text.includes('"' + name + '"')).sort();
+  return text.replace(marker, fresh.map((name) => '  "' + name + '",\n').join("") + marker);
+}
+
+function classify() {
+  const state = snapshot(process.cwd());
+  const names = [...unclassified(state.graph), ...unlisted(record(), state.graph)];
+  if (names.length === 0) return console.log("WIREWEAVE_GRAPH_CLASSIFIED none");
+  const file = "scripts/lib/wireweave-wire.mjs";
+  writeFileSync(file, addToWire(readFileSync(file, "utf8"), names));
+  console.log("WIREWEAVE_GRAPH_CLASSIFIED " + names.join(",") + " as wire");
 }
 
 function main() {
@@ -92,5 +111,6 @@ function main() {
 
 if (process.argv[1]?.endsWith("wireweave-graph-check.mjs")) {
   if (process.argv.includes("--self-test")) selfTest();
+  else if (process.argv.includes("--classify")) classify();
   else main();
 }

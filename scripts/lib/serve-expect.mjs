@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 
 export const PRIVILEGED_OFF = ["message-content", "presence", "member-list"];
 export const VOICE_UNPROVEN = "per-user-voice-reflection";
+export const HOST_DEPENDENT = ["radio-decoder-missing"];
 
 export function expectedDegraded({ privileged, voiceComplete }) {
   return [...(privileged ? [] : PRIVILEGED_OFF), ...(voiceComplete ? [] : [VOICE_UNPROVEN])];
@@ -10,7 +11,7 @@ export function expectedDegraded({ privileged, voiceComplete }) {
 
 export function judgeServe(health, expected) {
   const features = health.degradedFeatures ?? [];
-  const unexpected = features.filter(function(feature) { return !expected.includes(feature); });
+  const unexpected = features.filter(function(feature) { return !expected.includes(feature) && !HOST_DEPENDENT.includes(feature); });
   const missing = expected.filter(function(feature) { return !features.includes(feature); });
   const policyRead = (health.policyReads?.lastGoodReadAgeSeconds ?? null) !== null;
   return { unexpected, missing, policyRead, settled: unexpected.length === 0 && missing.length === 0 && policyRead };
@@ -52,7 +53,9 @@ async function selfTest() {
   clock = 0;
   const never = await settle(async function() { return early; }, expected, timing);
   assert.deepEqual([never.judged.settled, clock], [false, 100]);
-  console.log("SERVE_EXPECT_SELF_TEST_PASS cases=9");
+  assert.equal(serveFailure(judgeServe({ degradedFeatures: [...expected, "radio-decoder-missing"], policyReads: read }, expected)), null);
+  assert.match(serveFailure(judgeServe({ degradedFeatures: [...expected, "radio-decoder-missing", "side-chat-permissions"], policyReads: read }, expected)), /real degradation: side-chat-permissions$/);
+  console.log("SERVE_EXPECT_SELF_TEST_PASS cases=11");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await selfTest();

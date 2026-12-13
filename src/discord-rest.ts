@@ -98,6 +98,8 @@ export async function discordFetch(token: string, method: string, path: string, 
 }
 
 const MESSAGE_POST = /^\/channels\/(\d+)\/messages$/;
+const THREAD_POST = /^\/channels\/(\d+)\/threads$/;
+const channelGuilds = new Map<string, string>();
 const WEBHOOK_POST = /^\/webhooks\/(\d+)\/([^/?]+)(?:\?(.*))?$/;
 const CLOCK_SKEW_MS = 5000;
 const selves = new Map<string, string>();
@@ -117,6 +119,18 @@ async function readJson(token: string, path: string): Promise<unknown> {
   const response = await discordFetch(token, "GET", path, undefined, { attempts: 3 });
   if (!response.ok) throw new DiscordStatusError("Discord REST failed with status " + String(response.status));
   return await response.json();
+}
+
+async function findThread(token: string, path: string, body: { name?: unknown }, since: number): Promise<unknown | null> {
+  const parent = THREAD_POST.exec(path)?.[1];
+  const name = String(body.name ?? "");
+  if (!parent || !name) return null;
+  if (!selves.has(token)) selves.set(token, String((await readJson(token, "/users/@me") as { id?: string }).id ?? ""));
+  if (!channelGuilds.has(parent)) channelGuilds.set(parent, String((await readJson(token, "/channels/" + parent) as { guild_id?: string }).guild_id ?? ""));
+  const guild = channelGuilds.get(parent) ?? "";
+  if (!guild) return null;
+  const active = await readJson(token, "/guilds/" + guild + "/threads/active") as { threads?: Array<{ id: string; name?: string; parent_id?: string; owner_id?: string }> };
+  return (active.threads ?? []).find((thread) => thread.parent_id === parent && thread.name === name && thread.owner_id === selves.get(token) && snowflakeMs(thread.id) >= since - CLOCK_SKEW_MS) ?? null;
 }
 
 async function findPosted(token: string, path: string, body: { content?: unknown }, since: number): Promise<unknown | null> {
@@ -142,7 +156,7 @@ async function findPosted(token: string, path: string, body: { content?: unknown
   return list.find((message) => String(message.content ?? "").trim() === content && (channel ? message.author?.id === author && !message.webhook_id : message.webhook_id === author) && snowflakeMs(message.id) >= since - CLOCK_SKEW_MS) ?? null;
 }
 
-export async function discordPostOnce(token: string, path: string, body: { content?: unknown }, options: PostOnceOptions = {}): Promise<unknown> {
+export async function discordPostOnce(token: string, path: string, body: { content?: unknown; name?: unknown }, options: PostOnceOptions = {}): Promise<unknown> {
   const tries = options.tries ?? 3;
   let last: unknown = null;
   for (let attempt = 0; attempt < tries; attempt += 1) {
@@ -156,9 +170,9 @@ export async function discordPostOnce(token: string, path: string, body: { conte
       last = error;
       await pause(options.settleMs ?? 3000);
       let found: unknown | null = null;
-      try { found = await findPosted(token, path, body, since); } catch { found = null; }
+      try { found = THREAD_POST.test(path) ? await findThread(token, path, body, since) : await findPosted(token, path, body, since); } catch { found = null; }
       if (found) { writes.recovered += 1; return found; }
-      if (!String(body.content ?? "").trim()) break;
+      if (!THREAD_POST.test(path) && !String(body.content ?? "").trim()) break;
       writes.retried += 1;
     }
   }
@@ -167,7 +181,7 @@ export async function discordPostOnce(token: string, path: string, body: { conte
 }
 
 export async function discordRequestWithToken(token: string, method: string, path: string, body?: unknown): Promise<unknown> {
-  if (method === "POST" && (MESSAGE_POST.test(path) || WEBHOOK_POST.test(path))) return await discordPostOnce(token, path, (body ?? {}) as { content?: unknown });
+  if (method === "POST" && (MESSAGE_POST.test(path) || WEBHOOK_POST.test(path) || THREAD_POST.test(path))) return await discordPostOnce(token, path, (body ?? {}) as { content?: unknown; name?: unknown });
   const response = await discordFetch(token, method, path, body);
   if (!response.ok) throw new Error("Discord REST failed with status " + String(response.status));
   return response.status === 204 ? null : await response.json();

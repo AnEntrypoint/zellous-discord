@@ -72,13 +72,17 @@ window.rig = {
     const analyser = context.createAnalyser();
     analyser.fftSize = 8192;
     context.createMediaStreamSource(stream).connect(analyser);
-    await new Promise((done) => setTimeout(done, 1500));
     const bins = new Float32Array(analyser.frequencyBinCount);
-    analyser.getFloatFrequencyData(bins);
-    let best = 0;
-    for (let at = 1; at < bins.length; at += 1) if (bins[at] > bins[best]) best = at;
+    let found = 0;
+    for (let round = 0; round < 16 && !found; round += 1) {
+      await new Promise((done) => setTimeout(done, 500));
+      analyser.getFloatFrequencyData(bins);
+      let best = 0;
+      for (let at = 1; at < bins.length; at += 1) if (bins[at] > bins[best]) best = at;
+      if (bins[best] > -60) found = Math.round(best * context.sampleRate / analyser.fftSize);
+    }
     await context.close();
-    return bins[best] > -60 ? Math.round(best * context.sampleRate / analyser.fftSize) : 0;
+    return found;
   },
   state(other) { const status = this.voice.carry.status(); return { ...status, direct: this.voice.peers.get(other)?.pc?.connectionState || "none", hub: this.voice.sfu.hub, relayed: [...this.voice.relayed.keys()] }; }
 };

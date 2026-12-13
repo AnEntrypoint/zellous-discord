@@ -36,6 +36,13 @@ export function removals(events, secrets, now) {
   return out;
 }
 
+export const RETRY_ROUNDS = 4;
+export const RETRY_WAIT_MS = 30000;
+
+export function stuck(state, asked, relays) {
+  return Object.fromEntries(relays.map(function(relay) { return [relay, state[relay].events.filter(function(event) { return asked.has(event.id); })]; }).filter(function(row) { return row[1].length > 0; }));
+}
+
 export function counts(events) {
   const types = {};
   const rooms = new Set();
@@ -84,7 +91,11 @@ function selfTest() {
   assert.ok(made.every(function(item) { return item.event.kind === 5 && verifyEvent(JSON.parse(JSON.stringify(item.event))) && item.event.tags.filter(function(tag) { return tag[0] === "e"; }).length === item.ids.length && item.event.tags[0].join() === "k,30078"; }));
   assert.equal(removals(many, new Map([[getPublicKey(other), other]]), cutoff).length, 0);
   assert.deepEqual(counts([good]), { records: 1, types: { ice: 1 }, rooms: 1, from: "1970-01-12", to: "1970-01-12" });
-  console.log("RTC_SIGNAL_DELETE_SELF_TEST_PASS cases=25");
+  const state = { a: { events: [{ id: "1" }, { id: "2" }] }, b: { events: [{ id: "9" }] }, c: { events: [] } };
+  assert.deepEqual(Object.keys(stuck(state, new Set(["1", "2"]), ["a", "b", "c"])), ["a"]);
+  assert.deepEqual(stuck(state, new Set(["1"]), ["a"]).a.map(function(event) { return event.id; }), ["1"]);
+  assert.deepEqual(stuck(state, new Set(["5"]), ["a", "b", "c"]), {});
+  console.log("RTC_SIGNAL_DELETE_SELF_TEST_PASS cases=28");
 }
 
 async function pagingSelfTest() {
@@ -176,8 +187,23 @@ async function live(act) {
     await new Promise(function(done) { setTimeout(done, 3000); });
   }
   await new Promise(function(done) { setTimeout(done, 30000); });
-  const after = await read(cutoff);
+  let after = await read(cutoff);
   const asked = new Set(union.map(function(event) { return event.id; }));
+  for (let round = 1; round <= RETRY_ROUNDS; round += 1) {
+    const left = stuck(after, asked, relays);
+    const names = Object.keys(left);
+    if (names.length === 0) break;
+    const again = [...new Map(Object.values(left).flat().map(function(event) { return [event.id, event]; })).values()];
+    const retries = removals(again, secrets, Math.floor(Date.now() / 1000));
+    for (const batch of retries) {
+      await publishAll(config, names, batch.event);
+      await new Promise(function(done) { setTimeout(done, 3000); });
+    }
+    console.log("RTC_SIGNAL_RETRY round=" + String(round) + "/" + String(RETRY_ROUNDS) + " relays=" + names.join(",") + " records=" + String(again.length) + " batches=" + String(retries.length));
+    await new Promise(function(done) { setTimeout(done, RETRY_WAIT_MS * round); });
+    after = await read(cutoff);
+  }
+  console.log("RTC_SIGNAL_REMAINING " + String(Object.values(stuck(after, asked, relays)).flat().length));
   for (const relay of relays) {
     const still = after[relay].events.filter(function(event) { return asked.has(event.id); }).length;
     console.log("RTC_SIGNAL_AFTER " + relay + " held=" + String(before[relay].events.length) + " stillServed=" + String(still) + " otherOldSignals=" + String(after[relay].events.length - still) + " readComplete=" + String(after[relay].complete) + " batchesAccepted=" + String(answered[relay].accepted) + " refused=" + String(answered[relay].refused) + (answered[relay].last ? " last: " + answered[relay].last : ""));

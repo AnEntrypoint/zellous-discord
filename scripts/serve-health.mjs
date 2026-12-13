@@ -66,6 +66,7 @@ if (readiness.complete) {
 }
 assert.ok(["idle", "active", "broken", "unavailable"].includes(health.voiceActivity.state), "voiceActivity missing");
 assert.ok(Array.isArray(health.alerts));
+assert.ok("sideChats" in health && "channelList" in health && "carry" in health, "health lacks the side chat, channel list or carry report");
 const metricsResponse = await fetch("http://127.0.0.1:" + String(port) + "/metrics", { signal: AbortSignal.timeout(5000) });
 assert.equal(metricsResponse.status, 200);
 const metricsText = await metricsResponse.text();

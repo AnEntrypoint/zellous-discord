@@ -29,6 +29,7 @@ import { CarryGate } from "./live/carry.js";
 import { discordChannelAccess, discordViewAccess, readSideChats } from "./live/carry-access.js";
 import { ChannelListFollow, liveFollowPorts } from "./live/channel-follow.js";
 import type { SideChatReport } from "./live/side-chats.js";
+import { hostFamilies } from "./voice/host-network.js";
 import { ForumStore } from "./forum/store.js";
 import { NostrAdapter } from "./adapters/nostr.js";
 import { VoiceReflection } from "./voice/reflection.js";
@@ -684,6 +685,7 @@ export class BridgeService {
       radio: this.radio ? this.radio.snapshot() : null,
       carry: this.carry ? this.carry.snapshot() : null,
       sideChats: this.sideChats,
+      hostNetwork: hostFamilies(),
       channelList: this.channelList ? this.channelList.snapshot() : null,
       startup: { channelListReads: this.startupChannelListReads, channelListReadsTotal: channelListReads() },
       bridgeRole: this.bridgeRole ? this.bridgeRole.report() : null,

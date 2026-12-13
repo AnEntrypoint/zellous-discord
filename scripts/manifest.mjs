@@ -78,6 +78,7 @@ const entries = [
   { name: "carry:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "carry:witness", windows: ["a"] },
   { name: "side-chat:witness", args: ["--self-test"], windows: ["offline"] },
+  { name: "pin:follow-auto", args: ["--self-test"], windows: ["offline"] },
   { name: "stable:witness", args: ["--self-test"], windows: ["offline"] },
   { name: "stable:witness", windows: ["a"] },
   { name: "bridge-role:witness", args: ["--self-test"], windows: ["offline"] },

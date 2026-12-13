@@ -415,7 +415,7 @@ export class ZellousVoiceBridge {
     const care = new IceCare(() => this.ww?.voice as unknown as CaredVoice | null, (attempt) => this.logger.info("zellous voice connection", { ...attempt }));
     this.iceCare = care;
     voice.createPeerConnection = (configuration: Record<string, unknown>) => {
-      const pc = new (globalThis as unknown as { RTCPeerConnection: new (configuration: Record<string, unknown>) => WirePeerConnection }).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0, ...(this.config.voiceUdpPortRange ? { icePortRange: this.config.voiceUdpPortRange } : {}) });
+      const pc = new (globalThis as unknown as { RTCPeerConnection: new (configuration: Record<string, unknown>) => WirePeerConnection }).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0, iceUseIpv4: true, iceUseIpv6: true, ...(this.config.voiceUdpPortRange ? { icePortRange: this.config.voiceUdpPortRange } : {}) });
       return careForIce(acceptMungedOffers(carriable(pc)));
     };
     voice.setCarryCodec?.(carryCodec);

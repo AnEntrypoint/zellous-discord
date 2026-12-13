@@ -80,6 +80,7 @@
     "relay:heal": "node scripts/relay-heal.mjs",
     "tag:witness": "node scripts/tag-witness.mjs",
     "pin:drift": "node scripts/pin-drift.mjs",
+    "pin:follow-auto": "node scripts/pin-follow-auto.mjs",
     "pin:follow-pr": "node scripts/pin-follow-pr.mjs",
     "pin:follow": "node scripts/pin-follow.mjs",
     "graph:check": "node scripts/wireweave-graph-check.mjs",

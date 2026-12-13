@@ -344,4 +344,8 @@ Open note: the idle and alert code is pushed after the 20:19Z restart and loads 
 | 429 | daily encrypted archive with a generated passphrase file, restore-tested at each run | src/archive.ts, src/cli.ts backup-run | test/unit/archive.test.ts, a real backup-run 2026-12-10 12:18Z |
 | 430 | try the next ports of a peer whose NAT allocates them in order | src/voice/ice-care.ts predictPorts | test/unit/ice-care.test.ts; not proven against a real NAT |
 | 431 | voice channel chats: catch-up and typing cover them, permissions checked and reported | src/adapters/discord.ts chatChannelIds, src/live/side-chats.ts | test/unit/side-chats.test.ts, npm run side-chat:witness |
+| 433 | pin follow runs by itself under cron within the three hour rule | scripts/pin-follow-auto.mjs, scripts/wireweave-graph-check.mjs --classify | npm run pin:follow-auto -- --self-test, a dry run; a full automatic follow not yet seen |
+| 434 | forum thread creation is once-only with lookup before retry | src/discord-rest.ts | test/unit/thread-post-once.test.ts |
+| 435 | repeated signal deletion until the relay serves none | scripts/rtc-signal-delete.mjs | npm run signals:delete -- --self-test |
+| 436 | IPv6 candidates asked for explicitly, host families in /health | src/voice/zellous.ts, src/voice/host-network.ts | test/unit/host-network.test.ts; no v6 host here |
 | 432 | the channel list follows Discord, so a new voice channel is carried by itself | src/live/channel-follow.ts, src/adapters/nostr.ts, src/service.ts | test/unit/side-chats.test.ts, npm run side-chat:witness |
