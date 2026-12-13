@@ -119,6 +119,7 @@
     "agc:witness": "node scripts/agc-witness.mjs",
     "older-reply:witness": "node scripts/older-reply-witness.mjs",
     "fidelity:witness": "node scripts/fidelity-witness.mjs",
+    "zellous-origin-removal:witness": "node scripts/zellous-origin-removal-witness.mjs",
     "mentions:witness": "node scripts/mentions-witness.mjs",
     "guests:witness": "node scripts/guests-witness.mjs",
     "guests:probe": "node scripts/guests-probe.mjs",

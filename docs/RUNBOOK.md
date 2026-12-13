@@ -144,6 +144,8 @@ Procedure, to run only on the owner's explicit go-ahead:
 
 If the owner prefers to keep the server identity, the only mitigation is to treat the old key as public: keep it out of every new log, and accept that its exposure stays an open operational risk.
 
+Taking the key off the bridge host without rotating it is planned in section 19 ("What still needs the owner key"). It keeps the server identity and does not end the exposure the nsec in chat created.
+
 ## 5. Diagnosing silent voice
 
 Silence has three layers. Read /health (`npm run health` or curl) and answer them in order.
@@ -691,7 +693,7 @@ Bridge role switch (built 2026-12-03, wireweave e6e488f). The bridge has two pub
 
 | Signed by the role key once assigned | Still signed by the owner key |
 |---|---|
-| voice limits, Discord guest rosters, speaking marks, the mirrored channel list | Discover listing, the owner channel list, the cleanup, reconcile and marker tools, presence status and failure reactions, a deletion of a Zellous message made by a Discord moderator |
+| voice limits, Discord guest rosters, speaking marks, the mirrored channel list, a deletion of a Zellous message made for a Discord moderator (since 2026-12-13) | Discover listing, the owner channel list, the cleanup, reconcile and marker tools, failure reactions (they need the react bit, which the Bridge role does not hold), the operator chat post and the owner bundle; presence statuses use each Discord user's own derived key |
 
 Before join screening is ever turned on: admit the voice bridge key, or the bridge is refused voice-join in every room and Zellous people hear nobody from Discord. Either give the voice npub the Bridge role (step 2 below; a key with a role counts as admitted) or admit it in the client. /health bridgeRole.voice.screening reads off, admitted or voice-key-not-admitted; the last one is the degraded feature bridge-voice-not-admitted (metric zdb_bridge_role_voice_unadmitted) and raises bridge_role_blocked after five minutes.
 
@@ -709,7 +711,34 @@ A refused key (banned, or given the role by anyone but the owner, which clients 
 
 Mirrored channel list (2026-12-04): every list publisher (snapshot:reconcile, discover:publish, cleanup) splits the list (src/live/bridge-list.ts). Discord channels and categories go to zellous-channels-bridge:<server>; the owner list keeps the rules page, restricted entries, voice channels that share a name, and types the bridge list does not accept. The bridge list is published first and must reach the relay quorum before the owner list drops anything. It is signed by the bridge state key once that key holds the Bridge role (an empty owner-signed copy then retires the earlier one) and by the owner key until then. Bridge list entries carry id, name, type, category, parent, position, and since pin b3f48f7 the topic (plain words, at most 300 characters; all topics are left out if the list would pass 48000 bytes) and the age mark; permission overwrites are not published for mirrored channels, a changed topic or age mark reaches Zellous only when a list publisher runs, and the owner cannot mark a mirrored channel restricted from a bridge list entry: hide it on Discord (@everyone view), or put it back on the owner list with the mark. Zellous shows mirrored entries after the owner entries (position plus 10000). snapshot:rollback restores the previous owner list, which wins over the bridge list for the same ids. Check: npm run bridge-list:witness (window B, after snapshot:reconcile).
 
-Before the owner key can leave the host: the Discover listing, deletions and flags are not yet published by a role holder, and list publishing from this host needs the Bridge role assigned. The owner decides whether the key leaves; rotation (section 4) is a separate migration.
+Before the owner key can leave the host, the operations in "What still needs the owner key" below must move or be run by the owner. The owner decides whether the key leaves; rotation (section 4) is a separate migration.
+
+### What still needs the owner key (2026-12-13)
+
+On this host the bridge key is the owner's (BRIDGE_PRIVATE_KEY_HEX), so every bridgeSecretKey call signs as the owner. Where the pinned engine decides who may sign a kind, the rule is named; "yes" means the owner key is still needed.
+
+| Use | Where | Engine rule | Owner key still needed? |
+|---|---|---|---|
+| Zellous messages removed for a Discord moderator | src/live/zellous-writer.ts discordRemoved | bridge-delete in the bridged channel (wireweave src/wireweave.js mayRemove) | no while the role signs (since 2026-12-13, da26b0d); the owner key is only the fallback |
+| Mirrored channel list, voice limits, guest rosters, speaking marks, admissions | src/live/bridge-list.ts, src/guests, src/voice/room-limits.ts, src/live/discord-admission.ts | bridge-channels, publish-bridge-state, bridge-admit | no once the role is assigned; the owner key is the fallback until then |
+| Failure reactions (the warning mark on a Zellous message) | src/live/zellous-writer.ts markFailed | needs react, which the Bridge role does not hold (src/policy/resolve.js bitsOf). The client's reaction gate checks bans and channel refusals, not the bit, and that is not relied on | yes |
+| Relay AUTH and the wireweave node identity | src/wireweave-node.ts (auth.importKey) | the node's own identity, not one kind; changing it changes the bridge's client identity | yes |
+| Owner channel list: publishRoomSnapshot when the owner list is missing, snapshot:reconcile, cleanup, rollbacks | src/live/reconcile.ts, src/live/cleanup.ts, src/live/channel-follow.ts | the owner list is the owner's alone (src/channels.js owner list filter) | yes |
+| Discover listing and owner bundle (discover:publish) | src/live/discover.ts, src/cli.ts | owner or admin only (src/modules/servers-discovery.js) | yes, operator command |
+| Roles, including the Bridge role (bridge-role:assign --publish) | src/cli.ts, src/live/bridge-role.ts | only the owner assigns the Bridge role (src/roles.js) | yes, operator command |
+| Operator chat post (chat-post) | src/live/chat.ts | needs send, which the Bridge role does not hold | yes, operator command |
+| Presence statuses | src/live/zellous-writer.ts flushPresence | each Discord user's derived key (discordMessageKey); the owner key is not used | no (the earlier list of this section was wrong) |
+
+About forty scripts and witnesses under scripts/ and scripts/lib load the owner key to act as the owner. They act only when someone runs them.
+
+Plan to take the owner key off the host without rotating it (the owner decides each step):
+
+1. Done: Zellous-origin removals and the role-signed lists.
+2. Failure reactions: before the key leaves, either wireweave gives the Bridge role react (a change outside this repository) or the mark moves to a key the engine accepts for reactions. Neither is in place.
+3. Owner-only operations (Discover, the owner channel list and its missing-list path, roles, chat-post): the owner runs them from the Zellous client as owner, or the key stays for them.
+4. Relay AUTH: move the wireweave node to the role key with a window that shows relays accept the AUTH and the client reads the same policy. Not started.
+5. Then the owner removes BRIDGE_PRIVATE_KEY_HEX from the ignored .env and keeps ZELLOUS_SERVER_OWNER_HEX (public). npm run bridge-role:plan must still end with "Nothing to do", then window B and live:restart. /health bridgeRole shows no owner signer.
+6. Rotation (section 4) stays a separate migration. Taking the key off the host does not change the server identity, and the nsec that appeared in chat stays valid for anything it already signed until section 4 runs.
 
 Room rules (2026-12-04, both directions, judged by the pinned engine; src/live/room-rules.ts, discord-authors.ts, discord-admission.ts, work.ts):
 
