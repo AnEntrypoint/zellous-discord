@@ -6,6 +6,7 @@ import { parseChannelState } from "../nostr.js";
 import { publishRoomSnapshot } from "./reconcile.js";
 import { ownerList } from "./discover.js";
 import { discordInventory } from "./inventory.js";
+import { bridgeStateKey, ownerHex, publicKeyHex } from "../identity.js";
 
 export const FOLLOW_GAP_MS = 15000;
 
@@ -30,6 +31,11 @@ export function listRefusal(read: ListRead): string | null {
   if (read.generated.channels.length === 0) return "discord returned no channel to list";
   if (read.generated.channels.length < read.published.channels.length / 2) return "the new list would drop more than half of the channels";
   return null;
+}
+
+export function baselineOf(events: Array<{ pubkey: string; created_at: number; content: string }>, author: string): ChannelListState {
+  const newest = events.filter((event) => event.pubkey === author).sort((a, b) => b.created_at - a.created_at)[0];
+  return newest ? (parseChannelState(newest.content) as ChannelListState) : { channels: [], categories: [] };
 }
 
 export class ChannelListFollow {
@@ -96,8 +102,7 @@ export function liveFollowPorts(config: Config, serverId: string, log: FollowPor
       const held = new Set((state.ownerEvent ? parseChannelState(state.ownerEvent.content).channels : []).map((entry) => String((entry as { id?: unknown }).id)));
       ownerMissing = split.owner.channels.some((entry) => discordIdOf(entry.id) !== null && !held.has(String(entry.id)));
       const generated = split.bridge;
-      const newest = [...state.bridgeEvents].sort((a, b) => b.created_at - a.created_at)[0];
-      const published = newest ? parseChannelState(newest.content) : { channels: [], categories: [] };
+      const published = baselineOf(state.bridgeEvents, state.signer === "bridge" ? publicKeyHex(bridgeStateKey(config)) : ownerHex(config));
       return { ownerMissing, generated, published: published as ChannelListState };
     },
     publish: (list) => ownerMissing ? publishRoomSnapshot(config, serverId) : publishBridgeList(config, serverId, list),
