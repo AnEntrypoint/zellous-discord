@@ -1,4 +1,5 @@
 import { discordRequestWithToken } from "../discord-rest.js";
+import { guildChannels } from "../discord-channels.js";
 import type { Config } from "../config.js";
 import { discordViewAccess } from "./carry-access.js";
 import { listedTopic, readListedState, type ListedState } from "./bridge-list.js";
@@ -42,8 +43,9 @@ export function compareInventories(discordRooms: RoomRecord[], zellousRooms: Roo
   return { ok: countsMatch && missingInZellous.length === 0 && missingInDiscord.length === 0 && mismatches.length === 0, discordCount: discordRooms.length, zellousCount: zellousRooms.length, missingInZellous, missingInDiscord, mismatches };
 }
 
-export async function discordInventory(config: Config): Promise<RoomRecord[]> {
-  const channels = await discordRequestWithToken(config.discordToken.reveal(), "GET", "/guilds/" + config.discordGuildId + "/channels") as DiscordChannelLike[];
+export async function discordInventory(config: Config, shared = false): Promise<RoomRecord[]> {
+  const token = config.discordToken.reveal();
+  const channels = shared ? await guildChannels<DiscordChannelLike>(token, config.discordGuildId) : await discordRequestWithToken(token, "GET", "/guilds/" + config.discordGuildId + "/channels") as DiscordChannelLike[];
   return channels.map((channel) => mapDiscordChannelToRoom(channel, config.zellousServerId, config.discordGuildId));
 }
 

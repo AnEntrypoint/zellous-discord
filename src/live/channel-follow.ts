@@ -1,7 +1,6 @@
 import type { Config } from "../config.js";
 import { readListedState, splitList, publishBridgeList } from "./bridge-list.js";
 import { publicListFilter } from "./carry-access.js";
-import { forgetGuildChannels } from "../discord-channels.js";
 import { discordIdOf, type ChannelListState } from "./carry.js";
 import { parseChannelState } from "../nostr.js";
 import { publishRoomSnapshot } from "./reconcile.js";
@@ -91,10 +90,9 @@ export function liveFollowPorts(config: Config, serverId: string, log: FollowPor
   let ownerMissing = false;
   return {
     read: async () => {
-      forgetGuildChannels();
       const state = await readListedState(config, serverId);
       const filter = await publicListFilter(config, state.ownerEvent ? String(state.ownerEvent.content) : null);
-      const split = splitList(filter(ownerList(await discordInventory(config))));
+      const split = splitList(filter(ownerList(await discordInventory(config, true))));
       const held = new Set((state.ownerEvent ? parseChannelState(state.ownerEvent.content).channels : []).map((entry) => String((entry as { id?: unknown }).id)));
       ownerMissing = split.owner.channels.some((entry) => discordIdOf(entry.id) !== null && !held.has(String(entry.id)));
       const generated = split.bridge;

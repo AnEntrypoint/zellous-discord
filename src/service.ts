@@ -118,6 +118,7 @@ export class BridgeService {
   private typing: TypingRelay | null = null;
   private carry: CarryGate | null = null;
   private channelList: ChannelListFollow | null = null;
+  private channelListTimer: NodeJS.Timeout | null = null;
   private sideChats: SideChatReport | null = null;
   private carryTimer: NodeJS.Timeout | null = null;
   private refreshTyping: (() => void) | null = null;
@@ -246,6 +247,7 @@ export class BridgeService {
     if (this.typingTimer) { clearInterval(this.typingTimer); this.typingTimer = null; }
     if (this.carryTimer) { clearInterval(this.carryTimer); this.carryTimer = null; }
     this.channelList?.stop();
+    if (this.channelListTimer) { clearInterval(this.channelListTimer); this.channelListTimer = null; }
     this.typing?.stop();
     if (this.feedbackTimer) { clearInterval(this.feedbackTimer); this.feedbackTimer = null; }
     await step("voice feedback", this.feedback ? () => this.feedback!.close() : null);
@@ -421,12 +423,14 @@ export class BridgeService {
       const follow = new ChannelListFollow(liveFollowPorts(config, resolveServerId(config, ownerHex(config)), (message, fields) => log.info(message, fields)));
       this.channelList = follow;
       zellous.listFollowsDiscord = true;
-      follow.changed(30000);
+      follow.changed(90000);
+      this.channelListTimer = setInterval(() => { follow.changed(); }, 600000);
+      this.channelListTimer.unref();
     }
     zellous.onChannelList(() => { gate.announce(); readChats(); });
     let pending: NodeJS.Timeout | null = null;
     discord.accessChanged = () => { this.channelList?.changed(); pending ??= setTimeout(() => { pending = null; void gate.refresh().then(readChats); }, 500); };
-    this.carryTimer = setInterval(() => { this.channelList?.changed(); void gate.refresh().then(readChats); }, CARRY_REFRESH_MS);
+    this.carryTimer = setInterval(() => { void gate.refresh().then(readChats); }, CARRY_REFRESH_MS);
     readChats();
     this.carryTimer.unref();
     gate.announce();
