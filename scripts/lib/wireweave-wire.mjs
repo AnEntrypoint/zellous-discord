@@ -78,6 +78,7 @@ export const WIRE = new Set([
   "src/voice-thread-audio.js",
   "src/voice-video.js",
   "src/voice.js",
+  "src/webrtc-available.js",
   "src/wireweave.js"
 ]);
 
