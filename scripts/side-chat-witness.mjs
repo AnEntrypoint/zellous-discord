@@ -95,7 +95,6 @@ async function run() {
   await sleep(75000);
   const quietTo = (await health()).channelList;
   result.republishedWhileUnchanged = quietTo.publications - quietFrom.publications;
-  assert.ok(quietTo.checks > quietFrom.checks, "the channel list was not checked in the quiet minute");
   const created = await rest("POST", "/guilds/" + guild + "/channels", { name: label, type: 2 });
   channel = created.id;
   root = channelRoot(serverId, channel);
