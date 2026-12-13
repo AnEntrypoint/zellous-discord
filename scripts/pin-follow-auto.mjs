@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { FOLLOW_INTERVAL_MS, followRefusal } from "./lib/follow-cadence.mjs";
-import { extractPin, pinnedIn } from "./pin-drift.mjs";
+import { FOLLOW_INTERVAL_MS, LAG_ALERT_MS, followRefusal } from "./lib/follow-cadence.mjs";
+import { extractPin, judgeMove, pinnedIn } from "./pin-drift.mjs";
 
 const PAGE = "https://anentrypoint.github.io/zellous/nostr-chat/index.html";
 const GATE = process.env.ZDB_GATE_TICKET || "/config/workspace/hyperagent/scripts/gate-ticket.cjs";
 const STATE = "data/auto-follow.json";
 const RETRY_AFTER_FAILURE_MS = FOLLOW_INTERVAL_MS;
+const NEAR_RED_MS = LAG_ALERT_MS - 3600000;
+
+export function lagUrgent(verdict) {
+  if (!verdict) return "";
+  if (verdict.urgent || verdict.alert) return verdict.why ?? "the lag is red";
+  return verdict.ageMs !== null && verdict.ageMs >= NEAR_RED_MS ? "the lag is within an hour of red" : "";
+}
 
 export function decideAuto(input) {
   if (!/^[0-9a-f]{40}$/.test(input.live ?? "")) return { action: "wait", reason: "the live Pages pin could not be read" };
@@ -32,7 +39,11 @@ function selfTest() {
   assert.equal(decideAuto({ ...base, lastFollowMs: now - 3600000, urgent: "a witness failed" }).action, "follow");
   assert.equal(decideAuto({ ...base, failed: { pin: a, atMs: now - 60000, step: "window A" } }).action, "follow");
   assert.equal(decideAuto({ ...base, failed: { pin: b, atMs: now - RETRY_AFTER_FAILURE_MS - 1, step: "window A" } }).action, "follow");
-  console.log("PIN_FOLLOW_AUTO_SELF_TEST_PASS cases=13");
+  assert.equal(lagUrgent(null), "");
+  assert.equal(lagUrgent({ ageMs: 4 * 3600000, urgent: false, alert: false }), "");
+  assert.notEqual(lagUrgent({ ageMs: 5 * 3600000, urgent: false, alert: false }), "");
+  assert.notEqual(lagUrgent({ ageMs: null, urgent: true, alert: false, why: "x" }), "");
+  console.log("PIN_FOLLOW_AUTO_SELF_TEST_PASS cases=17");
 }
 
 function sh(command, args, options = {}) {
@@ -61,10 +72,12 @@ async function gather() {
   const counts = sh("git", ["rev-list", "--left-right", "--count", "origin/main...HEAD"], { quiet: true }).out.split(/\s+/).map(Number);
   const running = sh("pgrep", ["-f", "final-window.mjs|pin-follow.mjs|live-restart.mjs"], { quiet: true });
   const last = sh("git", ["log", "-1", "--format=%ct", "-G", "LIVE_WIREWEAVE_PIN = ", "--", "src/config.ts"], { quiet: true }).out;
-  const failure = existsSync("data/live-page-failure.json") ? "a witness failed against the live page" : "";
+  const pinned = pinnedIn(readFileSync("src/config.ts", "utf8"));
+  const verdict = live && pinned && live !== pinned ? await judgeMove(live, pinned).catch(() => null) : null;
+  const failure = existsSync("data/live-page-failure.json") ? "a witness failed against the live page" : lagUrgent(verdict);
   return {
     live,
-    pinned: pinnedIn(readFileSync("src/config.ts", "utf8")),
+    pinned,
     busy: running.status === 0 ? "a window, follow or restart is running" : "",
     clean: sh("git", ["status", "--porcelain"], { quiet: true }).out === "",
     branch: sh("git", ["rev-parse", "--abbrev-ref", "HEAD"], { quiet: true }).out,
