@@ -349,3 +349,4 @@ Open note: the idle and alert code is pushed after the 20:19Z restart and loads 
 | 435 | repeated signal deletion until the relay serves none | scripts/rtc-signal-delete.mjs | npm run signals:delete -- --self-test |
 | 436 | IPv6 candidates asked for explicitly, host families in /health | src/voice/zellous.ts, src/voice/host-network.ts | test/unit/host-network.test.ts; no v6 host here |
 | 432 | the channel list follows Discord, so a new voice channel is carried by itself | src/live/channel-follow.ts, src/adapters/nostr.ts, src/service.ts | test/unit/side-chats.test.ts, npm run side-chat:witness |
+| 437 | a Zellous message removed for a Discord moderator is deleted with the Bridge role key while the role signs; the owner key only when the bridge key is the owner key and the role does not sign | src/live/zellous-writer.ts, src/adapters/nostr.ts | test/unit/zellous-origin-removal.test.ts; live witness not yet run (next commit) |

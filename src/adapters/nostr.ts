@@ -251,6 +251,7 @@ export class NostrAdapter implements BridgeAdapter {
       }
     });
     this.stateSigner = () => role.signingKey();
+    this.writer.roleSigner = () => (role.signingWith() === "role" ? role.signingKey() : null);
     return role;
   }
 

@@ -59,6 +59,7 @@ export class ZellousWriter {
     return this.copyIndex ??= new RemovalIndex(this.config.bridgeStateDir ? join(this.config.bridgeStateDir, "removal-index.jsonl") : null);
   }
   reactionsSent = 0;
+  roleSigner: () => Uint8Array | null = () => null;
 
   constructor(private readonly config: Config, private readonly serverId: string, private readonly pool: WirePool, private readonly echo: BridgeEchoStore, private readonly links: MessageLinks, private readonly logger: Logger, private readonly watchPool: Pick<WirePool, "subscribe" | "unsubscribe"> = pool) {}
 
@@ -187,8 +188,12 @@ export class ZellousWriter {
       if (!link) secretKey = this.keyFor((copy as Copy).userId);
       else if (link.origin === "discord" && link.discordUserId) secretKey = this.keyFor(link.discordUserId);
       else {
-        secretKey = bridgeSecretKey(this.config);
-        if (publicKeyHex(secretKey) !== ownerHex(this.config)) continue;
+        const roleKey = this.roleSigner();
+        if (roleKey) secretKey = roleKey;
+        else {
+          secretKey = bridgeSecretKey(this.config);
+          if (publicKeyHex(secretKey) !== ownerHex(this.config)) continue;
+        }
       }
       if (link) this.links.remove(link.zellousId);
       this.copies.delete(discordId);
