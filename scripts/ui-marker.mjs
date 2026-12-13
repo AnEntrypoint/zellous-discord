@@ -62,6 +62,10 @@ function inputFor(name) {
   return "Array.from(document.querySelectorAll('textarea')).some(function(x){return x.getAttribute('placeholder')===" + JSON.stringify("Message #" + name) + "})";
 }
 
+function sameChannel() {
+  return "String(window.__zellous.state.currentChannelId).startsWith('room-')&&window.__zellous.state.currentChannelId===window.__zellous.chat.activeChannelId";
+}
+
 function shownMarker(marker) {
   return "document.body.innerText.includes(" + JSON.stringify(marker) + ")&&(window.__zellous.chat.messages||[]).some(function(x){return x.content===" + JSON.stringify(marker) + "})";
 }
@@ -93,7 +97,10 @@ function browserSteps(guildName) {
     until("channel listed", anchorExists("inference"), 8000, { state: "server" }),
     stated("cache", cacheName),
     stated("view", channelClick("inference")),
+    "wait=1500",
+    stated("view", channelClick("inference")),
     until("inference input", inputFor("inference"), 2500, { state: "view" }),
+    until("inference active", sameChannel(), 2500, { state: "view" }),
     focusInput(),
     "type=" + markers.inference,
     "press=Enter",
@@ -103,7 +110,10 @@ function browserSteps(guildName) {
   ].join(nl);
   const second = [
     stated("view", channelClick("warez-and-wonders")),
+    "wait=1500",
+    stated("view", channelClick("warez-and-wonders")),
     until("warez input", inputFor("warez-and-wonders"), 2500, { state: "view" }),
+    until("warez active", sameChannel(), 2500, { state: "view" }),
     focusInput(),
     "type=" + markers["warez-and-wonders"],
     "press=Enter",
