@@ -17,7 +17,7 @@ if (!hosted) {
   assert.equal(live.privilegedIntentsEnabled, true);
   assert.ok(live.voiceTokens.length >= 1, "the live configuration has no voice token");
 }
-assert.equal(LIVE_WIREWEAVE_PIN, "a993f16538d065a7ec187e1a6c8006fec2f0d84b");
+assert.equal(LIVE_WIREWEAVE_PIN, "a275d2d806f433fcfc69501cba4b977b89e4ea8e");
 assert.equal(OWNER_HEX, "988af764450d7128e20e8d31004efb717fd10abfd79e57224465863d81468711");
 assert.equal(REQUIRED_SERVER_ID, OWNER_HEX + ":discord-367741339393327104");
 
