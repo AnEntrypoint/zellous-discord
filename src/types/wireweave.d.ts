@@ -39,6 +39,7 @@ declare module "wireweave" {
     PROBE_MS: number;
     isPublic(channels: ReadonlyArray<{ id?: unknown; restricted?: unknown; parentChannelId?: unknown }>, channelId: string): boolean;
     POLICY_KIND: number;
+    MODERATION: Readonly<Record<string, string>>;
     BITS: readonly string[];
     mayPublishBridgeState(state: PolicyStateLike, pubkey: string): boolean;
     mayPublishBridgeChannels(state: PolicyStateLike, pubkey: string): boolean;

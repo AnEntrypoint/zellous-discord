@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { LogLevel } from "./logger.js";
 
-export const LIVE_WIREWEAVE_PIN = "a993f16538d065a7ec187e1a6c8006fec2f0d84b";
+export const LIVE_WIREWEAVE_PIN = "31850af78636522b1ebe1c97cdda7250154315c2";
 export const DEVELOPMENT_WIREWEAVE_PIN = "4508d66ff4cd3fde31959cc8b998810f367be321";
 export const LIVE_PAGES_URL = "https://anentrypoint.github.io/zellous/";
 export const OWNER_NPUB = "npub1nz90wez9p4cj3csw35csqnhmw9lazz4l6709wgjyvkrrmq2xsugsx4cz42";
@@ -61,8 +61,6 @@ export interface Config {
   voiceDiag: boolean;
   voiceUdpPortRange: [number, number] | null;
   voiceKeepalive: boolean;
-  voiceStableHub: boolean;
-  voiceCarry: boolean;
   voiceJoins: boolean;
   voiceGuests: boolean;
   discordWebhooks: boolean;
@@ -113,10 +111,8 @@ const schema = z.object({
   BRIDGE_VOICE_STATUS: z.enum(["true", "false", "1", "0"]).default("true"),
   BRIDGE_VOICE_NOTICES: z.enum(["true", "false", "1", "0"]).default("true"),
   BRIDGE_WELCOME: z.enum(["true", "false", "1", "0"]).default("false"),
-  VOICE_STABLE_HUB: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_KEEPALIVE: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_DIAG: z.enum(["true", "false", "1", "0"]).default("false"),
-  VOICE_CARRY: z.enum(["true", "false", "1", "0"]).default("true"),
   VOICE_UDP_PORT_RANGE: z.string().regex(/^$|^[0-9]{4,5}-[0-9]{4,5}$/).default(""),
   VOICE_PROBE_HZ: z.coerce.number().min(0).max(20000).default(0),
   DISCORD_WEBHOOKS: z.enum(["true", "false", "1", "0"]).default("true"),
@@ -220,9 +216,7 @@ export function loadConfig(environment: Record<string, string>): Config {
     voiceProbeHz: parsed.VOICE_PROBE_HZ,
     voiceDiag: parsed.VOICE_DIAG === "true" || parsed.VOICE_DIAG === "1",
     voiceUdpPortRange: parsed.VOICE_UDP_PORT_RANGE ? parsed.VOICE_UDP_PORT_RANGE.split("-").map(Number) as [number, number] : null,
-    voiceCarry: parsed.VOICE_CARRY === "true" || parsed.VOICE_CARRY === "1",
     voiceKeepalive: parsed.VOICE_KEEPALIVE === "true" || parsed.VOICE_KEEPALIVE === "1",
-    voiceStableHub: parsed.VOICE_STABLE_HUB === "true" || parsed.VOICE_STABLE_HUB === "1",
     voiceJoins: parsed.VOICE_JOINS === "true" || parsed.VOICE_JOINS === "1",
     radioFfmpeg: parsed.RADIO_FFMPEG,
     radioFetchMode: parsed.RADIO_FETCH_MODE,

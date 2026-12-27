@@ -24,7 +24,15 @@ interface Decision {
 export interface PolicySource {
   state(serverId: string): unknown;
   addEventListener(name: string, listener: () => void): void;
-  decide(serverId: string, subject: string, permission: string, options?: { channel?: string | null; joinedAt?: number | null }): { allow: boolean; reason: string };
+  decide(serverId: string, subject: string, permission: string, options?: { channel?: string | null; target?: string | null; joinedAt?: number | null }): { allow: boolean; reason: string };
+}
+
+export function moderatorCheck(source: PolicySource, serverId: string): MayModerate {
+  return (author, target, action) => {
+    const permission = (policy.MODERATION as Record<string, string | undefined>)[action];
+    if (!permission || target === (source.state(serverId) as { owner: string }).owner) return false;
+    return source.decide(serverId, author, permission, { target }).allow;
+  };
 }
 
 export function staffOf(source: PolicySource, serverId: string): string[] {

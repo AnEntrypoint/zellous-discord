@@ -4,19 +4,17 @@ import { generateSecretKey, verifyEvent, type Event } from "nostr-tools/pure";
 import { voiceLimits, type LimitsInput } from "../../src/voice/limits.js";
 import { ROOM_LIMITS_PREFIX, ROOM_LIMITS_REFRESH_MS, RoomLimitsPublisher, roomLimits } from "../../src/voice/room-limits.js";
 
-const input: LimitsInput = { discordTierBitrate: 128000, discordChannelBitrates: { "1": 15500, "2": 64000 }, toDiscordBitrate: 128000, toZellousBitrate: 128000, stereoToDiscord: true, stereoToZellous: true, frameMs: 20, room: null, hub: "idle", otherHubAudio: null, policy: null, forwarding: null };
+const input: LimitsInput = { discordTierBitrate: 128000, discordChannelBitrates: { "1": 15500, "2": 64000 }, toDiscordBitrate: 128000, toZellousBitrate: 128000, stereoToDiscord: true, stereoToZellous: true, frameMs: 20, room: null, policy: null };
 
 test("a room is told its own Discord channel limit and nothing about other channels", () => {
-  const view = roomLimits(voiceLimits(input), "1") as { discord: Record<string, unknown>; hub: Record<string, unknown> };
+  const view = roomLimits(voiceLimits(input), "1") as { discord: Record<string, unknown>; moderation: { zellousUsers: Record<string, unknown> }; hub?: unknown };
   assert.equal(view.discord.channelKbps, 15.5);
   assert.equal(view.discord.camera, false);
-  assert.equal(view.hub.bridgeIsHub, true);
-  assert.equal(view.hub.audioMaxKbps, 510);
+  assert.equal(view.hub, undefined);
+  assert.equal(view.moderation.zellousUsers.serverDeafen, "no-audio-from-the-bridge");
   assert.equal(JSON.stringify(view).includes("64"), false);
-  const other = roomLimits(voiceLimits({ ...input, hub: "other" }), "9") as { discord: Record<string, unknown>; hub: Record<string, unknown> };
+  const other = roomLimits(voiceLimits(input), "9") as { discord: Record<string, unknown> };
   assert.equal(other.discord.channelKbps, null);
-  assert.equal(other.hub.bridgeIsHub, false);
-  assert.equal(other.hub.videoCodecs, null);
 });
 
 test("room limits are signed, published on change and refreshed, not on every tick", () => {

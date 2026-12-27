@@ -14,7 +14,7 @@ const base = loadConfigFromEnvFile();
 const serverId = getPublicKey(generateSecretKey()) + ":z2d";
 const relays = base.nostrRelays;
 const debug = Boolean(globalThis.process?.env?.Z2D_DEBUG);
-const config = { ...base, bridgeStateDir: mkdtempSync(rig.work + "/state-"), voiceStableHub: true, voiceKeepalive: true, voiceDiag: debug };
+const config = { ...base, bridgeStateDir: mkdtempSync(rig.work + "/state-"), voiceKeepalive: true, voiceDiag: debug };
 const started = Date.now();
 const note = (message, meta) => { if (debug && /track|rebuilt/.test(String(message))) console.log("Z2D_BRIDGE " + (Date.now() - started) + " " + JSON.stringify(meta)); };
 const quiet = { info: note, warn: note, debug() {}, error: note, child() { return quiet; } };
@@ -28,7 +28,6 @@ try {
   const rejoin = "rig.join(" + [relays, serverId, "z2d", "probe", key].map((value) => JSON.stringify(value)).join(",") + ")";
   let page = null;
   const rounds = Number(process.env.Z2D_ROUNDS ?? 6);
-  const rebuilds = () => bridge.forwardingSamples().find((sample) => sample.name === "voice.dead_peer_rebuilds")?.value ?? 0;
   for (let round = 0; round < rounds; round += 1) {
     const mode = round === 0 ? "first" : ["leave-rejoin", "reload", "bridge-restart"][round % 3];
     if (mode === "first" || mode === "reload") { if (page) await page.close(); page = await rig.openPage(); }
@@ -39,7 +38,7 @@ try {
     const seen = [];
     const trace = (event) => seen.push([Date.now() - from, event.detail.k, event.detail.type ?? event.detail.state ?? event.detail.why ?? event.detail.err ?? ""]);
     if (debug) bridge.ww.voice.addEventListener("dbg", trace);
-    if (debug && !bridge.ww.voice.traced) { const voice = bridge.ww.voice; voice.traced = true; const handle = voice._onPresence.bind(voice); voice._onPresence = (event) => { const data = JSON.parse(event.content); if (event.pubkey !== voice.auth.pubkey) console.log("Z2D_PRESENCE " + (Date.now() - started) + " " + data.action + " ts=" + (data.ts - started) + " prev=" + ((voice.sfu.seen.get(event.pubkey)?.ts ?? 0) - started) + " created=" + (event.created_at - Math.floor(started / 1000)) + " peers=" + voice.peers.size); handle(event); }; voice._subscribePresence?.(); }
+    if (debug && !bridge.ww.voice.traced) { const voice = bridge.ww.voice; voice.traced = true; const handle = voice._onPresence.bind(voice); voice._onPresence = (event) => { const data = JSON.parse(event.content); if (event.pubkey !== voice.auth.pubkey) console.log("Z2D_PRESENCE " + (Date.now() - started) + " " + data.action + " ts=" + (data.ts - started) + " prev=" + ((voice.seen.get(event.pubkey)?.ts ?? 0) - started) + " created=" + (event.created_at - Math.floor(started / 1000)) + " peers=" + voice.peers.size); handle(event); }; voice._subscribePresence?.(); }
     console.log("Z2D_JOIN " + (Date.now() - started) + " round " + round + " " + mode);
     if (mode !== "bridge-restart") await page.evaluate(rejoin);
     if (debug) await page.evaluate("rig.log = []; rig.voice.addEventListener('dbg', (e) => rig.log.push([Date.now(), e.detail.k, e.detail.peer, e.detail.type || e.detail.state || e.detail.why || e.detail.err || ''])); 1");
@@ -51,15 +50,9 @@ try {
     results.push(result);
     console.log("Z2D_ROUND " + JSON.stringify(result));
     if (debug) bridge.ww.voice.removeEventListener("dbg", trace);
-    if (debug && mode === "reload") console.log("Z2D_HUBSIDE " + JSON.stringify(seen.slice(0, 80)));
+    if (debug && mode === "reload") console.log("Z2D_BRIDGESIDE " + JSON.stringify(seen.slice(0, 80)));
     if (debug && mode === "reload") console.log("Z2D_PAGE " + JSON.stringify(await page.evaluate("rig.log.slice(0, 60).map((l) => [l[0] - " + from + ", ...l.slice(1)])")));
   }
-  const before = rebuilds();
-  await page.evaluate("rig.voice.setMuted(true); 1");
-  await sleep(25000);
-  const muted = rebuilds() - before;
-  console.log("Z2D_MUTED rebuilds=" + muted);
-  if (muted !== 0) results.push({ round: "muted", mode: "muted", audioMs: null, packetsPerSecond: 0 });
 } finally {
   await bridge.close();
   await rig.close();

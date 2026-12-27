@@ -14,7 +14,7 @@ const healthBase = "http://127.0.0.1:" + String(base.healthPort);
 const dir = mkdtempSync(join(process.env.LEVEL_PROBE_DIR ?? tmpdir(), "vlp-"));
 mkdirSync(dir, { recursive: true });
 process.env.RELAY_BUDGET_FILE = join(dir, "budget.log");
-const config = { ...base, bridgeStateDir: dir, voiceStableHub: false, voiceKeepalive: false, voiceDiag: false, voiceBridgeOffererPrefix: "" };
+const config = { ...base, bridgeStateDir: dir, voiceKeepalive: false, voiceDiag: false, voiceBridgeOffererPrefix: "" };
 const serverId = resolveServerId(config, ownerHex(base));
 const health0 = await fetch(healthBase + "/health").then((r) => r.json());
 const channel = process.env.LEVEL_PROBE_CHANNEL ?? health0.zellousVoiceBridge.channel;

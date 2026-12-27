@@ -297,7 +297,7 @@ export class BridgeService {
       ...writeSamples(),
       ...backup,
       ...(this.voice ? this.voice.metricSamples() : []),
-      ...(this.voice ? this.voice.zellousForwardingSamples() : []),
+      ...(this.voice ? this.voice.zellousMeshSamples() : []),
       ...(this.radio ? this.radio.samples() : []),
       ...(this.sb ? this.sb.samples() : []),
       ...(this.feedback ? this.feedback.samples() : []),
@@ -551,10 +551,10 @@ export class BridgeService {
     this.roomLimitsTimer = setInterval(() => {
       try {
         if (!this.audio || !this.voice || !this.discordTierLimit) return;
-        const view = this.voice.zellousHub();
+        const view = this.voice.zellousRoom();
         for (const room of bridgedVoiceRooms(mapping.carriedRooms())) {
           const here = view.room === room.name;
-          const limits = this.limits(here ? view : { ...view, room: null, hub: "idle", otherHubAudio: null, policy: null, forwarding: null });
+          const limits = this.limits(here ? view : { room: null, policy: null });
           if (limits) this.roomLimits?.offer(zellousVoiceRoomId(serverId, room.name), roomLimits(limits, room.discordId, here ? this.voice.moderation() : null));
         }
       } catch (error) { this.logger?.warn("room limits tick failed", { message: error instanceof Error ? error.message : String(error) }); }
@@ -608,11 +608,11 @@ export class BridgeService {
     return { ready: true };
   }
 
-  private limits(view?: ReturnType<VoiceReflection["zellousHub"]>): Record<string, unknown> | null {
+  private limits(view?: ReturnType<VoiceReflection["zellousRoom"]>): Record<string, unknown> | null {
     if (!this.audio || !this.voice) return null;
     const toDiscord = this.audio.effectiveEncode("z2d");
     const toZellous = this.audio.effectiveEncode("d2z");
-    return voiceLimits({ discordTierBitrate: this.discordTierLimit || null, discordChannelBitrates: Object.fromEntries(this.voiceChannelBitrates), toDiscordBitrate: toDiscord.bitrate, toZellousBitrate: toZellous.bitrate, stereoToDiscord: !toDiscord.forceMono, stereoToZellous: !toZellous.forceMono, frameMs: 20, ...(view ?? this.voice.zellousHub()) });
+    return voiceLimits({ discordTierBitrate: this.discordTierLimit || null, discordChannelBitrates: Object.fromEntries(this.voiceChannelBitrates), toDiscordBitrate: toDiscord.bitrate, toZellousBitrate: toZellous.bitrate, stereoToDiscord: !toDiscord.forceMono, stereoToZellous: !toZellous.forceMono, frameMs: 20, ...(view ?? this.voice.zellousRoom()) });
   }
 
   private startStaffSurfaces(config: Config, discord: DiscordAdapter, zellous: NostrAdapter): void {

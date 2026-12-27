@@ -209,9 +209,8 @@ export interface VoiceSignal {
   clipSpliced: boolean;
   relayed: boolean;
   remoteKeys: string[];
-  relays: Record<string, string> | null;
-  hub: string | null;
-  uplinkClass: number | null;
+  path: "direct" | "forwarded" | "turn" | "none";
+  via: string | null;
   presenceLiveMs: number;
   hb: boolean;
   hbAt: number;
@@ -220,14 +219,6 @@ export interface VoiceSignal {
   linkAlive: boolean;
   suspect: boolean;
   seen: number;
-  routeTimer: number | null;
-  routeFor: string | null;
-  myClass: number | null;
-  calmAt: number;
-  claim: string | null;
-  cls: number;
-  relayMap: string[];
-  relayTxs: string[];
 }
 
 export interface VoiceFrame {

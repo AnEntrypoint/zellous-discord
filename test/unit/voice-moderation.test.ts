@@ -2,9 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { Bans } from "wireweave/bans";
 import { policy } from "wireweave";
-import { KICK_HOLD_S, MODERATION_WAIT_MS, moderationFilters, VoiceModeration } from "../../src/voice/moderation.js";
+import { KICK_HOLD_S, MODERATION_WAIT_MS, moderationFilters, moderatorCheck, type PolicySource, VoiceModeration } from "../../src/voice/moderation.js";
 import { ModerationGate } from "../../src/voice/moderation-gate.js";
 import { moderationLimits } from "../../src/voice/moderation-limits.js";
 import { zellousPath } from "../../src/voice/activity.js";
@@ -16,9 +15,9 @@ const mod = "c".repeat(64);
 const member = "d".repeat(64);
 const other = "e".repeat(64);
 const serverId = owner + ":s";
-const clientBans = new Bans({ relayPool: {} }) as unknown as { policy: { ingest(serverId: string, event: unknown): boolean }; _mayModerate(serverId: string, author: string, target: string, action: string): boolean };
-clientBans.policy.ingest(serverId, { id: "f".repeat(64), kind: 30078, pubkey: owner, created_at: 1, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [admin, admin2], mods: [mod] }) });
-const may = (author: string, target: string, action: string): boolean => clientBans._mayModerate(serverId, author, target, action);
+const roles = new policy.PolicyStore({ relayPool: {} });
+roles.ingest(serverId, { id: "f".repeat(64), kind: 30078, pubkey: owner, created_at: 1, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [admin, admin2], mods: [mod] }) });
+const may = moderatorCheck(roles as unknown as PolicySource, serverId);
 
 const event = (ns: string, author: string, target: string, at: number, body: Record<string, unknown> = {}) => ({ kind: 30078, pubkey: author, created_at: at, tags: [["d", ns === "kick" ? "zellous-kick:" + target : "zellous-" + ns + ":" + serverId + ":" + target], ["s", serverId]], content: JSON.stringify(body) });
 
@@ -128,45 +127,40 @@ test("a newcomer is held until the relays answer, and released after the wait wh
   assert.equal(first.made.speakerBlock(admin2), null);
 });
 
-test("a deafened listener gets no packets from the bridge, a muted source is not relayed, video is untouched", async () => {
+test("a deafened listener gets no packets from the bridge, video is untouched", async () => {
   const setup = gate();
   setup.made.enter("av");
   const sent: string[] = [];
   const sender = (label: string) => ({ sendRtp: async () => { sent.push(label); } });
   const own = { kind: "audio", sender: sender("own-to-member") };
-  const relay = { kind: "audio", sender: sender("admin2-to-member") };
+  const second = { kind: "audio", sender: sender("own-to-admin2") };
   const video = { kind: "video", sender: sender("video") };
-  const voice = { peers: new Map([[member, { pc: { getTransceivers: () => [own, relay, video] }, relays: new Map([[admin2, { tx: relay }]]) }], [admin2, { pc: { getTransceivers: () => [] } }]]) };
+  const voice = { peers: new Map([[member, { pc: { getTransceivers: () => [own, video] } }], [admin2, { pc: { getTransceivers: () => [second] } }]]) };
   setup.made.watch([member, admin2]);
   setup.answer();
   setup.made.rules.presence(member, "join", 990);
   setup.made.rules.presence(admin2, "join", 990);
   setup.made.gateSenders(voice);
-  const push = async () => { sent.length = 0; for (const item of [own, relay, video]) await item.sender.sendRtp(); return sent.slice(); };
-  assert.deepEqual(await push(), ["own-to-member", "admin2-to-member", "video"]);
-  setup.made.rules.ingest(event("vmod", owner, admin2, 995, { mute: true }));
-  assert.deepEqual(await push(), ["own-to-member", "video"]);
+  const push = async () => { sent.length = 0; for (const item of [own, second, video]) await item.sender.sendRtp(); return sent.slice(); };
+  assert.deepEqual(await push(), ["own-to-member", "own-to-admin2", "video"]);
   setup.made.rules.ingest(event("vmod", owner, member, 996, { deaf: true }));
-  assert.deepEqual(await push(), ["video"]);
-  assert.equal(setup.made.view().suppressedToZellous, 3);
+  assert.deepEqual(await push(), ["own-to-admin2", "video"]);
+  assert.equal(setup.made.view().suppressedToZellous, 1);
 });
 
-test("a deafened person who is carrying the room for others as hub still receives the bridge, so nobody else goes silent", async () => {
+test("a deafened listener is left out of the forwarded audience, and so is everyone while the bridge is muted", () => {
   const setup = gate();
   setup.made.enter("av");
-  let sent = 0;
-  const own = { kind: "audio", sender: { sendRtp: async () => { sent += 1; } } };
-  const voice = { sfu: { hub: member }, peers: new Map([[member, { pc: { getTransceivers: () => [own] } }]]) };
-  setup.made.watch([member]);
+  setup.made.watch([member, admin2]);
   setup.answer();
   setup.made.rules.presence(member, "join", 990);
+  setup.made.rules.presence(admin2, "join", 990);
+  assert.deepEqual(setup.made.audience([member, admin2]), [member, admin2]);
   setup.made.rules.ingest(event("vmod", owner, member, 996, { deaf: true }));
-  setup.made.gateSenders(voice);
-  await own.sender.sendRtp();
-  assert.equal(sent, 1);
-  setup.made.gateSenders({ ...voice, sfu: { hub: other } });
-  await own.sender.sendRtp();
-  assert.equal(sent, 1);
+  assert.deepEqual(setup.made.audience([member, admin2]), [admin2]);
+  setup.made.rules.ingest(event("vmod", owner, other, 997, { mute: true }));
+  assert.deepEqual(setup.made.audience([member, admin2]), []);
+  assert.equal(setup.made.view().suppressedToZellous, 3);
 });
 
 test("an action aimed at a Discord guest is listed as unsupported and the bridge never calls Discord moderation", () => {
@@ -178,7 +172,7 @@ test("an action aimed at a Discord guest is listed as unsupported and the bridge
   const view = setup.made.view();
   assert.deepEqual(view.blockedSpeakers.filter((item) => item.pubkey === member), []);
   assert.deepEqual(view.aimedAtGuests.map((item) => item.actions), [["disconnect"], ["server-mute", "server-deafen"]]);
-  const limits = moderationLimits(true, view) as { discordGuests: Record<string, unknown> };
+  const limits = moderationLimits(view) as { discordGuests: Record<string, unknown> };
   assert.deepEqual([limits.discordGuests.serverMute, limits.discordGuests.serverDeafen, limits.discordGuests.disconnect, limits.discordGuests.move], ["unsupported", "unsupported", "unsupported", "unsupported"]);
   const files: string[] = [];
   const walk = (dir: string): void => { for (const name of readdirSync(dir)) { const path = join(dir, name); if (statSync(path).isDirectory()) walk(path); else if (path.endsWith(".ts")) files.push(path); } };

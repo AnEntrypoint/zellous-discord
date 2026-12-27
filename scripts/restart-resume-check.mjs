@@ -84,7 +84,7 @@ function selfTest() {
 async function child(role, channel, dir, lifeMs) {
   const base = loadConfigFromEnvFile();
   mkdirSync(dir, { recursive: true });
-  const config = { ...base, bridgeStateDir: dir, voiceStableHub: role === "H", voiceKeepalive: false, voiceDiag: process.env.RESUME_DIAG === "1", voiceBridgeOffererPrefix: role === "H" ? base.voiceBridgeOffererPrefix : "" };
+  const config = { ...base, bridgeStateDir: dir, voiceKeepalive: false, voiceDiag: process.env.RESUME_DIAG === "1", voiceBridgeOffererPrefix: role === "B" ? base.voiceBridgeOffererPrefix : "" };
   const serverId = resolveServerId(config, ownerHex(base));
   const meter = new EnergyMeter(toneHz);
   const decoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
@@ -92,7 +92,7 @@ async function child(role, channel, dir, lifeMs) {
   const started = Date.now();
   await bridge.join(channel);
   console.log("HRC_READY " + JSON.stringify({ role, pubkey: bridge.state().pubkey, joinMs: Date.now() - started, at: Date.now() }));
-  if (role === "H") {
+  if (role === "B") {
     const encoder = new OpusScript(48000, 2, OpusScript.Application.AUDIO);
     let phase = 0;
     const end = Date.now() + lifeMs;
@@ -107,7 +107,7 @@ async function child(role, channel, dir, lifeMs) {
     while (Date.now() < end) {
       const snapshot = meter.snapshot();
       const state = bridge.state();
-      console.log("CT " + JSON.stringify({ at: Date.now(), packets: snapshot.packets, audible: snapshot.audible, hub: state.hub, peers: state.peers.map(function(peer) { return peer.pubkey + ":" + peer.connection; }) }));
+      console.log("CT " + JSON.stringify({ at: Date.now(), packets: snapshot.packets, audible: snapshot.audible, peers: state.peers.map(function(peer) { return peer.pubkey + ":" + peer.connection + ":" + peer.path; }) }));
       await sleep(250);
     }
   }
@@ -130,14 +130,14 @@ function launch(role, channel, dir, lifeMs, sink) {
 async function runOnce(mode, clientCount) {
   const channel = "zdbridge-restart-resume-" + String(Date.now());
   const root = runRoot("rrc-");
-  const hubDir = join(root, "hub");
-  let hubPubkey = null;
+  const bridgeDir = join(root, "bridge");
+  let bridgePubkey = null;
   const clients = [];
   for (let index = 0; index < clientCount; index += 1) {
     const entry = { samples: [], ready: null, proc: null };
     entry.proc = launch("C", channel, join(root, "client" + String(index)), 110000, function(line) {
       if (line.startsWith("HRC_READY ")) entry.ready = JSON.parse(line.slice(10));
-      if (line.startsWith("CT ")) { const value = JSON.parse(line.slice(3)); entry.samples.push({ t: value.at, audible: value.audible, packets: value.packets, hub: value.hub, peers: value.peers }); }
+      if (line.startsWith("CT ")) { const value = JSON.parse(line.slice(3)); entry.samples.push({ t: value.at, audible: value.audible, packets: value.packets, peers: value.peers }); }
     });
     clients.push(entry);
   }
@@ -148,7 +148,7 @@ async function runOnce(mode, clientCount) {
     if (!verifyEvent(event)) return;
     try { const data = JSON.parse(event.content); presence.push({ pubkey: event.pubkey, ahead: event.created_at - Math.floor((Number(data.ts) || 0) / 1000), since: Number(data.since) || 0, action: String(data.action), made: Number(data.ts) || 0, seen: Date.now() }); } catch { return; }
   } });
-  const hubOne = launch("H", channel, hubDir, 100000, function(line) { if (line.startsWith("HRC_READY ")) hubPubkey = JSON.parse(line.slice(10)).pubkey; });
+  const first = launch("B", channel, bridgeDir, 100000, function(line) { if (line.startsWith("HRC_READY ")) bridgePubkey = JSON.parse(line.slice(10)).pubkey; });
   const waitStart = Date.now();
   while (Date.now() - waitStart < 60000) {
     await sleep(500);
@@ -157,9 +157,9 @@ async function runOnce(mode, clientCount) {
   const heardBeforeKill = clients.every(function(entry) { return (entry.samples.at(-1)?.audible ?? 0) >= 100; });
   await sleep(3000);
   const killMs = Date.now();
-  hubOne.kill(mode === "sigterm" ? "SIGTERM" : "SIGKILL");
-  let hubTwoReadyMs = null;
-  const hubTwo = launch("H", channel, hubDir, 70000, function(line) { if (line.startsWith("HRC_READY ")) hubTwoReadyMs = JSON.parse(line.slice(10)).at - killMs; });
+  first.kill(mode === "sigterm" ? "SIGTERM" : "SIGKILL");
+  let secondReadyMs = null;
+  const second = launch("B", channel, bridgeDir, 70000, function(line) { if (line.startsWith("HRC_READY ")) secondReadyMs = JSON.parse(line.slice(10)).at - killMs; });
   const watchStart = Date.now();
   while (Date.now() - watchStart < 60000) {
     await sleep(1000);
@@ -169,22 +169,22 @@ async function runOnce(mode, clientCount) {
     const timeline = [];
     let lastKey = "";
     for (const sample of entry.samples.filter(function(item) { return item.t >= killMs - 1000; })) {
-      const key = String(sample.hub) + "|" + sample.peers.join(",");
-      if (key !== lastKey) { lastKey = key; timeline.push({ afterKillMs: sample.t - killMs, hub: sample.hub, peers: sample.peers }); }
+      const key = sample.peers.join(",");
+      if (key !== lastKey) { lastKey = key; timeline.push({ afterKillMs: sample.t - killMs, peers: sample.peers }); }
     }
-    return { pubkey: entry.ready?.pubkey?.slice(0, 8), isOfferer: Boolean(entry.ready && hubPubkey && entry.ready.pubkey > hubPubkey), resumeMs: resumeFrom(entry.samples, killMs), timeline: timeline.slice(0, 12) };
+    return { pubkey: entry.ready?.pubkey?.slice(0, 8), isOfferer: Boolean(entry.ready && bridgePubkey && entry.ready.pubkey > bridgePubkey), resumeMs: resumeFrom(entry.samples, killMs), timeline: timeline.slice(0, 12) };
   });
   for (const entry of clients) entry.proc.kill("SIGKILL");
-  hubTwo.kill("SIGKILL");
+  second.kill("SIGKILL");
   watching.close();
   observer.destroy();
-  const fromHub = presence.filter(function(item) { return item.pubkey === hubPubkey; });
+  const fromBridge = presence.filter(function(item) { return item.pubkey === bridgePubkey; });
   const starts = function(items) { return Math.max(0, ...items.map(function(item) { return item.since; })); };
-  const announced = fromHub.filter(function(item) { return item.seen >= killMs; }).slice(0, 8).map(function(item) { return item.action + ":made+" + String(item.made - killMs) + ":seen+" + String(item.seen - killMs); });
-  const ahead = Math.max(0, ...fromHub.filter(function(item) { return item.seen < killMs; }).map(function(item) { return item.ahead; }));
-  const session = { ahead, announced, before: starts(fromHub.filter(function(item) { return item.seen < killMs; })), after: starts(fromHub.filter(function(item) { return item.seen >= killMs; })) };
+  const announced = fromBridge.filter(function(item) { return item.seen >= killMs; }).slice(0, 8).map(function(item) { return item.action + ":made+" + String(item.made - killMs) + ":seen+" + String(item.seen - killMs); });
+  const ahead = Math.max(0, ...fromBridge.filter(function(item) { return item.seen < killMs; }).map(function(item) { return item.ahead; }));
+  const session = { ahead, announced, before: starts(fromBridge.filter(function(item) { return item.seen < killMs; })), after: starts(fromBridge.filter(function(item) { return item.seen >= killMs; })) };
   const times = perClient.map(function(client) { return client.resumeMs; });
-  return { mode, hubPubkey: hubPubkey?.slice(0, 8), heardBeforeKill, hubTwoReadyMs, resumeMs: times.some(function(time) { return time === null; }) ? null : Math.max(...times), session, perClient };
+  return { mode, bridgePubkey: bridgePubkey?.slice(0, 8), heardBeforeKill, secondReadyMs, resumeMs: times.some(function(time) { return time === null; }) ? null : Math.max(...times), session, perClient };
 }
 
 async function liveRestart() {
@@ -193,7 +193,7 @@ async function liveRestart() {
   const entry = { samples: [], ready: null };
   const proc = launch("C", channel, join(root, "client"), 150000, function(line) {
     if (line.startsWith("HRC_READY ")) entry.ready = JSON.parse(line.slice(10));
-    if (line.startsWith("CT ")) { const value = JSON.parse(line.slice(3)); entry.samples.push({ t: value.at, audible: value.audible, packets: value.packets, hub: value.hub, peers: value.peers }); }
+    if (line.startsWith("CT ")) { const value = JSON.parse(line.slice(3)); entry.samples.push({ t: value.at, audible: value.audible, packets: value.packets, peers: value.peers }); }
   });
   const waitStart = Date.now();
   while (Date.now() - waitStart < 60000 && (entry.samples.at(-1)?.packets ?? 0) < 100) await sleep(500);
@@ -223,8 +223,8 @@ async function liveRestart() {
   const timeline = [];
   let lastKey = "";
   for (const sample of entry.samples.filter(function(item) { return item.t >= killMs - 1000; })) {
-    const key = String(sample.hub) + "|" + sample.peers.join(",");
-    if (key !== lastKey) { lastKey = key; timeline.push({ afterRestartStartMs: sample.t - killMs, hub: sample.hub, peers: sample.peers }); }
+    const key = sample.peers.join(",");
+    if (key !== lastKey) { lastKey = key; timeline.push({ afterRestartStartMs: sample.t - killMs, peers: sample.peers }); }
   }
   proc.kill("SIGKILL");
   console.log("RESTART_RESUME_LIVE " + JSON.stringify({ channel, heardBeforeKill, gap, restartPass: /LIVE_RESTART_PASS/.test(restartOutput), processTimeline, timeline: timeline.slice(0, 16) }));

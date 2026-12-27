@@ -16,7 +16,7 @@ if (process.env.TONE_ANNOUNCED !== "1") { console.error("TONE_PEER_REFUSED the o
 const base = loadConfigFromEnvFile();
 const dir = mkdtempSync(join(process.env.TONE_PEER_DIR ?? tmpdir(), "tone-peer-"));
 process.env.RELAY_BUDGET_FILE = join(dir, "budget.log");
-const config = { ...base, bridgeStateDir: dir, voiceStableHub: false, voiceKeepalive: false, voiceDiag: false, voiceBridgeOffererPrefix: "" };
+const config = { ...base, bridgeStateDir: dir, voiceKeepalive: false, voiceDiag: false, voiceBridgeOffererPrefix: "" };
 const serverId = resolveServerId(config, ownerHex(base));
 const health = await fetch("http://127.0.0.1:" + String(base.healthPort) + "/health").then((r) => r.json());
 const bridge = new ZellousVoiceBridge(config, serverId, new Logger("error"), () => undefined);

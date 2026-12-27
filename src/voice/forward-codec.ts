@@ -4,12 +4,12 @@ import { MediaStreamTrack, RtpHeader, RtpPacket } from "werift";
 const OPUS_PAYLOAD_TYPE = 111;
 const RTP_PER_MS = 48;
 
-export interface CarryCodec {
+export interface ForwardCodec {
   encode(track: MediaStreamTrack, onPacket: (data: Uint8Array, micros: number) => void): { track: MediaStreamTrack; stop(): void };
   decode(): { track: MediaStreamTrack; push(data: Uint8Array, micros: number): void; stop(): void };
 }
 
-export const carryCodec: CarryCodec = {
+export const forwardCodec: ForwardCodec = {
   encode(track, onPacket) {
     const subscription = track.onReceiveRtp.subscribe((packet: RtpPacket) => {
       if (packet.payload?.length) onPacket(new Uint8Array(packet.payload), Math.round(packet.header.timestamp * 1000 / RTP_PER_MS));
@@ -33,12 +33,24 @@ export const carryCodec: CarryCodec = {
   }
 };
 
-interface Channel {
+interface ByteChannel {
   send(data: unknown): void;
+  onmessage?: unknown;
 }
 
-export function sendableChannel<T extends Channel>(channel: T): T {
+type MessageHandler = (event: { data: unknown }) => void;
+
+export function byteChannel<T extends ByteChannel>(channel: T): T {
   const send = channel.send.bind(channel);
   channel.send = (data: unknown): void => { send(data instanceof Uint8Array && !Buffer.isBuffer(data) ? Buffer.from(data.buffer, data.byteOffset, data.byteLength) : data); };
+  let wrapped: MessageHandler | undefined;
+  Object.defineProperty(channel, "onmessage", {
+    configurable: true,
+    enumerable: true,
+    get: () => wrapped,
+    set: (handler: MessageHandler | undefined) => {
+      wrapped = handler && ((event) => { handler({ data: event.data instanceof Uint8Array ? new Uint8Array(event.data) : event.data }); });
+    }
+  });
   return channel;
 }

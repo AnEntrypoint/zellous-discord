@@ -11,13 +11,9 @@ type Section = Record<string, unknown>;
 
 export function roomLimits(limits: Record<string, unknown>, discordChannelId: string, moderation: Pick<ModerationView, "aimedAtGuests"> | null = null): Section {
   const discord = limits.discord as Section;
-  const zellous = limits.zellousRoom as Section;
-  const audio = zellous.audio as Section | null;
-  const camera = zellous.camera as Section;
-  const bridgeIsHub = zellous.hub === "bridge" || zellous.hub === "idle";
   return {
     v: 1,
-    moderation: moderationLimits(bridgeIsHub, moderation),
+    moderation: moderationLimits(moderation),
     opus: { minKbps: OPUS_MIN_KBPS, maxKbps: OPUS_MAX_KBPS },
     discord: {
       guildMaxKbps: discord.guildMaxBitrateKbps,
@@ -28,18 +24,6 @@ export function roomLimits(limits: Record<string, unknown>, discordChannelId: st
       camera: false,
       screenPicture: false,
       screenSound: discord.screenShareAudio
-    },
-    hub: {
-      bridgeIsHub,
-      audioMaxKbps: audio?.maxBitrateKbps ?? null,
-      audioForwarding: audio?.forwarding ?? null,
-      audioCeilingSource: audio?.source ?? null,
-      videoForwarding: camera.forwarding,
-      videoReencoded: camera.reencoded,
-      videoCodecs: camera.codecs,
-      videoCapKbps: camera.hubBitrateCapKbps,
-      viewerLowData: camera.viewerLowData,
-      viewerFull: camera.viewerFull
     }
   };
 }

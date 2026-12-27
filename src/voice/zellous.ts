@@ -1,4 +1,5 @@
-import { careForIce, IceCare, type CaredVoice, type IceHealth } from "./ice-care.js";
+import type { IceHealth } from "./ice-care.js";
+import { careForIce, IceCare, type CaredVoice } from "./ice-care.js";
 import { removedFromVoice } from "../live/room-rules.js";
 import { whenRelaysOpen, type OpenablePool } from "./relays-open.js";
 import { continueStamps, type SigningAuth } from "./stamp-floor.js";
@@ -10,13 +11,11 @@ import { readFileSync } from "node:fs";
 import { appendBounded, writeFileAtomic } from "../state-files.js";
 import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
-import { carryCodec, sendableChannel } from "./carry-codec.js";
-import { HubForwarding, type ForwardVoice, type ForwardingState } from "./hub-forward.js";
-import { DeadSessionWatch, type WatchedVoice } from "./dead-session.js";
-import { staffOf, type PolicySource } from "./moderation.js";
+import { byteChannel, forwardCodec } from "./forward-codec.js";
+import { moderatorCheck, staffOf, type PolicySource } from "./moderation.js";
 import { ModerationGate, type GuestAlias, type ModeratedVoice, type ModerationPool, type ModerationView } from "./moderation-gate.js";
-import { capAudioBandwidth, OPUS_MAX_KBPS } from "./limits.js";
-import type { WireAudioTrack, WireEvent, WireEventTarget, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
+import { OPUS_MAX_KBPS } from "./limits.js";
+import type { WireAudioTrack, WireEvent, WireEventTarget, WireForwardStatus, WirePath, WirePeerConnection, WireStat, WireVoice, Wireweave } from "../wireweave-types.js";
 import { PresencePace, type PacedVoice } from "./presence-pace.js";
 import { sharePresence, type PresenceFeed, type SharablePool } from "./presence-feed.js";
 
@@ -30,6 +29,7 @@ const keyCache = new Map<string, Uint8Array>();
 
 const MAX_KEY_GRIND = 2000000;
 const DIAG_MAX_BYTES = 2 * 1024 * 1024;
+export const MESH_VOICE_KIND = 9;
 
 export function voiceBridgeKey(config: Config): Uint8Array {
   const prefix = config.voiceBridgeOffererPrefix;
@@ -92,42 +92,40 @@ export function acceptMungedOffers<T extends Negotiator>(pc: T): T {
 
 type ChannelMaker = (label: string, options?: unknown) => { send(data: unknown): void };
 
-function carriable<T extends object>(pc: T): T {
-  const target = pc as T & { createDataChannel?: ChannelMaker };
+function byteChannels<T extends object>(pc: T): T {
+  const target = pc as T & { createDataChannel?: ChannelMaker; ondatachannel?: unknown };
   const make = target.createDataChannel?.bind(target);
-  if (make) target.createDataChannel = (label, options) => (label === "zellous-carry" ? sendableChannel(make(label, options)) : make(label, options));
+  if (make) target.createDataChannel = (label, options) => byteChannel(make(label, options));
   return pc;
 }
 
-const FORWARD_TICK_MS = 500;
+const MESH_TICK_MS = 500;
 const OUTCOMES_LOG_MS = 3600000;
 const LOGGED_REASONS = new Set(["bye", "peer-replaced", "reborn", "ice-restart", "gather-stall", "route-timeout"]);
+const NO_FORWARDING: WireForwardStatus = { capable: false, sending: [], hearing: [], sent: 0, received: 0, refused: 0 };
 
 export interface ZellousVoiceState {
   channel: string | null;
   connected: boolean;
   pubkey: string;
   relays: number;
-  hub: string | null;
-  hubIsBridge: boolean;
-  peers: Array<{ pubkey: string; connection: string; hub: boolean }>;
-  relayedSources: string[];
-  uplinkClass: number | null;
+  peers: Array<{ pubkey: string; connection: string; path: WirePath["path"]; via: string | null }>;
+  forwardedSources: string[];
+  forwarding: WireForwardStatus;
   media: { sent: number; received: number; sequenceGaps: number; keepalive: number };
   stats: Record<string, unknown>;
 }
 
-export interface CarryState {
-  on: boolean;
-  ends: boolean;
-  pending: string | null;
-  asked: { hub: string; carrier: string } | null;
-  links: Array<{ peer: string; via: string }>;
-  carrying: Array<{ peer: string; hub: string }>;
-  forwarded: number;
-  sent: number;
-  received: number;
-  refused: number;
+export interface RoomView {
+  room: string | null;
+  policy: { bitrateKbps: number; stereo: boolean; fec: boolean } | null;
+}
+
+export interface ConnectionHealth extends IceHealth {
+  library: unknown;
+  paths: Array<{ pubkey: string; path: WirePath["path"]; via: string | null; why: string }>;
+  noPath: Array<{ pubkey: string; why: string }>;
+  forwarding: WireForwardStatus;
 }
 
 export class ZellousVoiceBridge {
@@ -143,6 +141,8 @@ export class ZellousVoiceBridge {
   private received = 0;
   private sequenceGaps = 0;
   private readonly lastSequence = new Map<string, number>();
+  private readonly sourceTrack = new Map<string, WireAudioTrack>();
+  private readonly subscribedTracks = new WeakSet<WireAudioTrack>();
   private wiredVoice: WireVoice | null = null;
   private readonly listeners: Array<{ target: WireEventTarget<Record<string, unknown>>; name: string; handler: VoiceListener }> = [];
   private diagWriteFailures = 0;
@@ -164,9 +164,7 @@ export class ZellousVoiceBridge {
   constructor(private readonly config: Config, private readonly serverId: string, private readonly logger: Logger, private readonly onOpus: (peerPubkey: string, opus: Buffer) => void = () => {}) {}
 
   private keepaliveTimer: NodeJS.Timeout | null = null;
-  private forwardTimer: NodeJS.Timeout | null = null;
-  private forwarding: HubForwarding | null = null;
-  private deadSessions: DeadSessionWatch | null = null;
+  private meshTimer: NodeJS.Timeout | null = null;
   private moderation: ModerationGate | null = null;
   linkedBar: (pubkey: string) => "banned" | "timed-out" | null = () => null;
   presenceFeed: PresenceFeed | null = null;
@@ -197,13 +195,16 @@ export class ZellousVoiceBridge {
     this.moderation.tick(voice);
   }
 
-  carryState(): CarryState | null {
-    return (this.ww?.voice as unknown as { carry?: { status(): CarryState } } | undefined)?.carry?.status() ?? null;
+  forwardStatus(): WireForwardStatus {
+    return this.ww?.voice?.forward?.status() ?? NO_FORWARDING;
   }
 
   noPath(): Array<{ pubkey: string; why: string }> {
-    const list = (this.ww?.voice as unknown as { noPath?: () => Array<{ pubkey: string; why: string }> } | undefined)?.noPath?.() ?? [];
-    return list.map((item) => ({ pubkey: item.pubkey.slice(0, 8), why: item.why }));
+    return (this.ww?.voice?.noPath?.() ?? []).map((item) => ({ pubkey: item.pubkey.slice(0, 8), why: item.why }));
+  }
+
+  private paths(): ConnectionHealth["paths"] {
+    return (this.ww?.voice?.peerPaths?.() ?? []).map((item) => ({ pubkey: item.peerPubkey.slice(0, 8), path: item.path, via: item.via ? item.via.slice(0, 8) : null, why: item.why }));
   }
 
   private logLinkOutcomes(): void {
@@ -211,44 +212,38 @@ export class ZellousVoiceBridge {
     if (now - this.outcomesLogged < OUTCOMES_LOG_MS) return;
     this.outcomesLogged = now;
     const health = this.connectionHealth();
-    if (health) this.logger.info("zellous voice link outcomes", { library: health.library, noPath: health.noPath, carry: health.carry });
+    if (health) this.logger.info("zellous voice link outcomes", { library: health.library, noPath: health.noPath, forwarding: health.forwarding });
   }
 
-  connectionHealth(): (IceHealth & { library: unknown; carry: CarryState | null; noPath: Array<{ pubkey: string; why: string }> }) | null {
+  connectionHealth(): ConnectionHealth | null {
     const care = this.iceCare?.health();
     if (!care) return null;
-    return { ...care, carry: this.carryState(), noPath: this.noPath(), library: (this.ww as unknown as { linkOutcomes?: () => unknown } | null)?.linkOutcomes?.() ?? null };
+    return { ...care, paths: this.paths(), forwarding: this.forwardStatus(), noPath: this.noPath(), library: (this.ww as unknown as { linkOutcomes?: () => unknown } | null)?.linkOutcomes?.() ?? null };
   }
 
-  forwardingSamples(): Array<{ name: string; value: number; kind: "gauge" | "counter" }> {
-    const state = this.forwarding?.state();
+  meshSamples(): Array<{ name: string; value: number; kind: "gauge" | "counter" }> {
+    const paths = this.paths();
+    const forwarding = this.forwardStatus();
+    const count = (path: WirePath["path"]) => paths.filter((item) => item.path === path).length;
     return [
       ...(this.moderation?.samples() ?? []),
       { name: "voice.connections_connected", value: this.iceCare?.health().connected.attempts ?? 0, kind: "counter" },
       { name: "voice.connections_never_connected", value: this.iceCare?.neverConnected ?? 0, kind: "counter" },
-      { name: "voice.carry_frames_sent", value: this.carryState()?.sent ?? 0, kind: "counter" },
-      { name: "voice.carry_frames_received", value: this.carryState()?.received ?? 0, kind: "counter" },
-      { name: "voice.carry_frames_forwarded", value: this.carryState()?.forwarded ?? 0, kind: "counter" },
-      { name: "voice.carry_frames_refused", value: this.carryState()?.refused ?? 0, kind: "counter" },
       { name: "voice.connection_pairs_failed", value: this.iceCare?.health().failed.pairsFailed ?? 0, kind: "counter" },
       { name: "voice.moderation.bridge_removed", value: this.removedFrom ? 1 : 0, kind: "gauge" },
-      { name: "voice.dead_peer_rebuilds", value: this.deadSessions?.rebuilds ?? 0, kind: "counter" },
-      { name: "voice.hub_is_bridge", value: state?.bridgeIsHub ? 1 : 0, kind: "gauge" },
-      { name: "voice.hub_video_sources", value: state?.videoSources ?? 0, kind: "gauge" },
-      { name: "voice.hub_video_relays", value: state?.videoRelays ?? 0, kind: "gauge" },
-      { name: "voice.hub_keyframe_requests", value: state?.keyframeRequests ?? 0, kind: "counter" },
-      { name: "voice.hub_low_video_requests", value: state?.lowRequests ?? 0, kind: "counter" },
-      { name: "voice.hub_forwarding_failures", value: this.forwarding?.failures ?? 0, kind: "counter" }
+      { name: "voice.paths_direct", value: count("direct"), kind: "gauge" },
+      { name: "voice.paths_forwarded", value: count("forwarded"), kind: "gauge" },
+      { name: "voice.paths_turn", value: count("turn"), kind: "gauge" },
+      { name: "voice.forward_frames_sent", value: forwarding.sent, kind: "counter" },
+      { name: "voice.forward_frames_received", value: forwarding.received, kind: "counter" },
+      { name: "voice.forward_frames_refused", value: forwarding.refused, kind: "counter" }
     ];
   }
 
-  hubView(): { room: string | null; hub: "bridge" | "other" | "none" | "idle"; otherHubAudio: { bitrateKbps: number | null; stereo: boolean | null; source: string | null } | null; policy: { bitrateKbps: number; stereo: boolean; fec: boolean } | null; forwarding: ForwardingState | null } {
-    const voice = this.ww?.voice;
-    const hub = voice?.sfu?.hub ?? null;
-    const mine = hub === voiceBridgePubkey(this.config);
-    const seen = this.channel && hub && !mine ? voice?.sfu?.seen?.get?.(hub)?.quality : null;
-    return { room: this.channel, hub: !this.channel ? "idle" : (!hub ? "none" : (mine ? "bridge" : "other")), otherHubAudio: seen ? { bitrateKbps: seen.bitrateKbps ?? null, stereo: seen.stereo ?? null, source: seen.source ?? null } : null, policy: voice?._roomPolicy ?? null, forwarding: this.forwarding?.state() ?? null };
+  roomView(): RoomView {
+    return { room: this.channel, policy: this.ww?.voice?._roomPolicy ?? null };
   }
+
   private keepalive = 0;
   private outcomesLogged = Date.now();
 
@@ -256,8 +251,7 @@ export class ZellousVoiceBridge {
     for (const delay of PRESENCE_BURST_MS) {
       const timer = setTimeout(() => {
         if (this.channel !== channelName) return;
-        const voice = this.ww?.voice;
-        if (voice && typeof voice._publishPresence === "function") voice._publishPresence("hub").catch(() => undefined);
+        this.ww?.voice?._publishPresence?.("heartbeat").catch(() => undefined);
       }, delay);
       timer.unref();
     }
@@ -329,13 +323,14 @@ export class ZellousVoiceBridge {
 
   private startDiagnostics(voice: WireVoice): void {
     if (!this.config.voiceDiag || this.diagTimer) return;
-    for (const name of ["hub-changed", "hub-lost", "peer-connect-failed", "peer-connected", "peer-left"]) this.listen(voice, name, (event) => this.diag({ k: name, detail: JSON.parse(JSON.stringify(event.detail ?? {}, (_key, value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 12 ? "[object]" : value)) }));
+    for (const name of ["peer-path", "paths", "peer-error", "removed", "signal-refused", "media-warning"]) this.listen(voice, name, (event) => this.diag({ k: name, detail: JSON.parse(JSON.stringify(event.detail ?? {}, (_key, value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 12 ? "[object]" : value)) }));
     let tick = 0;
     this.diagTimer = setInterval(() => {
       tick += 1;
       const peers = [...(voice?.peers?.entries?.() ?? [])].map(([pk, entry]) => { const pc = entry.pc ?? entry.connection; return String(pk).slice(0, 8) + ":" + String(pc?.connectionState) + "/" + String(pc?.iceConnectionState) + "/" + String(pc?.signalingState); });
-      const key = String(voice?.sfu?.hub ?? "") + "|" + peers.join(",") + "|" + String(voice?.sfu?.hubAt ?? "");
-      if (key !== this.diagLast) { this.diagLast = key; this.diag({ k: "topology", hub: voice?.sfu?.hub ? String(voice.sfu.hub).slice(0, 8) : null, hubAt: voice?.sfu?.hubAt ?? null, peers, seen: [...(voice?.sfu?.seen?.entries?.() ?? [])].map(([pk, v]) => String(pk).slice(0, 8) + ":claim=" + String(v.claim ? String(v.claim).slice(0, 8) : null) + ":ageMs=" + String(Date.now() - v.at)) }); }
+      const paths = this.paths();
+      const key = JSON.stringify(paths) + "|" + peers.join(",");
+      if (key !== this.diagLast) { this.diagLast = key; this.diag({ k: "topology", paths, peers }); }
       if (tick % 5 === 0) void this.collectStats(voice);
     }, 1000);
     this.diagTimer.unref();
@@ -354,32 +349,46 @@ export class ZellousVoiceBridge {
     return { sent: this.sent, received: this.received, sequenceGaps: this.sequenceGaps, keepalive: this.keepalive };
   }
 
+  private hear(info: { peerPubkey: string; track: WireAudioTrack }): void {
+    const peer = info.peerPubkey;
+    if (this.sourceTrack.get(peer) !== info.track) this.lastSequence.delete(peer);
+    this.sourceTrack.set(peer, info.track);
+    if (this.subscribedTracks.has(info.track)) return;
+    this.subscribedTracks.add(info.track);
+    this.logger.info("zellous voice peer track", { peer: peer.slice(0, 8) });
+    info.track.onReceiveRtp.subscribe((packet) => {
+      if (this.sourceTrack.get(peer) !== info.track) return;
+      const payload: Buffer | undefined = packet?.payload;
+      if (!payload || payload.length === 0) return;
+      const sequence: number | undefined = packet?.header?.sequenceNumber;
+      if (typeof sequence === "number") {
+        const previous = this.lastSequence.get(peer);
+        if (previous !== undefined) { const gap = (sequence - previous - 1) & 0xffff; if (gap > 0 && gap < 1000) this.sequenceGaps += gap; }
+        if (!this.lastSequence.has(peer) && this.lastSequence.size >= 256) this.lastSequence.clear();
+        this.lastSequence.set(peer, sequence);
+      }
+      if (this.moderation) {
+        this.moderation.gateSenders(this.ww?.voice as unknown as ModeratedVoice);
+        if (this.moderation.selfDeafened() || this.moderation.speakerBlock(peer) !== null) { this.moderation.suppressedFromZellous += 1; return; }
+      }
+      this.received += 1;
+      this.onOpus(peer, Buffer.from(payload));
+    });
+  }
+
+  private gateForwarding(voice: WireVoice): void {
+    const mesh = voice.links?.mesh;
+    if (!mesh) return;
+    const multicast = mesh.multicast.bind(mesh);
+    mesh.multicast = (listeners, kind, payload) => multicast(kind === MESH_VOICE_KIND && this.moderation ? this.moderation.audience(listeners) : listeners, kind, payload);
+  }
+
   private session(): WireVoice {
     if (!this.ww) {
       this.ww = createNodeWireweave(this.config, { secretKey: voiceBridgeKey(this.config), stateSubdir: "voice-bridge", relays: this.config.nostrRelays });
       continueStamps((this.ww as unknown as { auth: SigningAuth }).auth, join(this.config.bridgeStateDir, "voice-stamp"));
     }
-    const onAudioTrack = (info: { peerPubkey: string; track: WireAudioTrack }) => {
-      this.logger.info("zellous voice peer track", { peer: info.peerPubkey.slice(0, 8) });
-      info.track.onReceiveRtp.subscribe((packet) => {
-        const payload: Buffer | undefined = packet?.payload;
-        if (!payload || payload.length === 0) return;
-        const sequence: number | undefined = packet?.header?.sequenceNumber;
-        if (typeof sequence === "number") {
-          const previous = this.lastSequence.get(info.peerPubkey);
-          if (previous !== undefined) { const gap = (sequence - previous - 1) & 0xffff; if (gap > 0 && gap < 1000) this.sequenceGaps += gap; }
-          if (!this.lastSequence.has(info.peerPubkey) && this.lastSequence.size >= 256) this.lastSequence.clear();
-          this.lastSequence.set(info.peerPubkey, sequence);
-        }
-        if (this.moderation) {
-          this.moderation.gateSenders(this.ww?.voice as unknown as ModeratedVoice);
-          if (this.moderation.selfDeafened() || this.moderation.speakerBlock(info.peerPubkey) !== null) { this.moderation.suppressedFromZellous += 1; return; }
-        }
-        this.received += 1;
-        this.onOpus(info.peerPubkey, Buffer.from(payload));
-      });
-    };
-    const voice = this.ww.ensureVoice({ serverId: this.serverId, displayName: "Discord bridge", onAudioTrack, onVideoTrack: null, stableRelay: this.config.voiceStableHub, bridge: true });
+    const voice = this.ww.ensureVoice({ serverId: this.serverId, displayName: "Discord bridge", onAudioTrack: (info) => this.hear(info), onVideoTrack: null, bridge: true });
     if (this.wiredVoice === voice) return voice;
     this.wiredVoice = voice;
     voice.setPttMode(false);
@@ -389,13 +398,13 @@ export class ZellousVoiceBridge {
       roles.subscribe(this.serverId);
       roles.addEventListener("updated", () => { if (voice._qualityPending) voice._onQualityEvent?.(voice._qualityPending); this.moderation?.refresh(); });
     }
-    const wire = this.ww as unknown as { policy: PolicySource; bans: { _mayModerate(serverId: string, author: string, target: string, action: string): boolean }; roles: { store: Map<string, { admins?: string[]; mods?: string[] }> }; pool: ModerationPool };
+    const wire = this.ww as unknown as { policy: PolicySource; roles: { store: Map<string, { admins?: string[]; mods?: string[] }> }; pool: ModerationPool };
     sharePresence(wire.pool as unknown as SharablePool, () => this.presenceFeed);
     const moderation = new ModerationGate({
       serverId: this.serverId,
       self: voiceBridgePubkey(this.config),
       pool: wire.pool,
-      mayModerate: (author, target, action) => wire.bans._mayModerate(this.serverId, author, target, action),
+      mayModerate: moderatorCheck(wire.policy, this.serverId),
       staff: () => staffOf(wire.policy, this.serverId),
       serverKicked: (pubkey, joinedAt) => removedFromVoice(wire.policy.decide(this.serverId, pubkey, "voice-join", { joinedAt }).reason),
       linkedBar: (pubkey) => this.linkedBar(pubkey),
@@ -412,31 +421,27 @@ export class ZellousVoiceBridge {
       if (LOGGED_REASONS.has(String(detail.k)) || detail.k === "ice" || detail.k === "connect" || detail.k === "answer-fail" || detail.k === "ice-add-fail" || detail.k === "signal-drop" || detail.k === "signal-held") this.logger.info("zellous voice dbg", { k: detail.k, state: detail.state ?? null, peer: detail.peer ?? null, err: detail.err ?? detail.why ?? null });
     });
     this.listen(voice, "error", (event) => { this.logger.warn("zellous voice error", { message: String(event.detail?.message ?? "") }); });
+    this.listen(voice, "peer-path", (event) => {
+      const detail = event.detail ?? {};
+      const entry = { peer: String(detail.peerPubkey ?? "").slice(0, 8), path: detail.path, via: detail.via ? String(detail.via).slice(0, 8) : null, why: detail.why ?? "" };
+      if (detail.path === "turn") this.logger.warn("zellous voice is going through a TURN relay because no direct or forwarded path could be made", entry);
+      else this.logger.info("zellous voice path", entry);
+    });
     const care = new IceCare(() => this.ww?.voice as unknown as CaredVoice | null, (attempt) => this.logger.info("zellous voice connection", { ...attempt }));
     this.iceCare = care;
     voice.createPeerConnection = (configuration: Record<string, unknown>) => {
       const pc = new (globalThis as unknown as { RTCPeerConnection: new (configuration: Record<string, unknown>) => WirePeerConnection }).RTCPeerConnection({ ...configuration, iceCandidatePoolSize: 0, iceUseIpv4: true, iceUseIpv6: true, ...(this.config.voiceUdpPortRange ? { icePortRange: this.config.voiceUdpPortRange } : {}) });
-      return careForIce(acceptMungedOffers(carriable(pc)));
+      return careForIce(acceptMungedOffers(byteChannels(pc)));
     };
-    voice.setCarryCodec?.(carryCodec);
-    voice.setCarry?.(this.config.voiceCarry);
+    voice.setCarryCodec?.(forwardCodec);
     care.install(voice as unknown as CaredVoice);
-    voice.setAudioSettings?.({ hubBitrateKbps: OPUS_MAX_KBPS, hubStereo: true, hubFec: true });
+    voice.setAudioSettings?.({ bitrateKbps: OPUS_MAX_KBPS, channelMode: "stereo", fec: true, incomingVideo: "low" });
     new PresencePace(voice as unknown as PacedVoice);
-    const own = voiceBridgePubkey(this.config);
-    const munge = voice._mungeDtx;
-    if (munge) voice._mungeDtx = (sdp: string) => {
-      const edited = munge.call(voice, sdp);
-      const quality = this.ww?.voiceQuality;
-      return quality && voice.sfu?.hub === own && voice._roomPolicy ? capAudioBandwidth(quality.mungeRemoteOpus(edited, voice._roomPolicy), voice._roomPolicy.bitrateKbps) : edited;
-    };
-    this.forwarding = new HubForwarding(() => this.ww?.voice as unknown as ForwardVoice | null, own);
-    this.deadSessions = new DeadSessionWatch(() => this.ww?.voice as unknown as WatchedVoice | null, (peer) => this.logger.warn("zellous voice peer rebuilt", { peer: peer.pubkey.slice(0, 8), why: peer.why, forMs: peer.forMs }));
-    if (this.forwardTimer) clearInterval(this.forwardTimer);
-    this.forwardTimer = setInterval(() => {
-      try { this.deadSessions?.tick(); this.iceCare?.tick(); this.forwarding?.tick(); this.moderate(); this.logLinkOutcomes(); } catch (error) { this.logger.warn("zellous voice forwarding failed", { message: error instanceof Error ? error.message : String(error) }); }
-    }, FORWARD_TICK_MS);
-    this.forwardTimer.unref();
+    if (this.meshTimer) clearInterval(this.meshTimer);
+    this.meshTimer = setInterval(() => {
+      try { this.iceCare?.tick(); this.moderate(); this.logLinkOutcomes(); } catch (error) { this.logger.warn("zellous voice upkeep failed", { message: error instanceof Error ? error.message : String(error) }); }
+    }, MESH_TICK_MS);
+    this.meshTimer.unref();
     this.startDiagnostics(voice);
     return voice;
   }
@@ -449,6 +454,7 @@ export class ZellousVoiceBridge {
       if (this.ww) await whenRelaysOpen(this.ww.pool as unknown as OpenablePool, BRIDGE_RELAY_QUORUM);
       this.moderation?.enter(channelName);
       await voice.connect(channelName, { displayName: "Discord bridge" });
+      this.gateForwarding(voice);
       this.channel = channelName;
       this.startKeepalive();
       this.announcePresenceBurst(channelName);
@@ -470,6 +476,7 @@ export class ZellousVoiceBridge {
       this.channel = null;
       this.moderation?.exit();
       this.lastSequence.clear();
+      this.sourceTrack.clear();
       this.logger.info("zellous voice bridge left", { channel: channelName });
     }).catch((error: unknown) => { this.logger.error("zellous voice bridge leave failed", { channel: channelName, message: error instanceof Error ? error.message : String(error) }); });
     return this.chain;
@@ -477,22 +484,23 @@ export class ZellousVoiceBridge {
 
   state(): ZellousVoiceState {
     const voice = this.ww?.voice;
-    const hub: string | null = voice?.sfu?.hub ?? null;
-    const own = voiceBridgePubkey(this.config);
     const peers: ZellousVoiceState["peers"] = [];
-    for (const [pubkey, entry] of voice?.peers?.entries?.() ?? []) peers.push({ pubkey: String(pubkey).slice(0, 8), connection: String((entry.pc ?? entry.connection)?.connectionState), hub: pubkey === hub });
-    return { channel: this.channel, connected: this.channel !== null, pubkey: own, relays: this.config.nostrRelays.length, hub: hub ? hub.slice(0, 8) : null, hubIsBridge: hub === own, peers, relayedSources: [...(voice?.relayed?.keys?.() ?? [])].map((key: string) => String(key).slice(0, 8)), uplinkClass: typeof voice?.sfu?.myClass === "number" ? voice.sfu.myClass : null, media: this.mediaCounters(), stats: this.lastStats };
+    for (const [pubkey, entry] of voice?.peers?.entries?.() ?? []) {
+      const path = voice?.peerPath?.(pubkey);
+      peers.push({ pubkey: String(pubkey).slice(0, 8), connection: String((entry.pc ?? entry.connection)?.connectionState), path: path?.path ?? "none", via: path?.via ? path.via.slice(0, 8) : null });
+    }
+    return { channel: this.channel, connected: this.channel !== null, pubkey: voiceBridgePubkey(this.config), relays: this.config.nostrRelays.length, peers, forwardedSources: [...(voice?.relayed?.keys?.() ?? [])].map((key: string) => String(key).slice(0, 8)), forwarding: this.forwardStatus(), media: this.mediaCounters(), stats: this.lastStats };
   }
 
   async close(): Promise<void> {
     if (this.channel) await this.leave(this.channel);
     if (this.diagTimer) { clearInterval(this.diagTimer); this.diagTimer = null; }
-    if (this.forwardTimer) { clearInterval(this.forwardTimer); this.forwardTimer = null; }
-    this.forwarding = null;
+    if (this.meshTimer) { clearInterval(this.meshTimer); this.meshTimer = null; }
     this.moderation?.close();
     this.moderation = null;
     this.unlisten();
     this.lastSequence.clear();
+    this.sourceTrack.clear();
     if (this.ww) this.ww.pool.disconnect();
     this.ww = null;
     this.wiredVoice = null;

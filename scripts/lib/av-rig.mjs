@@ -25,11 +25,11 @@ window.rig = {
     await voice.connect(channel, { displayName: name });
     return ww.auth.pubkey;
   },
-  state() { const v = this.voice; return { hub: v.sfu.hub, peers: [...v.peers].map(([pk, p]) => [pk, p.pc && p.pc.connectionState]), quality: v.roomQuality(), warnings: this.warnings }; },
-  async stats() {
+  state() { const v = this.voice; return { paths: v.peerPaths().map((item) => item.path), peers: [...v.peers].map(([pk, p]) => [pk, p.pc && p.pc.connectionState]), quality: v.roomQuality(), warnings: this.warnings }; },
+  async stats(only) {
     const out = { at: performance.now(), audioOut: 0, audioIn: 0, videoOut: 0, videoIn: 0, audioOutAt: 0, audioInAt: 0, videoOutAt: 0, videoInAt: 0, framesDecoded: 0, width: 0, sentWidth: 0, degradation: "", maxBitrate: null, remoteOpus: "" };
-    for (const [, peer] of this.voice.peers) {
-      if (!peer.pc) continue;
+    for (const [pk, peer] of this.voice.peers) {
+      if (!peer.pc || (only && pk !== only)) continue;
       const fmtp = /a=fmtp:\\d+ ([^\\r\\n]*minptime[^\\r\\n]*)/.exec(peer.pc.remoteDescription ? peer.pc.remoteDescription.sdp : "");
       if (fmtp) out.remoteOpus = fmtp[1];
       for (const sender of peer.pc.getSenders()) if (sender.track && sender.track.kind === "audio") out.maxBitrate = sender.getParameters().encodings[0]?.maxBitrate ?? null;
@@ -58,7 +58,7 @@ export async function startRig(root, script = PAGE) {
   const { EphemeralRelay } = await import(resolve(root, "node_modules/wireweave/src/ephemeral-relay.js"));
   const relay = new EphemeralRelay({ WebSocketServer });
   await sleep(300);
-  const browser = spawn("chromium", ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--user-data-dir=" + join(work, "profile"), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", "--mute-audio", "--no-first-run", "about:blank"], { stdio: ["ignore", "ignore", "pipe"], env: { ...globalThis.process.env, TMPDIR: work } });
+  const browser = spawn("chromium", ["--no-sandbox", "--remote-debugging-port=0", "--user-data-dir=" + join(work, "profile"), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", "--mute-audio", "--no-first-run", "about:blank"], { stdio: ["ignore", "ignore", "pipe"], env: { ...globalThis.process.env, TMPDIR: work } });
   const endpoint = await new Promise((done, fail) => {
     const timer = setTimeout(() => fail(new Error("chromium did not start")), 30000);
     let text = "";

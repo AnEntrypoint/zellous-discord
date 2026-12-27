@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Event, Filter } from "nostr-tools";
-import { Bans } from "wireweave/bans";
+import { policy } from "wireweave";
+import { moderatorCheck, type PolicySource } from "../../src/voice/moderation.js";
 import { ModeratorNicks } from "../../src/live/moderator-nicks.js";
 import { friendlyGuestName, ZellousNames, type NamePool } from "../../src/live/names.js";
 
 const keys = { owner: generateSecretKey(), admin: generateSecretKey(), mod: generateSecretKey(), stranger: generateSecretKey(), member: generateSecretKey() };
 const pub = Object.fromEntries(Object.entries(keys).map(([name, key]) => [name, getPublicKey(key)])) as Record<keyof typeof keys, string>;
 const serverId = pub.owner + ":nicks";
-const client = new Bans({ relayPool: { subscribe: () => undefined, unsubscribe: () => undefined }, auth: {} } as never) as unknown as { policy: { ingest(server: string, event: unknown): boolean }; _mayModerate(server: string, author: string, target: string, action: string): boolean };
-client.policy.ingest(serverId, finalizeEvent({ kind: 30078, created_at: 1, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [pub.admin], mods: [pub.mod] }) }, keys.owner));
+const roles = new policy.PolicyStore({ relayPool: { subscribe: () => undefined, unsubscribe: () => undefined } });
+roles.ingest(serverId, finalizeEvent({ kind: 30078, created_at: 1, tags: [["d", "zellous-roles:" + serverId]], content: JSON.stringify({ admins: [pub.admin], mods: [pub.mod] }) }, keys.owner));
+const may = moderatorCheck(roles as unknown as PolicySource, serverId);
 
 function nickEvent(author: keyof typeof keys, target: string, nick: string, at: number): Event {
   return finalizeEvent({ kind: 30078, created_at: at, tags: [["d", "zellous-modnick:" + serverId + ":" + target], ["s", serverId]], content: JSON.stringify({ action: "modnick", pubkey: target, nick }) }, keys[author]);
@@ -22,7 +24,7 @@ function pool(events: Event[]): NamePool {
 
 function nicks(events: Event[]) {
   const source = pool(events);
-  return new ModeratorNicks({ serverId, subscribe: (id, f, e, o) => source.subscribe(id, f, e, o), unsubscribe: () => undefined, connected: () => 1, quorum: 1, mayModerate: (author, target, action) => client._mayModerate(serverId, author, target, action), staff: () => [pub.admin, pub.mod], rolesKnown: () => true });
+  return new ModeratorNicks({ serverId, subscribe: (id, f, e, o) => source.subscribe(id, f, e, o), unsubscribe: () => undefined, connected: () => 1, quorum: 1, mayModerate: may, staff: () => [pub.admin, pub.mod], rolesKnown: () => true });
 }
 
 test("a nickname set by a moderator is the name shown, even for someone with no profile", async () => {

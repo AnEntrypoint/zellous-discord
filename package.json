@@ -130,8 +130,7 @@
     "comforts:witness": "node scripts/comforts-witness.mjs",
     "z2d:probe": "npm run build && node scripts/z2d-probe.mjs",
     "side-chat:witness": "node scripts/side-chat-witness.mjs",
-    "carry:witness": "node scripts/carry-witness.mjs",
-    "av:witness": "node scripts/av-witness.mjs",
+    "mesh:witness": "npm run build && node scripts/mesh-voice-witness.mjs",
     "bridge-role:witness": "node scripts/bridge-role-witness.mjs",
     "bridge-role:plan": "node scripts/bridge-role-plan.mjs",
     "bridge-role:assign": "node scripts/bridge-role-assign.mjs",
@@ -154,7 +153,6 @@
     "voice:rail-witness": "node scripts/voice-rail-witness.mjs",
     "removal:witness": "node scripts/removal-witness.mjs",
     "restart:resume": "node scripts/restart-resume-check.mjs",
-    "hub:relay-check": "node scripts/hub-relay-check.mjs",
     "browser:probe": "node scripts/browser-life-probe.mjs",
     "browser:cause": "node scripts/lib/browser-cause.mjs",
     "browser:session": "node scripts/lib/browser-session.mjs"
@@ -165,7 +163,7 @@
     "nostr-tools": "2.26.1",
     "opusscript": "0.0.8",
     "werift": "0.28.0",
-    "wireweave": "github:AnEntrypoint/wireweave#a993f16538d065a7ec187e1a6c8006fec2f0d84b",
+    "wireweave": "github:AnEntrypoint/wireweave#31850af78636522b1ebe1c97cdda7250154315c2",
     "ws": "8.23.0",
     "xstate": "5.33.4",
     "zod": "4.6.7"

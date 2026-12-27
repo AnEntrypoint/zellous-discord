@@ -38,7 +38,7 @@ import type { BulkRemoval, ReactionClear, ThreadRemoval } from "../live/removals
 import { confirmedPublish, publishWithRetry } from "../live/publish-confirm.js";
 import { TextModeration, type TextModerationPorts } from "../live/text-moderation.js";
 import { ModeratorNicks } from "../live/moderator-nicks.js";
-import { staffOf, type PolicySource } from "../voice/moderation.js";
+import { moderatorCheck, staffOf, type PolicySource } from "../voice/moderation.js";
 import { DiscordAuthors } from "../live/discord-authors.js";
 import { DiscordAdmission } from "../live/discord-admission.js";
 import { ZellousRules } from "../live/room-rules.js";
@@ -152,7 +152,7 @@ export class NostrAdapter implements BridgeAdapter {
     this.ww.pool.addEventListener("rate-limited", () => this.metrics.increment("relay.publish.rate_limited"));
     this.ww.channels.load(this.serverId, () => {});
     void this.ww.servers.switchTo(this.serverId);
-    const wire = this.ww as unknown as { policy: PolicySource; bans: { _mayModerate(serverId: string, author: string, target: string, action: string): boolean }; roles: { store: Map<string, { admins?: string[]; mods?: string[] }>; subscribe(serverId: string): void; addEventListener(name: string, listener: () => void): void } };
+    const wire = this.ww as unknown as { policy: PolicySource; roles: { store: Map<string, { admins?: string[]; mods?: string[] }>; subscribe(serverId: string): void; addEventListener(name: string, listener: () => void): void } };
     wire.roles.subscribe(this.serverId);
     this.linkedBars = new LinkedBars({
       guildId: config.discordGuildId,
@@ -174,7 +174,7 @@ export class NostrAdapter implements BridgeAdapter {
       unsubscribe: (id) => this.moderationRelays.unsubscribe?.(id),
       quorum: Math.min(BRIDGE_RELAY_QUORUM, config.nostrRelays.length),
       connected: () => [...(this.moderationRelays.relays?.values() ?? [])].filter((relay) => (relay as { ws?: { readyState?: number } }).ws?.readyState === 1).length,
-      mayModerate: (author: string, target: string, action: string) => wire.bans._mayModerate(this.serverId, author, target, action),
+      mayModerate: moderatorCheck(wire.policy, this.serverId),
       staff: () => staffOf(wire.policy, this.serverId),
       rolesKnown: () => wire.roles.store.has(this.serverId),
       blocked: (pubkey: string, route: string, reason: string) => this.logger.info("zellous content withheld from discord", { author: pubkey.slice(0, 8), route, reason })

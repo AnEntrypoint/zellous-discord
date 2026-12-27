@@ -243,7 +243,7 @@ export class VoiceReflection {
     const bridge = this.zellousBridge.state();
     const verdict = classifyVoice({ pendingHumans, pendingForMs, joinGraceMs: this.joinGraceMs, poolState: readiness.voicePoolState, sessions: this.discordPool.boundIdentities().map((session) => ({ connection: session.connection, humanCount: session.humanUserIds.length })), bridgeConnected: bridge.connected, samples: this.activitySamples, now: Date.now() });
     const zellousHumans = [...this.discordHumans.values()].flatMap((humans) => [...humans]).filter((id) => !/^[0-9]{17,20}$/.test(id)).length;
-    const connectedPeers = (bridge.peers ?? []).filter((peer) => peer.connection === "connected").length;
+    const connectedPeers = (bridge.peers ?? []).filter((peer) => peer.connection === "connected" || peer.path === "forwarded").length;
     return { ...verdict, zellousHumans, zellousToDiscord: zellousPath(zellousHumans, connectedPeers, this.activitySamples, Date.now(), this.zellousBridge.moderationView().blockedSpeakers.length) };
   }
 
@@ -327,12 +327,12 @@ export class VoiceReflection {
     return this.zellousBridge.connectionHealth();
   }
 
-  zellousForwardingSamples() {
-    return this.zellousBridge.forwardingSamples();
+  zellousMeshSamples() {
+    return this.zellousBridge.meshSamples();
   }
 
-  zellousHub() {
-    return this.zellousBridge.hubView();
+  zellousRoom() {
+    return this.zellousBridge.roomView();
   }
 
   private refreshIdentityCount(): void {
@@ -413,7 +413,7 @@ export class VoiceReflection {
     if (refusals.length > 0) return { status: 409, body: { accepted: false, reason: refusals } };
     const acceptedAt = new Date().toISOString();
     const realHumanProven = discordSource === "real-human" && this.proof.discordToZellousAudible > 0 && humans;
-    const record = { ...this.effectiveProof(), marker, acceptedAt, windowMs: Number(request.windowMs ?? 0), toneHz, probeRatio: playedProbe, discordSource, realHuman: { proven: realHumanProven, note: realHumanProven ? "a Discord human was audible in the live proof window" : "UNPROVEN: no speaking Discord human; awaiting a speaking Discord human or the owner's ear" }, synthetic: discordSource === "synthetic-injector" ? { hz: this.config.voiceTestToneHz, frames: this.tone?.state().frames ?? 0, outputProbeRatio: injector.output.probeRatio } : null, evidenceSource: evidence.source, hubIsBridge: this.zellousBridge.state().hubIsBridge };
+    const record = { ...this.effectiveProof(), marker, acceptedAt, windowMs: Number(request.windowMs ?? 0), toneHz, probeRatio: playedProbe, discordSource, realHuman: { proven: realHumanProven, note: realHumanProven ? "a Discord human was audible in the live proof window" : "UNPROVEN: no speaking Discord human; awaiting a speaking Discord human or the owner's ear" }, synthetic: discordSource === "synthetic-injector" ? { hz: this.config.voiceTestToneHz, frames: this.tone?.state().frames ?? 0, outputProbeRatio: injector.output.probeRatio } : null, evidenceSource: evidence.source };
     const path = this.proofPath;
     writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
     chmodSync(path, 0o600);

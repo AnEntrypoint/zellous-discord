@@ -34,7 +34,7 @@ let bridge = null;
 let feeding = null;
 try {
   const serverId = getPublicKey(generateSecretKey()) + ":stable";
-  const config = { ...loadConfigFromEnvFile(), nostrRelays: [rig.relayUrl], bridgeStateDir: mkdtempSync(rig.work + "/state-"), voiceStableHub: true, voiceKeepalive: true, voiceDiag: false };
+  const config = { ...loadConfigFromEnvFile(), nostrRelays: [rig.relayUrl], bridgeStateDir: mkdtempSync(rig.work + "/state-"), voiceKeepalive: true, voiceDiag: false };
   const log = [];
   const quiet = { info: (message, meta) => log.push({ message, meta }), warn: (message, meta) => log.push({ message, meta }), error: (message) => console.log("STABLE_BRIDGE_ERROR " + message), child: () => quiet };
   let toBridgeBytes = 0;
@@ -74,7 +74,7 @@ try {
   console.log("STABLE_CONNECTION " + JSON.stringify(log.find((line) => line.message === "zellous voice connection").meta));
   console.log("STABLE_RESULT " + JSON.stringify(result));
   judgeStable(result);
-  console.log("STABLE_WITNESS_PASS isolated relay, labelled headless client; nothing reached the live room");
+  console.log("STABLE_WITNESS_PASS isolated relay, labelled headful client; nothing reached the live room");
 } catch (error) {
   console.error("STABLE_WITNESS_FAIL " + (error instanceof Error ? error.message : String(error)));
   process.exitCode = 1;

@@ -1,12 +1,12 @@
 import type { ModerationView } from "./moderation-gate.js";
 
-export function moderationLimits(bridgeIsHub: boolean, view: Pick<ModerationView, "aimedAtGuests"> | null): Record<string, unknown> {
+export function moderationLimits(view: Pick<ModerationView, "aimedAtGuests"> | null): Record<string, unknown> {
   return {
     v: 1,
     signers: "the owner against anyone else, an admin against members and moderators, a moderator against members for everything but bans",
     zellousUsers: {
       serverMute: "not-forwarded-to-discord",
-      serverDeafen: bridgeIsHub ? "no-audio-from-the-bridge" : "not-enforced-while-another-peer-is-hub",
+      serverDeafen: "no-audio-from-the-bridge",
       disconnect: "not-forwarded-until-they-rejoin",
       move: "not-forwarded-until-they-rejoin"
     },

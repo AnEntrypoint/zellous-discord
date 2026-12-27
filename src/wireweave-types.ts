@@ -69,20 +69,43 @@ export interface WirePeerEntry {
   connection?: WirePeerConnection;
 }
 
+export interface WirePath {
+  peerPubkey: string;
+  path: "direct" | "forwarded" | "turn" | "none";
+  via: string | null;
+  why: string;
+}
+
+export interface WireForwardStatus {
+  capable: boolean;
+  sending: string[];
+  hearing: string[];
+  sent: number;
+  received: number;
+  refused: number;
+}
+
+export interface WireMesh {
+  multicast(listeners: string[], kind: number, payload: Uint8Array): unknown;
+}
+
 export interface WireVoice extends WireEventTarget<WireVoiceDetail> {
   peers?: Map<string, WirePeerEntry>;
-  sfu?: { hub?: string | null; hubAt?: number | null; myClass?: unknown; seen?: Map<string, { claim?: string | null; at: number; quality?: { bitrateKbps?: number; stereo?: boolean; source?: string } | null }> };
+  seen?: Map<string, { at: number }>;
+  links?: { mesh?: WireMesh | null };
+  forward?: { status(): WireForwardStatus };
+  peerPath?(peerPubkey: string): WirePath;
+  peerPaths?(): WirePath[];
+  noPath?(): Array<{ pubkey: string; why: string }>;
   setAudioSettings?(patch: Record<string, unknown>): unknown;
-  setCarry?(on: boolean): boolean;
   setCarryCodec?(codec: unknown): void;
-  _mungeDtx?: (sdp: string) => string;
   roles?: unknown;
   _qualityPending?: unknown;
   _onQualityEvent?(event: unknown): void;
   _roomPolicy?: { bitrateKbps: number; stereo: boolean; fec: boolean } | null;
   relayed?: Map<string, unknown>;
   localStream?: { getAudioTracks?(): WireAudioTrack[] };
-  _publishPresence?(mode: string): Promise<unknown>;
+  _publishPresence?(action: string): Promise<unknown>;
   setPttMode(enabled: boolean): void;
   connect(channel: string, options: Record<string, unknown>): Promise<unknown>;
   disconnect(): Promise<unknown>;
@@ -94,7 +117,6 @@ export interface WireVoiceOptions {
   displayName: string;
   onAudioTrack: (info: { peerPubkey: string; track: WireAudioTrack }) => void;
   onVideoTrack: null;
-  stableRelay: boolean;
   bridge: boolean;
 }
 

@@ -16,11 +16,9 @@ interface GatedSender {
 
 interface GatedPeer {
   pc?: { getTransceivers?(): unknown[] } | null;
-  relays?: Map<string, { tx: unknown }>;
 }
 
 export interface ModeratedVoice {
-  sfu?: { hub?: string | null };
   peers?: Map<string, GatedPeer>;
   relayed?: Map<string, unknown>;
   _closePeer?(pubkey: string): unknown;
@@ -56,7 +54,7 @@ export class ModerationGate {
   readonly rules: VoiceModeration;
   private readonly targets = new Set<string>();
   private readonly pending = new Map<string, number>();
-  private readonly rulesBySender = new WeakMap<object, { target: string; source: string; carries: boolean }>();
+  private readonly targetBySender = new WeakMap<object, { target: string }>();
   private readonly seen = new Map<string, string>();
   private guests: GuestAlias[] = [];
   private subscribed = "";
@@ -169,26 +167,32 @@ export class ModerationGate {
 
   gateSenders(voice: ModeratedVoice): void {
     for (const [target, peer] of voice.peers ?? []) {
-      const carries = voice.sfu?.hub === target && target !== this.options.self;
       for (const item of peer.pc?.getTransceivers?.() ?? []) {
         const transceiver = item as { kind?: string; sender?: GatedSender };
         const sender = transceiver.sender;
         if (!sender || transceiver.kind !== "audio") continue;
-        let source = this.options.self;
-        for (const [feed, relay] of peer.relays ?? []) if (relay.tx === item) source = feed;
-        const rule = this.rulesBySender.get(sender);
-        if (rule) { rule.target = target; rule.source = source; rule.carries = carries; continue; }
-        const created = { target, source, carries };
-        this.rulesBySender.set(sender, created);
+        const gated = this.targetBySender.get(sender);
+        if (gated) { gated.target = target; continue; }
+        const created = { target };
+        this.targetBySender.set(sender, created);
         const send = sender.sendRtp.bind(sender);
         sender.sendRtp = (packet: unknown) => {
-          const silent = (!created.carries && this.listenerBlock(created.target) !== null) || (created.source === this.options.self ? this.selfMuted() : this.speakerBlock(created.source) !== null);
-          if (!silent) return send(packet);
+          if (this.mayReceive(created.target)) return send(packet);
           this.suppressedToZellous += 1;
           return Promise.resolve();
         };
       }
     }
+  }
+
+  private mayReceive(pubkey: string): boolean {
+    return !this.selfMuted() && this.listenerBlock(pubkey) === null;
+  }
+
+  audience(pubkeys: string[]): string[] {
+    const allowed = pubkeys.filter((pubkey) => this.mayReceive(pubkey));
+    this.suppressedToZellous += pubkeys.length - allowed.length;
+    return allowed;
   }
 
   tick(voice: ModeratedVoice): void {
