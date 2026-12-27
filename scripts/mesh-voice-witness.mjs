@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 export function judgeMesh(r) {
   assert.ok(r.direct.path === "direct" && r.direct.toPeer >= 100 && r.direct.toBridge >= 100, "direct voice did not cross both ways");
+  assert.ok(r.restart.samePeer && r.restart.renegotiated && r.restart.toPeer >= 100 && r.restart.toBridge >= 100, "an ICE restart asked by a peer replaced the connection instead of renegotiating it");
   assert.ok(r.video.connected && r.video.toBridge >= 100, "a peer camera disturbed the bridge");
   assert.ok(r.deafened.toPeer === 0 && r.deafened.toBridge >= 100, "a server-deafened listener still got audio from the bridge");
   assert.ok(r.forwarded.path === "forwarded" && r.forwarded.via === r.forwarded.carrier && r.forwarded.back === "forwarded", "the blocked pair did not go through the third participant");
@@ -14,9 +15,9 @@ export function judgeMesh(r) {
 }
 
 if (process.argv.includes("--self-test")) {
-  const good = { direct: { path: "direct", toPeer: 200, toBridge: 200, repeated: 0 }, video: { connected: true, toBridge: 200 }, deafened: { toPeer: 0, toBridge: 200 }, forwarded: { path: "forwarded", via: "c", carrier: "c", back: "forwarded", toPeer: 200, toBridge: 200, framesSent: 1, framesReceived: 1, repeated: 0 }, forwardedDeaf: { toPeer: 0, toBridge: 200 }, forwardedVideo: { refused: 1, toBridge: 200 }, alone: { path: "none", channel: "fwd" }, crashes: [] };
+  const good = { direct: { path: "direct", toPeer: 200, toBridge: 200, repeated: 0 }, restart: { samePeer: true, renegotiated: true, toPeer: 200, toBridge: 200 }, video: { connected: true, toBridge: 200 }, deafened: { toPeer: 0, toBridge: 200 }, forwarded: { path: "forwarded", via: "c", carrier: "c", back: "forwarded", toPeer: 200, toBridge: 200, framesSent: 1, framesReceived: 1, repeated: 0 }, forwardedDeaf: { toPeer: 0, toBridge: 200 }, forwardedVideo: { refused: 1, toBridge: 200 }, alone: { path: "none", channel: "fwd" }, crashes: [] };
   judgeMesh(good);
-  const bad = [{ direct: { path: "direct", toPeer: 0, toBridge: 200, repeated: 0 } }, { deafened: { toPeer: 3, toBridge: 200 } }, { forwarded: { ...good.forwarded, path: "turn" } }, { forwarded: { ...good.forwarded, toBridge: 0 } }, { forwarded: { ...good.forwarded, repeated: 4 } }, { forwardedDeaf: { toPeer: 9, toBridge: 200 } }, { crashes: ["x"] }];
+  const bad = [{ restart: { ...good.restart, samePeer: false } }, { direct: { path: "direct", toPeer: 0, toBridge: 200, repeated: 0 } }, { deafened: { toPeer: 3, toBridge: 200 } }, { forwarded: { ...good.forwarded, path: "turn" } }, { forwarded: { ...good.forwarded, toBridge: 0 } }, { forwarded: { ...good.forwarded, repeated: 4 } }, { forwardedDeaf: { toPeer: 9, toBridge: 200 } }, { crashes: ["x"] }];
   for (const item of bad) assert.throws(() => judgeMesh({ ...good, ...item }), JSON.stringify(item));
   console.log("MESH_VOICE_WITNESS_SELF_TEST_PASS cases=" + String(bad.length + 1));
   process.exit(0);
@@ -178,6 +179,12 @@ try {
   await until("a direct connection", () => pathTo()?.connection === "connected" && pathTo()?.path === "direct");
   await sleep(3000);
   note("direct", { path: pathTo().path, ...(await rig.measure()) });
+  const peerPc = () => rig.peer.voice.peers.get(rig.bridgeKey)?.pc;
+  const before = { pc: peerPc(), ufrag: /a=ice-ufrag:(\S+)/.exec(peerPc().remoteDescription.sdp)[1] };
+  rig.peer.voice.networkChanged();
+  rig.peer.voice.networkChanged();
+  await sleep(8000);
+  note("restart", { samePeer: peerPc() === before.pc, renegotiated: /a=ice-ufrag:(\S+)/.exec(peerPc()?.remoteDescription?.sdp ?? "")?.[1] !== before.ufrag, ...(await rig.measure()) });
   rig.peer.voice.cameraStream = new MediaStream([new MediaStreamTrack({ kind: "video" })]);
   rig.peer.voice._sendVideoState(rig.bridgeKey);
   await sleep(3000);

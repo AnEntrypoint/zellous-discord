@@ -192,7 +192,7 @@ export interface ProfileRecord {
 }
 
 export interface VoiceSignal {
-  signalType: "offer" | "answer" | "ice" | "relay";
+  signalType: "offer" | "answer" | "ice" | "restart" | "bye";
   sdp: string | null;
   iceCandidate: JsonValue | null;
   fromPubkey: string;

@@ -156,12 +156,12 @@ Silence has three layers. Read /health (`npm run health` or curl) and answer the
    - voiceSessions[].connection is not ready, or zdb_voice_discord_connection_lost_total rises while reconnects does not: the Discord voice connection is down; look at the voice component log lines "voice connection lost" and "voice reconnect failed" and at voiceIdentityCount.
 2. Is audio crossing, and in which direction?
    - voiceDiscordToZellousFrames and voiceZellousToDiscordFrames (or the zdb_voice_frames_* counters) rising means frames are written; flat means the source side is not delivering.
-   - voiceDiscordToZellousAudible and voiceZellousToDiscordAudible (zdb_voice_audible_frames_*) rising means decoded energy is real. Frames rising with audible flat means the sender is silent (muted microphone, a hub forwarding silence, an RMS under 200); voiceReadinessReason then reads VOICE_AUDIO_SILENT_DISCORD_TO_ZELLOUS or VOICE_AUDIO_SILENT_ZELLOUS_TO_DISCORD and names the direction.
+   - voiceDiscordToZellousAudible and voiceZellousToDiscordAudible (zdb_voice_audible_frames_*) rising means decoded energy is real. Frames rising with audible flat means the sender is silent (muted microphone, a forwarder sending silence, an RMS under 200); voiceReadinessReason then reads VOICE_AUDIO_SILENT_DISCORD_TO_ZELLOUS or VOICE_AUDIO_SILENT_ZELLOUS_TO_DISCORD and names the direction.
    - voiceAudio.discordToZellous and voiceAudio.zellousToDiscord show packetsIn, framesOut, sources, audiblePacketsIn, peakRmsOut and perSource energy for each speaker; voiceAudio.playerStatus and voiceAudio.discordPlayed show whether the Discord audio player is playing and what it consumed (peakRms, dominantHz, probeRatio at VOICE_PROBE_HZ). A source that has sent nothing for 15 seconds and has no queued audio is removed from the mixer and from perSource (sweptSources counts them, so sources and the perSource list shrink when a peer leaves). recentRms is the level of the recent audible frames and reads 0 once the last audible frame is more than a second old; judge silence by lastAudibleAgoMs (null means never audible). A player stuck idle with frames counted is a Discord-side playback problem; check zdb_voice_decode_errors_total.
 3. Is the Zellous side connected?
    - zellousVoiceBridge.channel is null: the bridge peer is in no voice room (it parks in the first mapped voice room when idle); `npm run voice:rail-witness` fails in that state. While people are in a bridged Discord channel the client lists them as "via Discord" and hides the bridge's own entry; the witness then requires those rows under a voice channel (found by window B at 15:51Z on 2026-12-04, the first run with a person in voice).
-   - zellousVoiceBridge.hub and hubIsBridge: the bridge should be the hub (stableRelay). A different hub that sends nothing starves the bridge: media.received flat while Zellous humans speak, or media.sequenceGaps rising.
-   - zellousVoiceBridge.peers[].connection should read connected; media.sent should rise while the Discord side speaks (media.keepalive rises on silence by design).
+   - zellousVoiceBridge.peers[].path reads direct, forwarded or turn. A peer with path none and no media.received growth has no route: read voiceConnections.noPath.
+   - zellousVoiceBridge.peers[].connection should read connected for direct peers (a forwarded peer stays connecting); media.sent should rise while the Discord side speaks (media.keepalive rises on silence by design).
 
 Isolating a layer without a second human:
 
@@ -546,46 +546,43 @@ Case 2026-12-01 13:04Z to 13:25Z: the owner said they were in Discord voice and 
 
 Hardening added for the cases that could hide a member: the service reconciles the guests roster against the gateway voice state cache every 15 s (joins a human the feed missed, fixes drifted mute and deaf flags, removes a missed leave; each correction is counted as zdb_guests_reconcile_joined, _left and _changed and logged as a warning, so a non-zero count means the update feed lost an event); a voice state whose member is not cached is fetched by REST before the guest is shown, so a bot is never shown as a guest and a name is not lost (zdb_voice_member_fetches); guests also work for stage channels that are bridged. Visibility: /health voiceStates lists every voice-capable channel with id, name, type, mapped, humans, bots, unknown members and each member (id, bot, mute, deaf, memberKnown), the number of voice state updates seen, the time of the last one and the reconcile corrections; /metrics has zdb_voice_humans_seen, zdb_voice_bots_seen, zdb_voice_unknown_members_seen, zdb_voice_state_cache_size, zdb_voice_state_updates, zdb_voice_state_update_age_seconds and per channel zdb_voice_humans_seen_channel_<id> and zdb_voice_bots_seen_channel_<id>. To check by hand: read /health voiceStates, then compare with an independent gateway session (guilds and voice states intents) or ask the user for the channel name.
 
-## 15a. The bridge as Zellous room hub: limits (added 2026-12-02)
+## 15a. The bridge in a Zellous voice room (mesh, since 2026-12-27)
 
-The bridge is normally the hub of a bridged voice room. Unlike a browser hub it forwards what it receives without re-encoding. /health `limits` states what that means, and /metrics zdb_voice_hub_* counts it.
+A Zellous voice room has no hub. Every pair tries to hold a direct connection, and the bridge is one end like any other: it sends its Discord mix straight to each person and hears each person straight from them. A pair that cannot connect directly goes through a third participant that reaches both (sealed end to end), and only when nobody can does wireweave fall back to TURN. The bridge configures no TURN server and logs a warning if a path is ever TURN.
 
-| What | Through the bridge hub |
+| What | With the bridge in the room |
 |---|---|
-| Zellous audio between people | forwarded unchanged, up to the Opus maximum of 510 kbps; the hub advertises 510 so clients do not show a lower ceiling |
-| Room quality policy from the owner or an admin | applied at the source: the bridge's offers carry maxaveragebitrate and a b=AS line, so each sender stays under it |
-| Packet length, DTX and constant bitrate chosen by a listener | not applied: packets are forwarded as sent, 20 ms towards the bridge |
-| Camera and screen share between people | forwarded unchanged, VP8 only; the sender's size, frame rate and bitrate cap are what viewers receive; there is no hub video cap |
-| Another codec chosen by a sender | not possible; the client says so |
-| Low data video asked by a viewer | passed to the sender only while every viewer of that sender asks |
-| Full video asked by a viewer | passed to the sender when any viewer of that sender asks, so the sender keeps its resolution |
-| Someone joining while a camera is on | the bridge asks the sender for a keyframe |
-| Shared screen sound | the sender mixes it into their voice, so people in Zellous and in Discord hear it; muting the microphone mutes it too (live pin 5deffce) |
-| A peer that sends nothing or never connects while its presence stays fresh | the bridge rebuilds that one connection (silent after 9 s, never connected after 15 s, backing off to once a minute); a muted peer keeps sending and is left alone; zdb_voice_dead_peer_rebuilds_total counts them and npm run z2d:probe proves rejoins on a throwaway server |
-| Nobody in a bridged room | /health says hub idle and states what the bridge does as hub |
-| Discord | audio only: no camera, no screen picture. Sent at the guild's maximum bitrate, stereo, 20 ms |
-| Another browser is the hub | that hub decides; the bridge asks it for small video because it shows none |
+| Audio between two Zellous people | theirs alone; the bridge does not relay it unless it is the chosen forwarder, and then it cannot read it |
+| Audio from a person the bridge cannot reach directly | arrives forwarded as the same Opus, without re-encoding (src/voice/forward-codec.ts is given to wireweave through setCarryCodec, since Node has no WebCodecs) |
+| Audio to that person | forwarded the same way, to the listed audience only |
+| Camera and screen share | not carried: Discord gets audio only and the bridge neither shows nor re-sends pictures. Video a direct peer offers is received and dropped, and the bridge asks for low data video. Video carried over the mesh to the bridge is refused |
+| Room quality policy from the owner or an admin | applied by each client and to the bridge's own Discord-to-Zellous encoder |
+| Discord | audio only, at the guild's maximum bitrate, stereo, 20 ms |
 
-/health is local to the bridge host (HEALTH_HOST), so a browser cannot read it; the client learns the audio ceiling from the hub quality in voice presence.
+Where to look: /health zellousVoiceBridge.peers[] (connection, path, via), zellousVoiceBridge.forwarding, voiceConnections.paths and noPath, /metrics zdb_voice_paths_direct, _forwarded and _turn and zdb_voice_forward_frames_*, and the log lines "zellous voice path".
 
-The voice library offers an edited description on every negotiation and the media library accepts only its own offer locally, so the bridge applies its own and sends the edited one. Before 2026-12-02 every renegotiation failed and two Zellous people in a bridged room did not receive each other.
+The voice library offers an edited description on every negotiation and the media library accepts only its own offer locally, so the bridge applies its own and sends the edited one.
 
-Browsers cannot read /health, so the same limits are published per voice room as an owner-signed event (docs/PROTOCOL.md, "Bridge voice limits published to the room"); /health roomLimits counts publishes and failures, and npm run dogfood reads the event back from the relays.
+werift hands data channel messages over as pooled Buffers and takes only Buffers to send, so src/voice/forward-codec.ts byteChannel wraps every data channel: the mesh gets a plain copy and werift gets a Buffer.
 
-Witness: npm run av:witness, also part of window A (isolated local relay, two to three headless Chromium browsers with a fake camera and microphone; needs chromium; runs with --no-sandbox and loads only its own local page). It never touches the live room.
+There is no silent-peer rebuild any more. It counted media packets only, so in a mesh it closed a healthy participant that was only listening; wireweave's own link pings and routing handle a dead link.
+
+Browsers cannot read /health, so the limits are published per voice room as an owner-signed event (docs/PROTOCOL.md, "Bridge voice limits published to the room"); /health roomLimits counts publishes and failures, and npm run dogfood reads the event back from the relays.
+
+Witness: npm run mesh:witness (no Discord credentials, no public relay, no browser): the built bridge and plain wireweave participants on wireweave's EphemeralRelay, real Opus both ways, direct and forwarded through a third participant, a server deafen on both paths, a peer camera, carried video and the forwarder leaving. It is part of window A.
 
 ## 15b. Voice moderation (added 2026-12-03)
 
 The Zellous app enforces moderation in each client. The bridge now enforces it too, so an app that ignores it is not heard on Discord.
 
-Who may moderate is decided by the pinned client's own rule (wireweave bans._mayModerate with the signed zellous-roles event). Since pin dfc2074: the server owner against anyone else; an admin against anyone who is not an admin or the owner; a moderator against ordinary members, for server mute, deafen, move, disconnect and timeout but not ban or unban. The client's server kick (zellous-srvkick, which also sends a disconnect) is honoured only through that disconnect, since a kicked member may join again; moderator-set nicknames are applied to names shown in Discord (below).
+Who may moderate is decided by the pinned client's own rule (wireweave's policy.decide with the signed zellous-roles event, the permission bit from policy.MODERATION and the target to outrank; never against the owner). Since pin dfc2074: the server owner against anyone else; an admin against anyone who is not an admin or the owner; a moderator against ordinary members, for server mute, deafen, move, disconnect and timeout but not ban or unban. The client's server kick (zellous-srvkick, which also sends a disconnect) is honoured only through that disconnect, since a kicked member may join again; moderator-set nicknames are applied to names shown in Discord (below).
 
 **Moderator nicknames (added 2026-12-03).** A nickname set by the owner, an admin or a moderator (zellous-modnick, by the client's rule) is the author name in Discord, also for someone with no profile. The later of it and the person's own server nickname wins; clearing it returns the profile name. The bridge watches these live on its dedicated moderation connections (src/live/moderator-nicks.ts); the person's own nickname change can still take up to ten minutes to be noticed. Messages already in Discord keep the name they were sent with. Witness: npm run moderator-nick:witness (local relay).
 
 | Aimed at a Zellous user | What the bridge does |
 | --- | --- |
-| server mute | their audio is not sent to Discord and the bridge hub does not relay it |
-| server deafen | the bridge sends them no audio, own mix or relayed |
+| server mute | their audio is not sent to Discord  |
+| server deafen | the bridge sends them no audio, direct or forwarded |
 | disconnect, or move to another room | both of the above until they leave or join again |
 | ban, timeout | both of the above until lifted or expired |
 
@@ -593,9 +590,9 @@ Aimed at the bridge itself: server mute stops Discord audio entering the room, s
 
 Discord users cannot be moderated from Zellous. Actions aimed at a guest id or at a guest's bridged chat identity change nothing, are listed under discordGuests.aimedAt in the room limits, and the bridge never calls Discord's mute, deafen, move or disconnect API.
 
-Limits: when another peer is the room hub, a deafened Zellous user hears the bridge through that peer and the bridge cannot cut it. A newly seen speaker is held until the relays answer the moderation query, at most 1.5 s. If no relay delivers a moderation event the bridge cannot know about it.
+Limits: the bridge can only cut what it sends itself; audio two Zellous people exchange is theirs, and each client enforces moderation there. A newly seen speaker is held until the relays answer the moderation query, at most 1.5 s. If no relay delivers a moderation event the bridge cannot know about it.
 
-Where to look: /health voiceModeration, /health voiceActivity.zellousToDiscord=ZELLOUS_SPEAKER_MODERATED, /metrics zdb_voice_moderation_*, the moderation section of the room limits event (d zellous-voice-bridge-limits:roomId), and the log line "zellous voice moderation". Witness: npm run moderation:witness (throwaway server on a local relay, two headless browsers with fake microphones; nothing touches the live room or Discord).
+Where to look: /health voiceModeration, /health voiceActivity.zellousToDiscord=ZELLOUS_SPEAKER_MODERATED, /metrics zdb_voice_moderation_*, the moderation section of the room limits event (d zellous-voice-bridge-limits:roomId), and the log line "zellous voice moderation". Witness: npm run moderation:witness (throwaway server on a local relay, two headful browsers with fake microphones; nothing touches the live room or Discord).
 
 Text (added 2026-12-03): a banned or timed-out Zellous user's messages, edits, reactions, forum posts, forum replies and typing do not reach Discord. Their deletions and removed reactions still do, because those take content away. Copies already in Discord from before the ban stay there. The signer rule is the same (so a moderator's timeout counts and a moderator's ban does not).
 
@@ -792,13 +789,13 @@ Since pin 00f13e1 the library itself holds candidates by negotiation, matches an
 
 Reading a failing participant: one "zellous voice connection" log line per attempt and outcome. received and sent count candidate kinds (never addresses); srflx 0 means the peer got no public address (UDP blocked towards STUN); srflxPorts 2 or more on received means their NAT gives a different public port per destination; pairs counts ICE check pair states; reason names what ended the attempt.
 
-This host: the bridge runs in a container behind NAT that keeps the same public port towards every destination (measured 2026-12-08 with four STUN servers). Participant da7243d7 showed three public ports for one interface (a different port per destination) and all ICE check pairs failed on 2026-12-08: a real reachability failure. A published UDP range on the host would be expected to let it connect directly; that has not been tried. Without it the pair needs the carried path below. Brozo's key (3918e92b) showed the same shape at 14:13Z on pin 00f13e1: three public ports, all six pairs failed.
+This host: the bridge runs in a container behind NAT that keeps the same public port towards every destination (measured 2026-12-08 with four STUN servers). Participant da7243d7 showed three public ports for one interface (a different port per destination) and all ICE check pairs failed on 2026-12-08: a real reachability failure. A published UDP range on the host would be expected to let it connect directly; that has not been tried. Without it the pair needs a forwarder (below). Brozo's key (3918e92b) showed the same shape at 14:13Z on pin 00f13e1: three public ports, all six pairs failed.
 
 Port prediction (in the library since pin 0df917d, src/port-predict.js): a peer whose NAT gives a new public port per destination shows several ports in its own candidates. When they rise in steps of at most 32 the library also tries the next ones, through ICE checks, which stop at the first pair that answers. Ports with no such pattern are not guessed at. The voice connection log line says portPattern (one, sequential, random) and predicted (candidates added ahead); /health voiceConnections counts sequentialPorts and randomPorts. It sees candidates added one by one, not those that arrive inside an offer or answer. Not proven here against a real NAT of this kind.
 
-IPv6 (2026-12-13): the bridge gathers IPv6 candidates whenever the host has a global IPv6 address, with no setting: every peer connection is built with iceUseIpv4 and iceUseIpv6 both true (src/voice/zellous.ts), so a library default can never turn it off. A host with IPv6 offers host candidates for each global address (link-local and unique-local ones are not counted), pairs them with a peer's IPv6 candidates and uses them before relayed paths; a pair that has no common family still falls to the carried end (section 23). Discord voice is IPv4 and is unaffected. /health hostNetwork shows {ipv4, ipv6} as the host reports them (src/voice/host-network.ts). This container has no global IPv6 address (loopback only), so ipv6 reads false here and the path is covered by test/unit/host-network.test.ts and the option test, not by a live pair.
+IPv6 (2026-12-13): the bridge gathers IPv6 candidates whenever the host has a global IPv6 address, with no setting: every peer connection is built with iceUseIpv4 and iceUseIpv6 both true (src/voice/zellous.ts), so a library default can never turn it off. A host with IPv6 offers host candidates for each global address (link-local and unique-local ones are not counted), pairs them with a peer's IPv6 candidates and uses them before relayed paths; a pair that has no common family is forwarded (section 15a). Discord voice is IPv4 and is unaffected. /health hostNetwork shows {ipv4, ipv6} as the host reports them (src/voice/host-network.ts). This container has no global IPv6 address (loopback only), so ipv6 reads false here and the path is covered by test/unit/host-network.test.ts and the option test, not by a live pair.
 
-Carried end (since 2026-12-10, on by default, VOICE_CARRY=false turns it off): a person with no path to the bridge asks one connected participant who carries, and audio crosses through them on data channel 9, sealed end to end (zellous docs/notes/voice.md, "Carrying voice"). The bridge is a full end both ways, forwards the carried voice to the room like any other, and carries for other pairs itself. It passes the library its Opus through setCarryCodec, so the frames are not re-encoded and the sealing has one copy (src/voice/carry-codec.ts). The library asks for a carrier 15 s after first trying a direct path. /health voiceConnections.noPath lists who has no route and why, and the link outcomes are logged hourly. It needs a third participant whose page also carries; with only the bridge and one person there is nobody to carry. /health voiceConnections.carry and /metrics voice.carry_frames_* show it. npm run carry:witness proves it on an isolated relay (--off shows nothing crosses without it).
+Forwarded pairs: a person with no direct path to the bridge is reached through a participant that reaches both (section 15a). /health voiceConnections.noPath lists who has no route and why, and link outcomes are logged hourly. With only the bridge and one person there is nobody to forward.
 
 The UDP range is an optional setting, not a requirement; nothing in the default behaviour depends on it. To use it, in this order: (1) cloud security list: stateful ingress, source 0.0.0.0/0, UDP, destination ports 50000-50049; (2) publish the same ports 1:1 on the container that holds this workspace (deploy/udp-range.compose.yaml, with the service renamed to that container's service) and recreate it, which restarts everything inside it; (3) set VOICE_UDP_PORT_RANGE=50000-50049 in .env and restart the bridge. npm run serve:check prints SERVE_UDP_INBOUND: published means a public STUN server's reply from an address the socket never wrote to arrived; not-seen means none did; unknown means no server that offers this test answered. It reports and never fails the check, because only published is proof.
 

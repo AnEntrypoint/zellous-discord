@@ -5,6 +5,7 @@ import ts from "typescript";
 export const PACKAGE = "wireweave";
 export const BARREL = "src/index.js";
 export const OPAQUE_ALLOWED = new Set(["src/lane-worker.js:moduleUrl"]);
+export const COMPUTED_IMPORTS = new Map([["src/direct.js:name", "src/port-map.js"]]);
 
 export function packageFiles(root) {
   const files = new Map();
@@ -124,7 +125,10 @@ export function importGraph(files, uses) {
     graph.add(file);
     if (!/\.m?js$/.test(file)) continue;
     const parsed = importsOf(file, source);
-    for (const item of parsed.opaque) opaque.add(item);
+    for (const item of parsed.opaque) {
+      if (COMPUTED_IMPORTS.has(item)) queue.push(COMPUTED_IMPORTS.get(item));
+      else opaque.add(item);
+    }
     for (const use of parsed.found) if (use.specifier?.startsWith(".")) queue.push(posix.join(posix.dirname(file), use.specifier));
   }
   const unknown = [...opaque].filter((item) => !OPAQUE_ALLOWED.has(item));

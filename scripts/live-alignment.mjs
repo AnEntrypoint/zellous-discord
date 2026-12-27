@@ -6,8 +6,8 @@ import { extractPin, fetchText, PAGES_INDEX, runStartPin } from "./lib/live-pin.
 import { describeMove, judgeMove } from "./pin-drift.mjs";
 
 const nl = String.fromCharCode(10);
-const livePin = "a993f16538d065a7ec187e1a6c8006fec2f0d84b";
-const previousLivePin = "e933ad89054a0d41ad14f1d6adbaf90ca7847f8a";
+const livePin = "b3f821e0c819ae2810ca076521680c0745fdbd21";
+const previousLivePin = "a993f16538d065a7ec187e1a6c8006fec2f0d84b";
 const devPin = "4508d66ff4cd3fde31959cc8b998810f367be321";
 const liveRelays = ["wss://relay.primal.net", "wss://relay.snort.social", "wss://relay.nostr.net", "wss://nostr.sathoarder.com", "wss://purplerelay.com", "wss://x.kojira.io"];
 const SETTLE_MS = 90000;
@@ -15,7 +15,7 @@ const pagesBridge = "https://anentrypoint.github.io/zellous/js/wireweave-bridge.
 const changedFiles = ["src/hub-liveness.js","src/lane-analyser.js","src/lane-host.js","src/lane-worker.js","src/modules/voice-thread.js","src/servers.js","src/unread.js","src/vad/clip-filter.js","src/vad/detector.js","src/vad/index.js","src/vad/rnnoise-loader.js","src/vad/stream-tap.js","src/voice-thread-audio.js","src/voice.js"];
 const allowedDevPinFiles = new Set(["AGENTS.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", "docs/LIVE_PIN_DIFF.md", "docs/SPEC_ALIGNMENT.md", "src/config.ts", "scripts/live-alignment.mjs", "scripts/spec-alignment.mjs", "test/unit/live-alignment.test.ts"]);
 const allowedPreviousPinFiles = new Set(["AGENTS.md", "README.md", "docs/PROTOCOL.md", "docs/RESEARCH.md", "docs/LIVE_PIN_DIFF.md", "docs/RELEASE_NOTES.md", "docs/SPEC_ALIGNMENT.md", "docs/PENDING_VALIDATION.md", "scripts/live-alignment.mjs", "scripts/spec-alignment.mjs", "docs/CLIENT_PATCH.md", "docs/DONE_CHECK.md"]);
-const requiredVoiceFields = ["relay", "streamId", "src", "muteMs", "unmuteMs", "fragment", "clipSpliced", "relayed", "remoteKeys", "hb", "relays", "hub", "uplinkClass", "presenceLiveMs", "hubLiveness", "linkAlive", "hbAt", "netAt", "jitter", "suspect", "seen", "routeTimer", "routeFor", "myClass", "calmAt", "claim", "cls", "relayMap", "relayTxs"];
+const requiredVoiceFields = ["relay", "streamId", "src", "muteMs", "unmuteMs", "fragment", "clipSpliced", "relayed", "remoteKeys", "hb", "path", "via", "presenceLiveMs", "linkAlive", "hbAt", "netAt", "jitter", "suspect", "seen"];
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -135,7 +135,7 @@ function assertProtocolReconciled(changed, files) {
   const contract = files.get("src/contract.ts");
   const protocol = files.get("docs/PROTOCOL.md");
   const types = files.get("src/types.ts");
-  assert(types.indexOf(" | " + String.fromCharCode(34) + "relay" + String.fromCharCode(34)) >= 0, "VoiceSignal missing relay signal type");
+  assert(types.indexOf(" | " + String.fromCharCode(34) + "restart" + String.fromCharCode(34)) >= 0, "VoiceSignal missing restart signal type");
   for (const field of requiredVoiceFields) {
     assert(contract.indexOf(field) >= 0, "contract missing voice field " + field);
     assert(protocol.indexOf(field) >= 0, "protocol missing voice field " + field);
@@ -200,7 +200,7 @@ async function selfTest() {
     ["docs/LIVE_PIN_DIFF.md", "src/chat.js reconciled"],
     ["src/contract.ts", requiredVoiceFields.join(",")],
     ["docs/PROTOCOL.md", requiredVoiceFields.join(",")],
-    ["src/types.ts", " | " + String.fromCharCode(34) + "relay" + String.fromCharCode(34)]
+    ["src/types.ts", " | " + String.fromCharCode(34) + "restart" + String.fromCharCode(34)]
   ]);
   expectThrow(function() { assertProtocolReconciled(["src/unexpected.js"], unresolved); }, "unresolved protocol difference");
   const quotedRelays = liveRelays.map(function(relay) { return String.fromCharCode(34) + relay + String.fromCharCode(34); }).join(",");

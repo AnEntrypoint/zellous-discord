@@ -12,6 +12,7 @@ import { appendBounded, writeFileAtomic } from "../state-files.js";
 import { join } from "node:path";
 import { createNodeWireweave } from "../wireweave-node.js";
 import { byteChannel, forwardCodec } from "./forward-codec.js";
+import { oneRestartAtATime, type RestartingVoice } from "./restart-once.js";
 import { moderatorCheck, staffOf, type PolicySource } from "./moderation.js";
 import { ModerationGate, type GuestAlias, type ModeratedVoice, type ModerationPool, type ModerationView } from "./moderation-gate.js";
 import { OPUS_MAX_KBPS } from "./limits.js";
@@ -435,6 +436,7 @@ export class ZellousVoiceBridge {
     };
     voice.setCarryCodec?.(forwardCodec);
     care.install(voice as unknown as CaredVoice);
+    oneRestartAtATime(voice as unknown as RestartingVoice);
     voice.setAudioSettings?.({ bitrateKbps: OPUS_MAX_KBPS, channelMode: "stereo", fec: true, incomingVideo: "low" });
     new PresencePace(voice as unknown as PacedVoice);
     if (this.meshTimer) clearInterval(this.meshTimer);
